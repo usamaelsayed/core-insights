@@ -3,6 +3,7 @@ import { insertStmt, readFields, uniqueError, updateStmt, v, type Spec } from ".
 import { auditStmt, requireRole } from "../lib/guard";
 import { readJson } from "../lib/validate";
 import type { AppEnv } from "../types";
+import { nextEmployeeCode } from "./hr";
 
 // Master data: company settings, customers, products, suppliers, the sales map
 // (regions → territories → bricks), reps and which bricks they cover.
@@ -363,23 +364,29 @@ masters.post("/bricks/:id/assign", mapAdmin, async (c) => {
 });
 
 // ───────────────────────── Reps ─────────────────────────
+// A rep is the sales side of an employee: creating a rep also creates the
+// employee (or links an existing one), and name and hire date stay in step.
+// Who a rep reports to lives on the employee, in the org chart.
 
 const REP: Spec = {
   name: { col: "name", check: v.text(120) },
   code: { col: "code", check: v.optText(30) },
   tier: { col: "tier", check: v.optText(40) },
   hiringDate: { col: "hiring_date", check: v.optDate() },
-  managerId: { col: "manager_id", check: v.optId() },
 };
 
 masters.get("/reps/all", async (c) => {
   const today = new Date().toISOString().slice(0, 10);
   const { results } = await c.env.DB.prepare(
-    `SELECT r.id, r.code, r.name, r.tier, r.hiring_date AS hiringDate, r.manager_id AS managerId, r.active,
+    `SELECT r.id, r.code, r.name, r.tier, r.hiring_date AS hiringDate, r.active, r.employee_id AS employeeId,
+            m.full_name AS manager,
             (SELECT GROUP_CONCAT(b.code, ', ') FROM rep_brick_assignments a JOIN bricks b ON b.id = a.brick_id
               WHERE a.rep_id = r.id AND a.valid_from <= ?2 AND (a.valid_to IS NULL OR a.valid_to >= ?2)) AS bricks,
-            (SELECT u.full_name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.company_id = r.company_id AND m.rep_id = r.id AND m.active = 1) AS login
-       FROM reps r WHERE r.company_id = ?1 ORDER BY r.active DESC, r.name`,
+            (SELECT u.full_name FROM memberships mb JOIN users u ON u.id = mb.user_id WHERE mb.company_id = r.company_id AND mb.rep_id = r.id AND mb.active = 1) AS login
+       FROM reps r
+       LEFT JOIN employees e ON e.id = r.employee_id
+       LEFT JOIN employees m ON m.id = e.manager_id
+      WHERE r.company_id = ?1 ORDER BY r.active DESC, r.name`,
   )
     .bind(c.get("companyId"), today)
     .all();
@@ -389,15 +396,30 @@ masters.get("/reps/all", async (c) => {
 masters.post("/reps", mapAdmin, async (c) => {
   const db = c.env.DB;
   const co = c.get("companyId");
-  const { values, errors } = readFields(await readJson(c), REP, "create");
+  const body = await readJson(c);
+  const { values, errors } = readFields(body, REP, "create");
+  const emp = v.optId()(body?.employeeId);
+  if (!emp.ok) errors.employeeId = emp.error;
+  let employeeId = emp.ok ? (emp.value as string | null) : null;
+  if (employeeId) {
+    const e = await db.prepare("SELECT status, (SELECT 1 FROM reps WHERE company_id = ?1 AND employee_id = ?2) AS isRep FROM employees WHERE company_id = ?1 AND id = ?2").bind(co, employeeId).first<{ status: string; isRep: number | null }>();
+    if (!e || e.status !== "active") errors.employeeId = "not_found";
+    else if (e.isRep) errors.employeeId = "already_used";
+  }
   if (Object.keys(errors).length) return invalid(c, errors);
   if (!values.code) {
     const r = await db.prepare("SELECT COALESCE(MAX(CAST(substr(code, 2) AS INTEGER)), 0) + 1 AS n FROM reps WHERE company_id = ? AND code GLOB 'r[0-9]*'").bind(co).first<{ n: number }>();
     values.code = `r${r?.n ?? 1}`;
   }
+  const stmts: D1PreparedStatement[] = [];
+  if (!employeeId) {
+    employeeId = crypto.randomUUID();
+    stmts.push(insertStmt(db, "employees", { id: employeeId, company_id: co, code: await nextEmployeeCode(db, co), full_name: values.name, hire_date: values.hiring_date }));
+  }
   const id = crypto.randomUUID();
-  const fail = await save(c, [insertStmt(db, "reps", { id, company_id: co, ...values })], { companyId: co, userId: c.get("user").id, entity: "reps", entityId: id, action: "create", after: values }, { code: "code" });
-  return fail ?? c.json({ id, code: values.code }, 201);
+  stmts.push(insertStmt(db, "reps", { id, company_id: co, employee_id: employeeId, ...values }));
+  const fail = await save(c, stmts, { companyId: co, userId: c.get("user").id, entity: "reps", entityId: id, action: "create", after: { ...values, employee_id: employeeId } }, { code: "code" });
+  return fail ?? c.json({ id, code: values.code, employeeId }, 201);
 });
 
 masters.patch("/reps/:id", mapAdmin, async (c) => {
@@ -406,12 +428,16 @@ masters.patch("/reps/:id", mapAdmin, async (c) => {
   const id = c.req.param("id");
   const { values, errors, empty } = readFields(await readJson(c), { ...REP, active: { col: "active", check: v.bool() } }, "update");
   if (values.code === null) errors.code = "required";
-  if (values.manager_id === id) errors.managerId = "invalid";
   if (Object.keys(errors).length) return invalid(c, errors);
   if (empty) return c.json({ ok: true });
-  const before = await db.prepare("SELECT * FROM reps WHERE company_id = ? AND id = ?").bind(co, id).first();
+  const before = await db.prepare("SELECT * FROM reps WHERE company_id = ? AND id = ?").bind(co, id).first<{ employee_id: string | null }>();
   if (!before) return c.json({ error: "not_found" }, 404);
-  const fail = await save(c, [updateStmt(db, "reps", values, co, id)], { companyId: co, userId: c.get("user").id, entity: "reps", entityId: id, action: "update", before, after: values }, { code: "code" });
+  const stmts = [updateStmt(db, "reps", values, co, id)];
+  const empSync: Record<string, unknown> = {};
+  if ("name" in values) empSync.full_name = values.name;
+  if ("hiring_date" in values) empSync.hire_date = values.hiring_date;
+  if (before.employee_id && Object.keys(empSync).length) stmts.push(updateStmt(db, "employees", empSync, co, before.employee_id));
+  const fail = await save(c, stmts, { companyId: co, userId: c.get("user").id, entity: "reps", entityId: id, action: "update", before, after: values }, { code: "code" });
   return fail ?? c.json({ ok: true });
 });
 

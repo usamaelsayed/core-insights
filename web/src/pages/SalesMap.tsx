@@ -13,7 +13,7 @@ type Geo = {
   territories: { id: string; regionId: string; name: string }[];
   bricks: { id: string; territoryId: string; code: string; sector: string; repId: string | null; rep: string | null; since: string | null; customers: number }[];
 };
-type Rep = { id: string; code: string; name: string; tier: string | null; hiringDate: string | null; managerId: string | null; active: number; bricks: string | null; login: string | null };
+type Rep = { id: string; code: string; name: string; tier: string | null; hiringDate: string | null; employeeId: string | null; manager: string | null; active: number; bricks: string | null; login: string | null };
 type Brick = Geo["bricks"][number];
 
 export function SalesMap() {
@@ -25,11 +25,12 @@ export function SalesMap() {
   const canEdit = role === "owner" || role === "sales_manager";
   const geo = useApi<Geo>(`${base}/geo`);
   const reps = useApi<Rep[]>(`${base}/reps/all`);
+  const emps = useApi<{ id: string; fullName: string; status: string; repId: string | null }[]>(`${base}/employees`);
   const [form, setForm] = useState<"region" | "territory" | "brick" | "rep" | Rep | null>(null);
   const [assign, setAssign] = useState<Brick | null>(null);
   const [assignTo, setAssignTo] = useState({ repId: "", from: today() });
   const [assignErr, setAssignErr] = useState("");
-  const reload = () => { geo.reload(); reps.reload(); setForm(null); setAssign(null); };
+  const reload = () => { geo.reload(); reps.reload(); emps.reload(); setForm(null); setAssign(null); };
 
   const g = geo.data;
   const regionOpts = (g?.regions ?? []).map((r) => ({ value: r.id, label: r.name }));
@@ -52,7 +53,8 @@ export function SalesMap() {
     { key: "code", label: t("code"), hint: form === "rep" ? t("codeAuto") : undefined },
     { key: "tier", label: t("tier") },
     { key: "hiringDate", label: t("hiringDate"), type: "date" },
-    { key: "managerId", label: t("manager"), type: "select", options: activeReps.filter((r) => typeof form !== "object" || r.id !== form?.id).map((r) => ({ value: r.id, label: r.name })) },
+    ...(form === "rep" ? [{ key: "employeeId", label: t("existingEmployee"), type: "select" as const, hint: t("existingEmployeeHint"),
+      options: (emps.data ?? []).filter((e) => e.status === "active" && !e.repId).map((e) => ({ value: e.id, label: e.fullName })) }] : []),
     ...(form && typeof form === "object" ? [{ key: "active", label: t("active"), type: "checkbox" as const }] : []),
   ];
 
@@ -88,6 +90,7 @@ export function SalesMap() {
       )}
       {form && (form === "rep" || typeof form === "object") && (
         <Card title={form === "rep" ? t("newRep") : `${t("edit")}: ${form.name}`}>
+          <p className="muted small">{t("managerInOrgChart")}</p>
           <EntityForm key={form === "rep" ? "new" : form.id} fields={repFields} initial={form === "rep" ? undefined : form}
             submitLabel={form === "rep" ? t("create") : t("saveChanges")} onCancel={() => setForm(null)}
             onSubmit={async (v) => { if (form === "rep") await send(`${base}/reps`, "POST", v); else await send(`${base}/reps/${form.id}`, "PATCH", v); reload(); }} />
@@ -117,7 +120,7 @@ export function SalesMap() {
               { key: "code", label: t("code"), className: "muted" },
               { key: "name", label: t("name"), className: "strong" },
               { key: "tier", label: t("tier"), render: (r) => r.tier ?? "" },
-              { key: "manager", label: t("manager"), render: (r) => rows.find((x) => x.id === r.managerId)?.name ?? "" },
+              { key: "manager", label: t("manager"), render: (r) => r.manager ?? "" },
               { key: "bricks", label: t("bricks"), render: (r) => r.bricks ?? <span className="muted">—</span> },
               { key: "login", label: t("login"), render: (r) => r.login ?? <span className="muted">{t("noLogin")}</span> },
               { key: "active", label: t("status"), render: (r) => <Badge value={r.active ? "active" : "inactive"} /> },

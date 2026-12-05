@@ -99,6 +99,15 @@ auth.post("/accept-invite", async (c) => {
          ON CONFLICT(company_id, user_id) DO UPDATE SET role = excluded.role, rep_id = excluded.rep_id, active = 1`,
       )
       .bind(inv.company_id, userId, inv.role, inv.rep_id),
+    // A rep's login is also that employee's login (org chart, approvals).
+    db
+      .prepare(
+        `UPDATE employees SET user_id = ?2
+          WHERE company_id = ?1 AND user_id IS NULL
+            AND id = (SELECT employee_id FROM reps WHERE company_id = ?1 AND id = ?3)
+            AND NOT EXISTS (SELECT 1 FROM employees WHERE company_id = ?1 AND user_id = ?2)`,
+      )
+      .bind(inv.company_id, userId, inv.rep_id),
     db
       .prepare("UPDATE invitations SET accepted_at = ?, accepted_by = ? WHERE id = ? AND accepted_at IS NULL")
       .bind(now, userId, inv.id),
@@ -216,7 +225,8 @@ auth.get("/me", async (c) => {
   const user = await readSession(c, c.env.DB);
   if (!user) return c.json({ error: "unauthorized" }, 401);
   const { results } = await c.env.DB.prepare(
-    `SELECT co.id, co.name_ar AS nameAr, co.name_en AS nameEn, m.role
+    `SELECT co.id, co.name_ar AS nameAr, co.name_en AS nameEn, m.role,
+            co.brand_name AS brandName, co.brand_color AS brandColor, co.brand_logo AS brandLogo
        FROM memberships m JOIN companies co ON co.id = m.company_id
       WHERE m.user_id = ? AND m.active = 1
       ORDER BY co.name_en`,

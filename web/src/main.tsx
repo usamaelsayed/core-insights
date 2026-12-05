@@ -21,6 +21,7 @@ import { CustomerForm } from "./pages/CustomerForm";
 import { CashBook, Cheques, Suppliers } from "./pages/Money";
 import { Finance } from "./pages/Finance";
 import { Products } from "./pages/Products";
+import { Employees, OrgChart } from "./pages/People";
 import { NewReturn, Returns } from "./pages/Returns";
 import { SalesMap } from "./pages/SalesMap";
 import { Settings } from "./pages/Settings";
@@ -61,6 +62,8 @@ createRoot(document.getElementById("root")!).render(
               <Route path="suppliers" element={<Suppliers />} />
               <Route path="pnl" element={<Finance />} />
               <Route path="sales-map" element={<SalesMap />} />
+              <Route path="employees" element={<Employees />} />
+              <Route path="org-chart" element={<OrgChart />} />
               <Route path="settings" element={<Settings />} />
               <Route path="team" element={<Team />} />
             </Route>

@@ -162,3 +162,10 @@ The menu's "Income & expenses" page (`/pnl`) has two tabs:
 (expenses by column, month blocks) into the cash book once. Customer collections
 in that sheet were copies of ERP receipts and were skipped. Each row carries the
 reference `sheet:<row>:<column>`, so re-running adds nothing.
+
+## People, org chart and branding (shared platform, phase 1)
+
+- **Employees** (`/employees`) is the one list of people every module reads. A rep is the sales side of an employee: creating a rep creates its employee (or links an existing one), and name and hire date stay in step. Migration 0008 turned every existing rep into an employee (`e-<rep id>`) and linked rep logins.
+- **Org chart** (`/org-chart`) is drawn from each employee's manager. Loops are refused. When someone leaves, their reports and pending approvals move to their manager, their rep record is deactivated and their login (unless owner) is switched off.
+- **Approvals** (`approval_requests`, `src/lib/approvals.ts`): a module opens a request with `openApproval`; it goes to the first active manager above the requester, or to the owner. `GET /approvals?box=inbox|sent`, `POST /approvals/:id/decide`. What happens on a decision is registered per kind in `HANDLERS` (filled by Horizon NAS).
+- **Branding** (Settings → Branding, owner only): app name, main colour, logo, and the domains that belong to the company. `GET /api/brand` returns the brand for the domain the browser is on, so the sign-in page shows it. Routing a custom domain to the Worker is still set up on Cloudflare.

@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { readSession } from "./auth/session";
 import { auth } from "./routes/auth";
+import { brand, brandForHost } from "./routes/brand";
+import { hr } from "./routes/hr";
 import { importRoute } from "./routes/import";
 import { masters } from "./routes/masters";
 import { members } from "./routes/members";
@@ -35,6 +37,9 @@ app.get("/api/health", async (c) => {
   }>();
   return c.json({ ok: true, tables: row?.tables ?? 0 });
 });
+
+// The brand for the domain the browser is on (white label), shown before sign-in.
+app.get("/api/brand", async (c) => c.json((await brandForHost(c.env.DB, c.req.header("host"))) ?? {}));
 
 app.route("/api/auth", auth);
 
@@ -72,6 +77,8 @@ scoped.route("/", reports);
 scoped.route("/", members);
 scoped.route("/", importRoute);
 scoped.route("/", reset);
+scoped.route("/", hr);
+scoped.route("/", brand);
 
 app.route("/api/c/:companyId", scoped);
 

@@ -73,7 +73,7 @@ button.link:hover { text-decoration: underline; background: none; }
 
 /* ---------- shell ---------- */
 .shell { display: grid; grid-template-columns: 232px 1fr; min-height: 100vh; }
-.side { background: #0d3b3a; color: #d6e6e4; display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; }
+.side { background: var(--side, #0d3b3a); color: #d6e6e4; display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; }
 .brand { display: flex; gap: 10px; align-items: center; padding: 18px 16px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
 .brand .logo rect { fill: #138a83; }
 .brand-name { color: #fff; font-weight: 700; }
@@ -81,7 +81,7 @@ button.link:hover { text-decoration: underline; background: none; }
 .side nav { display: grid; gap: 2px; padding: 12px 8px; flex: 1; align-content: start; }
 .side nav a { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px; color: #d6e6e4; }
 .side nav a:hover { background: rgba(255, 255, 255, 0.06); text-decoration: none; }
-.side nav a.active { background: #138a83; color: #fff; font-weight: 600; }
+.side nav a.active { background: var(--side-active, #138a83); color: #fff; font-weight: 600; }
 .side nav svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .side-foot { padding: 14px 16px; border-top: 1px solid rgba(255, 255, 255, 0.08); display: grid; gap: 6px; font-size: 13px; }
 .side-foot a, .side-foot button.link { color: #9cc0bc; text-align: start; }
@@ -337,3 +337,34 @@ table.flow-lines td { padding: 5px 8px; border-bottom: 1px solid var(--line); wh
 .flow-dot.in { background: var(--good); }
 .flow-dot.out { background: var(--bad); }
 @media print { .page-tabs, .presets { display: none; } }
+
+/* People: org chart (a tree that reads top-down, boxes joined by lines) */
+.tag { display: inline-block; margin-inline-start: 8px; padding: 0 6px; border-radius: 6px; background: var(--brand-soft); color: var(--brand); font-size: 11px; font-weight: 600; vertical-align: middle; }
+.org-tree, .org-tree ul { list-style: none; margin: 0; padding: 0; }
+.org-tree { overflow-x: auto; padding: 4px 0; }
+.org-tree ul { padding-inline-start: 28px; position: relative; }
+.org-tree li { position: relative; padding: 6px 0 6px 0; }
+.org-tree ul > li::before { content: ""; position: absolute; inset-inline-start: -16px; top: 0; bottom: 0; border-inline-start: 1.5px solid var(--line); }
+.org-tree ul > li:last-child::before { bottom: auto; height: 30px; }
+.org-tree ul > li::after { content: ""; position: absolute; inset-inline-start: -16px; top: 30px; width: 14px; border-top: 1.5px solid var(--line); }
+.org-box { display: inline-flex; flex-direction: column; min-width: 200px; max-width: 320px; padding: 8px 12px; border: 1px solid var(--line); border-inline-start: 3px solid var(--brand); border-radius: 8px; background: var(--card); }
+.org-name { font-weight: 700; }
+.org-sub { color: var(--ink-2); font-size: 12.5px; min-height: 1em; }
+.org-count { color: var(--muted); font-size: 12px; }
+.org-loose { display: flex; flex-wrap: wrap; gap: 10px; }
+.org-loose .org-box { border-inline-start-color: var(--line); }
+
+/* Branding */
+.brand-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; align-items: start; }
+.brand-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.brand-form input[type="color"] { width: 64px; height: 36px; padding: 2px; }
+.brand-logo { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.brand-logo-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.brand-logo-row img { width: 40px; height: 40px; object-fit: contain; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.brand-preview { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 10px; color: #fff; font-weight: 700; min-height: 56px; }
+.brand-preview img { width: 32px; height: 32px; object-fit: contain; background: #fff; border-radius: 6px; }
+.sub-head { font-size: 15px; margin: 20px 0 4px; }
+.domain-list { list-style: none; padding: 0; margin: 0 0 10px; display: flex; flex-direction: column; gap: 6px; }
+.domain-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; max-width: 480px; }
+img.logo { object-fit: contain; border-radius: 8px; background: #fff; }
+@media print { .org-tree { overflow: visible; } }

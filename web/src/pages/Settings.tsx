@@ -5,6 +5,7 @@ import { Async, Badge, Card, PageHead, Table } from "../components/ui";
 import { useI18n, type Key } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi, useSession } from "../session";
+import { Branding } from "./Branding";
 
 type Category = { id: string; name: string; flow: string; pnlTreatment: string; active: number };
 
@@ -63,6 +64,7 @@ export function Settings() {
         )}
       </Async>
       <CashCategories base={base} canEdit={role === "owner" || role === "accountant"} />
+      {owner && <Branding base={base} />}
       {owner && <DangerZone base={base} />}
     </>
   );

@@ -1,17 +1,28 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { useI18n } from "../i18n";
 import { Logo } from "../Layout";
 import { useSession } from "../session";
 
+type Brand = { name?: string; nameAr?: string; color?: string | null; logo?: string | null };
+
 export function AuthFrame({ children }: { children: React.ReactNode }) {
   const { t, lang, setLang } = useI18n();
+  // On a company's own domain (white label) the sign-in page carries its name and logo.
+  const [brand, setBrand] = useState<Brand>({});
+  useEffect(() => {
+    api<Brand>("/brand").then(setBrand).catch(() => setBrand({}));
+  }, []);
+  const name = brand.name || t("appName");
+  useEffect(() => {
+    document.title = name;
+  }, [name]);
   return (
-    <div className="auth">
+    <div className="auth" style={brand.color ? ({ "--brand": brand.color, "--brand-2": brand.color } as React.CSSProperties) : undefined}>
       <button className="lang auth-lang" onClick={() => setLang(lang === "ar" ? "en" : "ar")}>{t("language")}</button>
       <div className="auth-card">
-        <div className="auth-brand"><Logo /><span>{t("appName")}</span></div>
+        <div className="auth-brand">{brand.logo ? <img className="logo" src={brand.logo} alt="" /> : <Logo />}<span>{name}</span></div>
         {children}
       </div>
     </div>

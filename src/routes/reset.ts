@@ -39,6 +39,7 @@ const WIPE = [
   "products",
   "suppliers",
   "rep_brick_assignments",
+  "approval_requests",
 ] as const;
 
 const KEPT_REP = `(id IN (SELECT rep_id FROM memberships WHERE company_id = ?1 AND rep_id IS NOT NULL)
@@ -60,9 +61,11 @@ reset.get("/reset", requireRole("owner"), async (c) => {
     count("SELECT COUNT(*) AS n FROM cash_entries WHERE company_id = ?1"),
     count(`SELECT COUNT(*) AS n FROM reps WHERE company_id = ?1 AND NOT ${KEPT_REP}`),
     count("SELECT COUNT(*) AS n FROM bricks WHERE company_id = ?1"),
+    count(`SELECT COUNT(*) AS n FROM employees WHERE company_id = ?1 AND user_id IS NULL
+             AND id NOT IN (SELECT employee_id FROM reps WHERE company_id = ?1 AND employee_id IS NOT NULL AND ${KEPT_REP})`),
   ]);
-  const [customers, products, invoices, receipts, returns, stockIns, suppliers, cashEntries, reps, bricks] = rows.map((r) => r.results[0]?.n ?? 0);
-  return c.json({ customers, products, invoices, receipts, returns, stockIns, suppliers, cashEntries, reps, bricks });
+  const [customers, products, invoices, receipts, returns, stockIns, suppliers, cashEntries, reps, bricks, employees] = rows.map((r) => r.results[0]?.n ?? 0);
+  return c.json({ customers, products, invoices, receipts, returns, stockIns, suppliers, cashEntries, reps, bricks, employees });
 });
 
 reset.post("/reset", requireRole("owner"), async (c) => {
@@ -79,7 +82,11 @@ reset.post("/reset", requireRole("owner"), async (c) => {
   const stmts = [
     ...WIPE.map((t) => db.prepare(`DELETE FROM ${t} WHERE company_id = ?1`).bind(co)),
     db.prepare("UPDATE reps SET manager_id = NULL WHERE company_id = ?1").bind(co),
+    db.prepare("UPDATE employees SET manager_id = NULL, department_id = NULL WHERE company_id = ?1").bind(co),
     db.prepare(`DELETE FROM reps WHERE company_id = ?1 AND NOT ${KEPT_REP}`).bind(co),
+    // Employees go too, except those who have a login or a kept rep record.
+    db.prepare("DELETE FROM employees WHERE company_id = ?1 AND user_id IS NULL AND id NOT IN (SELECT employee_id FROM reps WHERE company_id = ?1 AND employee_id IS NOT NULL)").bind(co),
+    db.prepare("DELETE FROM departments WHERE company_id = ?1").bind(co),
     db.prepare("DELETE FROM bricks WHERE company_id = ?1").bind(co),
     db.prepare("DELETE FROM territories WHERE company_id = ?1").bind(co),
     db.prepare("DELETE FROM regions WHERE company_id = ?1").bind(co),

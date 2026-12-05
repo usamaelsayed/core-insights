@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from "react";
+import { useEffect, useState, type CSSProperties, type MouseEvent } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Loading } from "./components/ui";
@@ -37,6 +37,13 @@ const NAV: { group?: Key; items: NavItem[] }[] = [
       { to: "cheques", key: "cheques", icon: "M3 7h18v10H3zM6 13h6M15 13h3", roles: FIN },
       { to: "suppliers", key: "suppliers", icon: "M3 21V8l6-4v17M9 21h12V10l-6-3", roles: FIN },
       { to: "pnl", key: "incomeExpenses", icon: "M3 3v18h18M7 15l4-4 3 3 6-7", roles: FIN },
+    ],
+  },
+  {
+    group: "navPeople",
+    items: [
+      { to: "employees", key: "employees", icon: "M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM4 21a8 8 0 0 1 16 0M19 8v6M22 11h-6", roles: STAFF },
+      { to: "org-chart", key: "orgChart", icon: "M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4M6 16v-4h12v4", roles: STAFF },
     ],
   },
   {
@@ -88,19 +95,35 @@ export function Layout() {
     navigate(href);
   };
 
+  const current = me?.companies.find((c) => c.id === companyId);
+  useEffect(() => {
+    if (current) document.title = current.brandName || t("appName");
+  }, [current?.brandName, t]);
+
   if (me === undefined) return <Loading />;
   if (me === null) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname)}`} replace />;
   const company = me.companies.find((c) => c.id === companyId);
   if (!company) return <Navigate to="/" replace />;
   const name = lang === "ar" ? company.nameAr : company.nameEn;
+  const appName = company.brandName || t("appName");
+  // White label: the company colour replaces the default theme colour.
+  const theme = company.brandColor
+    ? ({
+        "--brand": company.brandColor,
+        "--brand-2": company.brandColor,
+        "--brand-soft": `color-mix(in srgb, ${company.brandColor} 12%, white)`,
+        "--side": `color-mix(in srgb, ${company.brandColor} 55%, black)`,
+        "--side-active": company.brandColor,
+      } as CSSProperties)
+    : undefined;
 
   return (
-    <div className={`shell ${open ? "nav-open" : ""}`}>
+    <div className={`shell ${open ? "nav-open" : ""}`} style={theme}>
       <aside className="side" onClick={() => setOpen(false)}>
         <div className="brand">
-          <Logo />
+          {company.brandLogo ? <img className="logo" src={company.brandLogo} alt="" /> : <Logo />}
           <div>
-            <div className="brand-name">{t("appName")}</div>
+            <div className="brand-name">{appName}</div>
             <div className="brand-co" title={name}>{name}</div>
           </div>
         </div>

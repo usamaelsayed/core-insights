@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, ApiError } from "./api";
 
-export type Company = { id: string; nameAr: string; nameEn: string; role: string };
+export type Company = { id: string; nameAr: string; nameEn: string; role: string; brandName: string | null; brandColor: string | null; brandLogo: string | null };
 export type Me = { user: { id: string; fullName: string; email: string | null; phone: string | null }; companies: Company[] };
 
 type Ctx = { me: Me | null | undefined; refresh: () => Promise<void>; logout: () => Promise<void> };
