@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { EntityForm, send, type Field } from "../components/form";
 import { Async, Badge, Card, PageHead, Table } from "../components/ui";
 import { useI18n, type Key } from "../i18n";
@@ -63,6 +63,7 @@ export function Settings() {
         )}
       </Async>
       <CashCategories base={base} canEdit={role === "owner" || role === "accountant"} />
+      {owner && <DangerZone base={base} />}
     </>
   );
 }
@@ -96,6 +97,69 @@ function CashCategories({ base, canEdit }: { base: string; canEdit: boolean }) {
           ]} />
         )}
       </Async>
+    </Card>
+  );
+}
+
+type ResetCounts = { customers: number; products: number; invoices: number; receipts: number; returns: number; stockIns: number; suppliers: number; cashEntries: number; reps: number; bricks: number };
+
+/** Owner only: delete every record of the company but keep its details, settings and team. */
+function DangerZone({ base }: { base: string }) {
+  const { t, lang } = useI18n();
+  const company = useCompany();
+  const nav = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const counts = useApi<ResetCounts>(open ? `${base}/reset` : null);
+  const name = lang === "ar" ? company.nameAr : company.nameEn;
+  const matches = typed.trim() !== "" && [company.nameAr.trim(), company.nameEn.trim()].includes(typed.trim());
+
+  async function run() {
+    setBusy(true);
+    setErr("");
+    try {
+      await send(`${base}/reset`, "POST", { confirm: typed.trim() });
+      nav("../dashboard", { replace: true });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+      setBusy(false);
+    }
+  }
+
+  const items: [Key, keyof ResetCounts][] = [
+    ["customers", "customers"], ["products", "products"], ["invoices", "invoices"], ["receipts", "receipts"],
+    ["returns", "returns"], ["stockIn", "stockIns"], ["suppliers", "suppliers"], ["cashBook", "cashEntries"],
+    ["reps", "reps"], ["bricks", "bricks"],
+  ];
+
+  return (
+    <Card title={t("dangerZone")} className="danger-card">
+      <p>{t("resetExplain")}</p>
+      <p className="muted small">{t("resetKeeps")}</p>
+      {!open ? (
+        <button className="danger" onClick={() => setOpen(true)}>{t("resetCompany")}</button>
+      ) : (
+        <div className="reset-box">
+          <Async q={counts}>
+            {(n) => (
+              <ul className="reset-counts">
+                {items.map(([k, f]) => <li key={f}><b className="num">{n[f].toLocaleString("en")}</b> {t(k)}</li>)}
+              </ul>
+            )}
+          </Async>
+          <label>
+            {t("resetTypeName")} <b>{name}</b>
+            <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
+          </label>
+          {err && <div className="form-error">{err}</div>}
+          <div className="entry-actions">
+            <button onClick={() => { setOpen(false); setTyped(""); }}>{t("cancel")}</button>
+            <button className="danger solid" disabled={!matches || busy} onClick={run}>{busy ? t("loading") : t("resetConfirm")}</button>
+          </div>
+        </div>
+      )}
     </Card>
   );
 }

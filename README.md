@@ -135,3 +135,14 @@ sales stay with the rep who made them. A bounced cheque drops out of the
 customer's paid amount. Reps never see cost, profit, suppliers or stock-in value.
 Document numbers: invoices continue the Excel numbering; others use
 `CN-`, `R-`, `GR-`, `ADJ-`, `SB-`, `SP-`.
+
+### Delete all company data
+
+Settings → Danger zone (owner only). `GET /reset` shows what would go;
+`POST /reset {confirm}` needs the company name (Arabic or English) typed exactly.
+Deletes every transaction, customer, product, batch, supplier, rep and the sales
+map in one transaction. Keeps the company details and rules, cash categories,
+the team and their logins (and the reps linked to a login or invitation), and
+the audit log, which records who ran it. Numbering restarts from 1.
+Cloudflare D1 Time Travel can still restore the database to a point in the last
+30 days (`wrangler d1 time-travel restore`) if it was run by mistake.

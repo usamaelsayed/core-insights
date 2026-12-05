@@ -7,6 +7,7 @@ import { members } from "./routes/members";
 import { money } from "./routes/money";
 import { posting } from "./routes/posting";
 import { reports } from "./routes/reports";
+import { reset } from "./routes/reset";
 import { sales } from "./routes/sales";
 import { stock } from "./routes/stock";
 import type { AppEnv, Role } from "./types";
@@ -70,6 +71,7 @@ scoped.route("/", money);
 scoped.route("/", reports);
 scoped.route("/", members);
 scoped.route("/", importRoute);
+scoped.route("/", reset);
 
 app.route("/api/c/:companyId", scoped);
 

@@ -357,6 +357,13 @@ const dict = {
   fromDate: ["اعتباراً من", "From"],
   noRep: ["بدون مندوب", "No rep"],
   noLogin: ["بدون حساب دخول", "No login"],
+  dangerZone: ["منطقة الخطر", "Danger zone"],
+  resetCompany: ["حذف كل بيانات الشركة", "Delete all company data"],
+  resetExplain: ["يحذف نهائياً كل العملاء والمنتجات والتشغيلات والفواتير والتحصيلات والمرتجعات واستلام البضاعة والتسويات والموردين وفواتيرهم ومدفوعاتهم ودفتر النقدية والمناطق والبريكات والمناديب. لا يمكن التراجع عن ذلك من داخل البرنامج.", "Permanently deletes all customers, products, batches, invoices, receipts, returns, stock in, adjustments, suppliers with their bills and payments, the cash book, regions, bricks and reps. This cannot be undone from inside the app."],
+  resetKeeps: ["يبقى: بيانات الشركة والإعدادات وبنود النقدية والفريق وحساباتهم، والمناديب المرتبطين بحساب دخول. الترقيم يبدأ من ١ من جديد.", "Kept: company details and settings, cash categories, the team and their logins, and reps linked to a login. Numbering starts again from 1."],
+  resetTypeName: ["للتأكيد اكتب اسم الشركة:", "To confirm, type the company name:"],
+  resetConfirm: ["احذف كل البيانات نهائياً", "Permanently delete all data"],
+  err_name_mismatch: ["الاسم غير مطابق", "The name does not match"],
   assignHint: ["المبيعات السابقة تبقى باسم المندوب السابق", "Past sales stay with the previous rep"],
   since: ["منذ", "since"],
   // settings

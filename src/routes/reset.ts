@@ -1,0 +1,91 @@
+import { Hono } from "hono";
+import { auditStmt, requireRole } from "../lib/guard";
+import { readJson } from "../lib/validate";
+import type { AppEnv } from "../types";
+
+/**
+ * Wipe a company's data but keep the company itself: its details and rules,
+ * expense categories, the team (logins, roles, invitations) and the audit log.
+ *
+ * Reps linked to a login or invitation are kept (a rep member must point at a
+ * rep record); their brick assignments go with the sales map.
+ *
+ * Children are deleted before parents because D1 enforces foreign keys. It all
+ * runs as one batch, so it either happens completely or not at all.
+ */
+export const reset = new Hono<AppEnv>();
+
+// Tables whose rows all go, in delete order (children first).
+const WIPE = [
+  "receipt_allocations",
+  "supplier_payment_allocations",
+  "eta_submissions",
+  "credit_note_lines",
+  "credit_notes",
+  "sales_invoice_lines",
+  "receipts",
+  "sales_invoices",
+  "supplier_payments",
+  "supplier_bills",
+  "stock_adjustment_lines",
+  "stock_adjustments",
+  "stock_movements",
+  "batches",
+  "goods_receipts",
+  "cash_entries",
+  "price_list_items",
+  "price_lists",
+  "customers",
+  "products",
+  "suppliers",
+  "rep_brick_assignments",
+] as const;
+
+const KEPT_REP = `(id IN (SELECT rep_id FROM memberships WHERE company_id = ?1 AND rep_id IS NOT NULL)
+               OR id IN (SELECT rep_id FROM invitations WHERE company_id = ?1 AND rep_id IS NOT NULL))`;
+
+/** What would be deleted, for the confirmation screen. */
+reset.get("/reset", requireRole("owner"), async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const count = (sql: string) => db.prepare(sql).bind(co);
+  const rows = await db.batch<{ n: number }>([
+    count("SELECT COUNT(*) AS n FROM customers WHERE company_id = ?1"),
+    count("SELECT COUNT(*) AS n FROM products WHERE company_id = ?1"),
+    count("SELECT COUNT(*) AS n FROM sales_invoices WHERE company_id = ?1"),
+    count("SELECT COUNT(*) AS n FROM receipts WHERE company_id = ?1"),
+    count("SELECT COUNT(*) AS n FROM credit_notes WHERE company_id = ?1"),
+    count("SELECT COUNT(*) AS n FROM goods_receipts WHERE company_id = ?1"),
+    count("SELECT COUNT(*) AS n FROM suppliers WHERE company_id = ?1"),
+    count("SELECT COUNT(*) AS n FROM cash_entries WHERE company_id = ?1"),
+    count(`SELECT COUNT(*) AS n FROM reps WHERE company_id = ?1 AND NOT ${KEPT_REP}`),
+    count("SELECT COUNT(*) AS n FROM bricks WHERE company_id = ?1"),
+  ]);
+  const [customers, products, invoices, receipts, returns, stockIns, suppliers, cashEntries, reps, bricks] = rows.map((r) => r.results[0]?.n ?? 0);
+  return c.json({ customers, products, invoices, receipts, returns, stockIns, suppliers, cashEntries, reps, bricks });
+});
+
+reset.post("/reset", requireRole("owner"), async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const body = await readJson(c);
+  const company = await db.prepare("SELECT name_ar, name_en FROM companies WHERE id = ?").bind(co).first<{ name_ar: string; name_en: string }>();
+  if (!company) return c.json({ error: "not_found" }, 404);
+  const typed = typeof body?.confirm === "string" ? body.confirm.trim() : "";
+  if (!typed || (typed !== company.name_ar.trim() && typed !== company.name_en.trim())) {
+    return c.json({ error: "invalid", fields: { confirm: "name_mismatch" } }, 400);
+  }
+
+  const stmts = [
+    ...WIPE.map((t) => db.prepare(`DELETE FROM ${t} WHERE company_id = ?1`).bind(co)),
+    db.prepare("UPDATE reps SET manager_id = NULL WHERE company_id = ?1").bind(co),
+    db.prepare(`DELETE FROM reps WHERE company_id = ?1 AND NOT ${KEPT_REP}`).bind(co),
+    db.prepare("DELETE FROM bricks WHERE company_id = ?1").bind(co),
+    db.prepare("DELETE FROM territories WHERE company_id = ?1").bind(co),
+    db.prepare("DELETE FROM regions WHERE company_id = ?1").bind(co),
+    db.prepare("UPDATE number_series SET next_no = 1 WHERE company_id = ?1").bind(co),
+    auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "companies", entityId: co, action: "delete", after: { reset: "all_data", keep: "details, settings, team, cash categories" } }),
+  ];
+  await db.batch(stmts);
+  return c.json({ ok: true });
+});
