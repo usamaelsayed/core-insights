@@ -8,8 +8,7 @@
     {
       "binding": "DB",
       "database_name": "core_insights",
-      // Replace with the id printed by: npx wrangler d1 create core_insights
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "b8d7b736-7e02-4fb8-8d6f-b1a254693445",
       "migrations_dir": "migrations"
     }
   ]
