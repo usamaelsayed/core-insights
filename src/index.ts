@@ -1,11 +1,24 @@
 import { Hono } from "hono";
+import { readSession } from "./auth/session";
+import { auth } from "./routes/auth";
+import type { AppEnv, Role } from "./types";
 
-export type Env = { DB: D1Database };
+export type { Env } from "./types";
 
-type Role = "owner" | "accountant" | "sales_manager" | "rep" | "warehouse" | "viewer";
-type Vars = { companyId: string; role: Role; repId: string | null };
+const app = new Hono<AppEnv>();
 
-const app = new Hono<{ Bindings: Env; Variables: Vars }>();
+// CSRF protection: every state-changing API call must send JSON. A browser on
+// another site cannot send application/json cross-origin without a CORS
+// preflight, which this API never approves. Combined with SameSite=Lax cookies.
+app.use("/api/*", async (c, next) => {
+  if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
+    const type = c.req.header("content-type") ?? "";
+    if (!type.toLowerCase().startsWith("application/json")) {
+      return c.json({ error: "unsupported_media_type" }, 415);
+    }
+  }
+  await next();
+});
 
 app.get("/api/health", async (c) => {
   const row = await c.env.DB.prepare("SELECT COUNT(*) AS tables FROM sqlite_master WHERE type = 'table'").first<{
@@ -14,24 +27,27 @@ app.get("/api/health", async (c) => {
   return c.json({ ok: true, tables: row?.tables ?? 0 });
 });
 
+app.route("/api/auth", auth);
+
 // Every company-scoped route goes under /api/c/:companyId.
 // D1 has no row-level security, so this guard plus "WHERE company_id = ?" on
 // every query is what keeps companies apart.
-// TODO(auth): replace the x-user-id header with a real session lookup.
-const scoped = new Hono<{ Bindings: Env; Variables: Vars }>();
+const scoped = new Hono<AppEnv>();
 
 scoped.use("*", async (c, next) => {
-  const companyId = c.req.param("companyId");
-  const userId = c.req.header("x-user-id");
-  if (!companyId || !userId) return c.json({ error: "unauthorized" }, 401);
+  const user = await readSession(c, c.env.DB);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
 
+  const companyId = c.req.param("companyId");
   const m = await c.env.DB.prepare(
     "SELECT role, rep_id FROM memberships WHERE company_id = ? AND user_id = ? AND active = 1",
   )
-    .bind(companyId, userId)
+    .bind(companyId, user.id)
     .first<{ role: Role; rep_id: string | null }>();
-  if (!m) return c.json({ error: "forbidden" }, 403);
+  // Same answer whether the company does not exist or the user is not in it.
+  if (!companyId || !m) return c.json({ error: "forbidden" }, 403);
 
+  c.set("user", user);
   c.set("companyId", companyId);
   c.set("role", m.role);
   c.set("repId", m.rep_id);
