@@ -13,6 +13,7 @@ const dict = {
   badLogin: ["بيانات الدخول غير صحيحة", "Wrong login or password"],
   locked: ["تم إيقاف الدخول مؤقتاً بسبب محاولات كثيرة. حاول بعد ١٥ دقيقة.", "Too many attempts. Try again in 15 minutes."],
   genericError: ["حدث خطأ، حاول مرة أخرى", "Something went wrong. Please try again."],
+  reloadPage: ["إعادة تحميل الصفحة", "Reload page"],
   loading: ["جارٍ التحميل…", "Loading…"],
   noData: ["لا توجد بيانات", "Nothing here yet"],
   chooseCompany: ["اختر الشركة", "Choose a company"],

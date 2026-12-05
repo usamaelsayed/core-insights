@@ -299,3 +299,6 @@ table.pnl td.indent { padding-inline-start: 24px; color: var(--ink-2); }
 table.pnl tr.pnl-strong td { font-weight: 700; border-top: 2px solid var(--ink-2); }
 button.danger { color: var(--bad); border-color: var(--bad-bg); }
 .small { font-size: 12px; }
+
+.crash { padding: 20px; display: grid; gap: 12px; justify-items: start; }
+.crash pre { white-space: pre-wrap; background: var(--bad-bg); color: var(--bad); padding: 10px 12px; border-radius: 8px; margin: 0; max-width: 100%; }

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useParams } from "react-router-dom";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Loading } from "./components/ui";
 import { roleKey, useI18n, type Key } from "./i18n";
 import { useSession, type Company } from "./session";
@@ -120,7 +121,9 @@ export function Layout() {
           <button className="lang" onClick={() => setLang(lang === "ar" ? "en" : "ar")}>{t("language")}</button>
         </div>
         <main className="content">
-          <Outlet />
+          <ErrorBoundary key={loc.pathname} title={t("genericError")} reload={t("reloadPage")}>
+            <Outlet />
+          </ErrorBoundary>
         </main>
       </div>
     </div>
