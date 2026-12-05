@@ -4,6 +4,7 @@ import { qs } from "../api";
 import { Async, Card, DateRange, Kpi, PageHead, Table, type Col } from "../components/ui";
 import { date, egp, n, today } from "../format";
 import { useI18n, useLabel, type Key } from "../i18n";
+import { useCan } from "../Layout";
 import { useApi } from "../session";
 
 type Line = { kind: string; id: string; number: string; date: string; debit: number; credit: number; note: string | null; balance: number };
@@ -18,6 +19,7 @@ export function CustomerCard() {
   const label = useLabel();
   const { companyId, customerId } = useParams();
   const [range, setRange] = useState({ from: "", to: today() });
+  const can = useCan();
   const q = useApi<Card_>(`/c/${companyId}/customers/${customerId}${qs(range)}`);
 
   const cols: Col<Line>[] = [
@@ -40,6 +42,8 @@ export function CustomerCard() {
           <>
             <PageHead title={c.name}>
               <DateRange from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
+              {can.invoice && <Link className="button" to={`../invoices/new?customer=${c.id}`}>{t("newInvoice")}</Link>}
+              {can.receive && <Link className="button" to={`../receipts/new?customer=${c.id}`}>{t("newReceipt")}</Link>}
               <button onClick={() => window.print()}>{t("print")}</button>
             </PageHead>
             <div className="kpis">

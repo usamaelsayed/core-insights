@@ -3,6 +3,7 @@ import { readSession } from "./auth/session";
 import { auth } from "./routes/auth";
 import { importRoute } from "./routes/import";
 import { members } from "./routes/members";
+import { posting } from "./routes/posting";
 import { reports } from "./routes/reports";
 import { sales } from "./routes/sales";
 import type { AppEnv, Role } from "./types";
@@ -59,6 +60,7 @@ scoped.use("*", async (c, next) => {
 });
 
 scoped.route("/", sales);
+scoped.route("/", posting);
 scoped.route("/", reports);
 scoped.route("/", members);
 scoped.route("/", importRoute);

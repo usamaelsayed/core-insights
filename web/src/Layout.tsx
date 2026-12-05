@@ -20,6 +20,16 @@ export const useCompany = () => {
   return me?.companies.find((c) => c.id === companyId) as Company;
 };
 
+/** What the current member may do; mirrors the API role checks. */
+export const useCan = () => {
+  const role = useCompany()?.role ?? "";
+  return {
+    invoice: ["owner", "accountant", "sales_manager"].includes(role),
+    receive: ["owner", "accountant", "sales_manager", "rep"].includes(role),
+    void: ["owner", "accountant"].includes(role),
+  };
+};
+
 export function Layout() {
   const { me, logout } = useSession();
   const { t, lang, setLang } = useI18n();

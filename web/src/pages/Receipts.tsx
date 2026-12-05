@@ -4,6 +4,8 @@ import { qs } from "../api";
 import { Async, Kpi, PageHead, sum, Table, type Col } from "../components/ui";
 import { date, egp, today, yearStart } from "../format";
 import { useI18n, useLabel } from "../i18n";
+import { VoidButton } from "../components/entry";
+import { useCan } from "../Layout";
 import { useApi } from "../session";
 
 type Row = { id: string; number: string; date: string; method: string; amount: number; reference: string | null; notes: string | null; chequeStatus: string | null; customerId: string; customer: string; rep: string | null };
@@ -15,6 +17,7 @@ export function Receipts() {
   const [range, setRange] = useState({ from: yearStart(), to: today() });
   const [q, setQ] = useState("");
   const dq = useDeferredValue(q.trim());
+  const can = useCan();
   const res = useApi<Row[]>(`/c/${companyId}/receipts${qs({ ...range, q: dq })}`);
 
   const cols: Col<Row>[] = [
@@ -26,6 +29,7 @@ export function Receipts() {
     { key: "reference", label: t("reference"), render: (r) => r.reference ?? "" },
     { key: "notes", label: t("note"), render: (r) => <span className="muted">{r.notes ?? ""}</span> },
     { key: "amount", label: `${t("amount")} (${t("egp")})`, num: true, render: (r) => egp(r.amount), total: (rows) => egp(sum(rows, (r) => r.amount)) },
+    ...(can.void ? [{ key: "x", label: "", render: (r: Row) => <VoidButton path={`/c/${companyId}/receipts/${r.id}/void`} onDone={res.reload} /> }] : []),
   ];
 
   return (
@@ -34,6 +38,7 @@ export function Receipts() {
         <input className="search" placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
         <label>{t("from")} <input type="date" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></label>
         <label>{t("to")} <input type="date" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></label>
+        {can.receive && <Link className="button primary" to="new">{t("newReceipt")}</Link>}
       </PageHead>
       <Async q={res}>
         {(rows) => {

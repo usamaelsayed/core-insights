@@ -92,3 +92,20 @@ receipts on screen is the next release.
 Read APIs (all under `/api/c/:companyId`): `GET /dashboard?from&to`, `/ar?asOf&all=1`,
 `/inventory`, `/customers?q`, `/customers/:id?from&to`, `/invoices?from&to&q`,
 `/invoices/:id`, `/receipts?from&to&q`, `/reps`, `/company`.
+
+## Data entry
+
+| Endpoint (under `/api/c/:companyId`) | Who | What |
+|---|---|---|
+| `GET /entry/products` | members | products with sellable batches (in stock, unexpired), FEFO order |
+| `GET /entry/customers/:id` | members (reps: own bricks) | balance, credit limit, current rep, open invoices |
+| `POST /invoices[?dryRun=1]` | owner, accountant, sales manager | post a sales invoice; dry run returns the preview |
+| `POST /invoices/:id/void` | owner, accountant | void with a reason; returns stock; refused if paid or returned against |
+| `POST /receipts` | owner, accountant, sales manager, rep (own customers) | record a receipt; settles the oldest open invoices |
+| `POST /receipts/:id/void` | owner, accountant | void with a reason |
+
+Posting rules: FEFO batch split (another batch needs a reason); expired stock
+is never sold; rep, brick and unit cost are frozen on the invoice; over the
+credit limit is refused unless an owner or sales manager gives a reason (audited);
+a trigger keeps stock from going below zero even when two people sell at once.
+Errors come back as `{ error: "invalid", problems: [{ code, line?, … }] }`.

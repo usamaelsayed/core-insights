@@ -179,6 +179,62 @@ const dict = {
   newPassword: ["اختر كلمة مرور (١٠ أحرف على الأقل)", "Choose a password (10+ characters)"],
   inviteInvalid: ["رابط الدعوة غير صالح أو انتهت صلاحيته", "This invitation link is invalid or has expired"],
   signInFirst: ["لديك حساب بالفعل. سجّل الدخول بنفس الحساب ثم افتح الرابط مرة أخرى.", "You already have an account. Sign in as that account, then open the link again."],
+  newInvoice: ["فاتورة جديدة", "New invoice"],
+  newReceipt: ["تحصيل جديد", "New receipt"],
+  pickCustomer: ["ابحث عن العميل بالاسم أو الكود…", "Search customer by name or code…"],
+  change: ["تغيير", "Change"],
+  addLine: ["+ إضافة صنف", "+ Add item"],
+  remove: ["حذف", "Remove"],
+  choose: ["اختر…", "Choose…"],
+  available: ["متاح", "available"],
+  autoBatch: ["تلقائي (الأقرب انتهاءً أولاً)", "Automatic (first expiry first)"],
+  overrideReason: ["سبب اختيار تشغيلة أخرى", "Reason for choosing another batch"],
+  discountPct: ["خصم %", "Discount %"],
+  priceOptional: ["السعر (اختياري)", "Price (optional)"],
+  notes: ["ملاحظات", "Notes"],
+  summary: ["ملخص الفاتورة", "Invoice summary"],
+  balanceNow: ["الرصيد الحالي", "Balance now"],
+  balanceAfter: ["الرصيد بعد الفاتورة", "Balance after"],
+  creditReason: ["سبب تجاوز حد الائتمان (يُسجَّل باسمك)", "Reason to exceed the credit limit (logged under your name)"],
+  postInvoice: ["ترحيل الفاتورة", "Post invoice"],
+  postReceipt: ["تسجيل التحصيل", "Record receipt"],
+  posting: ["جارٍ الترحيل…", "Posting…"],
+  nearExpiryWarn: ["تنتهي صلاحيتها قريباً", "expires soon"],
+  openInvoices: ["فواتير مفتوحة (تُسدَّد الأقدم أولاً)", "Open invoices (oldest are settled first)"],
+  open: ["المتبقي", "Open"],
+  chequeNo: ["رقم الشيك", "Cheque no."],
+  chequeBank: ["البنك", "Bank"],
+  chequeDue: ["تاريخ استحقاق الشيك", "Cheque due date"],
+  voidDoc: ["إلغاء المستند", "Void"],
+  voidReason: ["سبب الإلغاء", "Reason for voiding"],
+  confirmVoid: ["تأكيد الإلغاء", "Confirm void"],
+  cancel: ["تراجع", "Cancel"],
+  saved: ["تم الحفظ", "Saved"],
+  receiptSaved: ["تم تسجيل التحصيل رقم {number} وتوزيعه على {allocated} ج.م من الفواتير", "Receipt {number} recorded; {allocated} EGP applied to invoices"],
+  prob_bad_date: ["التاريخ غير صحيح", "The date is not valid"],
+  prob_future_date: ["لا يمكن استخدام تاريخ مستقبلي", "The date cannot be in the future"],
+  prob_customer_not_found: ["اختر العميل", "Choose a customer"],
+  prob_customer_inactive: ["هذا العميل موقوف", "This customer is disabled"],
+  prob_no_lines: ["أضف صنفاً واحداً على الأقل", "Add at least one item"],
+  prob_too_many_lines: ["الحد الأقصى ٥٠ صنفاً", "At most 50 items"],
+  prob_product_not_found: ["السطر {line}: اختر المنتج", "Line {line}: choose a product"],
+  prob_bad_qty: ["السطر {line}: الكمية يجب أن تكون رقماً صحيحاً أكبر من صفر", "Line {line}: quantity must be a whole number above zero"],
+  prob_bad_discount: ["السطر {line}: الخصم بين ٠ و ١٠٠٪", "Line {line}: discount must be 0–100%"],
+  prob_bad_price: ["السطر {line}: السعر غير صحيح", "Line {line}: the price is not valid"],
+  prob_batch_not_found: ["السطر {line}: التشغيلة غير متاحة", "Line {line}: that batch is not available"],
+  prob_batch_expired: ["السطر {line}: التشغيلة {batchNo} منتهية الصلاحية", "Line {line}: batch {batchNo} has expired"],
+  prob_insufficient_stock: ["السطر {line}: المتاح من {product} هو {available} فقط", "Line {line}: only {available} of {product} available"],
+  prob_override_reason_required: ["السطر {line}: اكتب سبب اختيار التشغيلة {batchNo} بدل الأقرب انتهاءً", "Line {line}: give a reason for using batch {batchNo} instead of the earliest expiry"],
+  prob_credit_limit: ["الرصيد بعد الفاتورة سيتجاوز حد الائتمان", "This invoice takes the customer over their credit limit"],
+  prob_credit_override_forbidden: ["تجاوز حد الائتمان يحتاج مالك أو مدير مبيعات", "Only an owner or sales manager can exceed the credit limit"],
+  prob_stock_changed: ["تغير المخزون أثناء الحفظ، راجع الكميات وحاول مرة أخرى", "Stock changed while saving; check the quantities and try again"],
+  prob_bad_method: ["اختر طريقة الدفع", "Choose the payment method"],
+  prob_bad_amount: ["المبلغ يجب أن يكون أكبر من صفر", "The amount must be above zero"],
+  prob_cheque_no_required: ["اكتب رقم الشيك", "Enter the cheque number"],
+  prob_cheque_due_required: ["اكتب تاريخ استحقاق الشيك", "Enter the cheque due date"],
+  prob_reason_required: ["اكتب سبب الإلغاء", "Enter a reason"],
+  prob_not_posted: ["المستند ملغى بالفعل", "This document is already void"],
+  prob_has_payments_or_returns: ["لا يمكن إلغاء فاتورة عليها تحصيلات أو مرتجعات", "Cannot void an invoice that has payments or returns against it"],
   dataEntrySoon: ["إدخال الفواتير والتحصيلات من الشاشات قادم في المرحلة التالية.", "Entering invoices and receipts on screen comes in the next release."],
 } as const satisfies Record<string, readonly [string, string]>;
 
@@ -203,6 +259,17 @@ export const useI18n = () => useContext(I18n);
 /** Dictionary key for a membership role ("rep" and "warehouse" clash with other words). */
 export const roleKey = (role: string): Key =>
   role === "rep" ? "repRole" : role === "warehouse" ? "warehouseRole" : (role as Key);
+
+/** Turns API problems ({code, line, …}) into readable sentences. */
+export const useProblems = () => {
+  const { t } = useI18n();
+  return (problems: { code: string; [k: string]: unknown }[] | undefined) =>
+    (problems ?? []).map((p) => {
+      const key = `prob_${p.code}`;
+      const text = key in dict ? t(key as Key) : p.code;
+      return text.replace(/\{(\w+)\}/g, (_, k) => String(p[k] ?? ""));
+    });
+};
 
 /** Translate a value that matches a dictionary key (statuses, methods…), else show it as is. */
 export const useLabel = () => {

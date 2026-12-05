@@ -1,0 +1,200 @@
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { api, ApiError } from "../api";
+import { CustomerPicker, toPiastres, type EntryCustomer } from "../components/entry";
+import { Badge, Card, PageHead } from "../components/ui";
+import { date as fmtDate, egp, n, today } from "../format";
+import { useI18n, useProblems } from "../i18n";
+import { useApi } from "../session";
+
+type Product = { id: string; name: string; vatBp: number; onHand: number; batches: { id: string; batchNo: string; expiryDate: string; onHand: number; salePrice: number }[] };
+type Line = { key: number; productId: string; qty: string; discount: string; price: string; batchId: string; overrideReason: string };
+type Preview = {
+  dueDate: string; subtotal: number; vatTotal: number; total: number; balanceBefore: number; balanceAfter: number; creditLimit: number;
+  creditStatus: string; canOverrideCredit: boolean;
+  lines: { product: string; batchNo: string; expiryDate: string; qty: number; unitPrice: number; discountBp: number; net: number; vat: number; nearExpiry: boolean }[];
+};
+type Problem = { code: string; [k: string]: unknown };
+
+let nextKey = 1;
+const blank = (): Line => ({ key: nextKey++, productId: "", qty: "", discount: "", price: "", batchId: "", overrideReason: "" });
+
+export function NewInvoice() {
+  const { t } = useI18n();
+  const problemText = useProblems();
+  const { companyId } = useParams();
+  const [params] = useSearchParams();
+  const nav = useNavigate();
+  const base = `/c/${companyId}`;
+  const products = useApi<Product[]>(`${base}/entry/products`);
+  const [customer, setCustomer] = useState<EntryCustomer | null>(null);
+  const [date, setDate] = useState(today());
+  const [lines, setLines] = useState<Line[]>([blank()]);
+  const [notes, setNotes] = useState("");
+  const [creditReason, setCreditReason] = useState("");
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [problems, setProblems] = useState<Problem[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  // Opened from a customer card: start with that customer.
+  useEffect(() => {
+    const id = params.get("customer");
+    if (id) api<EntryCustomer>(`${base}/entry/customers/${id}`).then(setCustomer, () => {});
+  }, [base, params]);
+
+  const payload = useMemo(() => ({
+    customerId: customer?.id,
+    date,
+    notes: notes || undefined,
+    creditOverrideReason: creditReason || undefined,
+    lines: lines
+      .filter((l) => l.productId || l.qty)
+      .map((l) => ({
+        productId: l.productId,
+        qty: Number(l.qty),
+        discountBp: l.discount ? Math.round(Number(l.discount) * 100) : 0,
+        unitPrice: l.price ? toPiastres(l.price) ?? -1 : undefined,
+        batchId: l.batchId || undefined,
+        overrideReason: l.overrideReason || undefined,
+      })),
+  }), [customer, date, lines, notes, creditReason]);
+
+  // Live preview: the server splits batches (FEFO), prices and checks credit.
+  useEffect(() => {
+    if (!customer || !payload.lines.some((l) => l.productId && l.qty > 0)) {
+      setPreview(null);
+      setProblems([]);
+      return;
+    }
+    let live = true;
+    const timer = setTimeout(() => {
+      api<{ preview: Preview }>(`${base}/invoices?dryRun=1`, { body: payload })
+        .then((r) => live && (setPreview(r.preview), setProblems([])))
+        .catch((e) => {
+          if (!live || !(e instanceof ApiError)) return;
+          setPreview(e.body?.preview ?? null);
+          setProblems(e.body?.problems ?? [{ code: e.message }]);
+        });
+    }, 300);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [base, payload, customer]);
+
+  async function post() {
+    setBusy(true);
+    try {
+      const r = await api<{ id: string }>(`${base}/invoices`, { body: payload });
+      nav(`../invoices/${r.id}`, { replace: true });
+    } catch (e) {
+      if (e instanceof ApiError) setProblems(e.body?.problems ?? [{ code: e.message }]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const set = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  const prodById = new Map((products.data ?? []).map((p) => [p.id, p]));
+  const over = preview?.creditStatus === "over_limit";
+  const blocking = problems.filter((p) => p.code !== "credit_limit");
+  const ready = !!preview && !blocking.length && (!over || (preview.canOverrideCredit && creditReason.trim().length > 0));
+
+  return (
+    <>
+      <PageHead title={t("newInvoice")}>
+        <label>{t("date")} <input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
+      </PageHead>
+
+      <Card title={t("customer")}>
+        <CustomerPicker base={base} value={customer} onChange={setCustomer} />
+      </Card>
+
+      <Card title={t("lines")}>
+        <div className="entry-lines">
+          {lines.map((l, i) => {
+            const p = prodById.get(l.productId);
+            const firstBatch = p?.batches[0]?.id;
+            return (
+              <div className="entry-line" key={l.key}>
+                <span className="muted line-no">{i + 1}</span>
+                <select value={l.productId} onChange={(e) => set(l.key, { productId: e.target.value, batchId: "", overrideReason: "" })}>
+                  <option value="">{t("product")}…</option>
+                  {(products.data ?? []).map((p) => (
+                    <option key={p.id} value={p.id} disabled={!p.onHand}>{p.name} — {n(p.onHand)} {t("available")}</option>
+                  ))}
+                </select>
+                <input className="qty" type="number" min={1} step={1} placeholder={t("qty")} value={l.qty} onChange={(e) => set(l.key, { qty: e.target.value })} />
+                <input className="pct" type="number" min={0} max={100} step="0.5" placeholder={t("discountPct")} value={l.discount} onChange={(e) => set(l.key, { discount: e.target.value })} />
+                <input className="money" inputMode="decimal" placeholder={t("priceOptional")} value={l.price} onChange={(e) => set(l.key, { price: e.target.value })} />
+                <select value={l.batchId} disabled={!p} onChange={(e) => set(l.key, { batchId: e.target.value })}>
+                  <option value="">{t("autoBatch")}</option>
+                  {p?.batches.map((b) => (
+                    <option key={b.id} value={b.id}>{b.batchNo} · {fmtDate(b.expiryDate)} · {n(b.onHand)} · {egp(b.salePrice)}</option>
+                  ))}
+                </select>
+                <button type="button" className="small" onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((x) => x.key !== l.key) : [blank()]))}>{t("remove")}</button>
+                {l.batchId && l.batchId !== firstBatch && (
+                  <input className="reason" placeholder={t("overrideReason")} value={l.overrideReason} onChange={(e) => set(l.key, { overrideReason: e.target.value })} />
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <button type="button" className="link add-line" onClick={() => setLines((ls) => [...ls, blank()])}>{t("addLine")}</button>
+        <label className="notes">{t("notes")}<input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500} /></label>
+      </Card>
+
+      {(preview || problems.length > 0) && (
+        <Card title={t("summary")}>
+          {blocking.length > 0 && <ul className="problems">{problemText(blocking).map((p) => <li key={p}>{p}</li>)}</ul>}
+          {preview && preview.lines.length > 0 && (
+            <>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>{t("product")}</th><th>{t("batch")}</th><th>{t("expiry")}</th><th className="num">{t("qty")}</th><th className="num">{t("unitPrice")}</th><th className="num">{t("discount")}</th><th className="num">{t("net")}</th></tr>
+                  </thead>
+                  <tbody>
+                    {preview.lines.map((l, i) => (
+                      <tr key={i}>
+                        <td>{l.product}</td><td>{l.batchNo}</td>
+                        <td>{fmtDate(l.expiryDate)} {l.nearExpiry && <Badge value="expiring" label={t("nearExpiryWarn")} />}</td>
+                        <td className="num">{n(l.qty)}</td><td className="num">{egp(l.unitPrice)}</td>
+                        <td className="num">{l.discountBp ? `${n(l.discountBp / 100)}%` : "—"}</td><td className="num">{egp(l.net)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="entry-totals">
+                <dl className="facts compact">
+                  <div><dt>{t("dueDate")}</dt><dd>{fmtDate(preview.dueDate)}</dd></div>
+                  <div><dt>{t("balanceNow")}</dt><dd className="num">{egp(preview.balanceBefore)}</dd></div>
+                  <div><dt>{t("balanceAfter")}</dt><dd className="num">{egp(preview.balanceAfter)} <Badge value={preview.creditStatus} /></dd></div>
+                  <div><dt>{t("creditLimit")}</dt><dd className="num">{egp(preview.creditLimit, false)}</dd></div>
+                </dl>
+                <div className="inv-totals">
+                  <div><span>{t("subtotal")}</span><span className="num">{egp(preview.subtotal)}</span></div>
+                  {preview.vatTotal > 0 && <div><span>{t("vat")}</span><span className="num">{egp(preview.vatTotal)}</span></div>}
+                  <div className="grand"><span>{t("total")} ({t("egp")})</span><span className="num">{egp(preview.total)}</span></div>
+                </div>
+              </div>
+              {over && (
+                <div className="credit-box">
+                  <b>{problemText([{ code: "credit_limit" }])[0]}</b>
+                  {preview.canOverrideCredit
+                    ? <input placeholder={t("creditReason")} value={creditReason} onChange={(e) => setCreditReason(e.target.value)} maxLength={300} />
+                    : <div>{problemText([{ code: "credit_override_forbidden" }])[0]}</div>}
+                </div>
+              )}
+            </>
+          )}
+          <div className="entry-actions">
+            <button className="primary" disabled={!ready || busy} onClick={post}>{busy ? t("posting") : t("postInvoice")}</button>
+          </div>
+        </Card>
+      )}
+    </>
+  );
+}

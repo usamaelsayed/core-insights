@@ -13,6 +13,8 @@ import { Invite } from "./pages/Invite";
 import { InvoiceView } from "./pages/InvoiceView";
 import { Invoices } from "./pages/Invoices";
 import { Login } from "./pages/Login";
+import { NewInvoice } from "./pages/NewInvoice";
+import { NewReceipt } from "./pages/NewReceipt";
 import { Receipts } from "./pages/Receipts";
 import { Team } from "./pages/Team";
 import { SessionProvider } from "./session";
@@ -34,6 +36,8 @@ createRoot(document.getElementById("root")!).render(
               <Route path="customers/:customerId" element={<CustomerCard />} />
               <Route path="ar" element={<Ar />} />
               <Route path="invoices" element={<Invoices />} />
+              <Route path="invoices/new" element={<NewInvoice />} />
+              <Route path="receipts/new" element={<NewReceipt />} />
               <Route path="invoices/:invoiceId" element={<InvoiceView />} />
               <Route path="receipts" element={<Receipts />} />
               <Route path="inventory" element={<Inventory />} />

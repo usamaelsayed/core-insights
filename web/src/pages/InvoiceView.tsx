@@ -2,6 +2,8 @@ import { useParams } from "react-router-dom";
 import { Async, Badge } from "../components/ui";
 import { date, egp, n } from "../format";
 import { useI18n } from "../i18n";
+import { VoidButton } from "../components/entry";
+import { useCan } from "../Layout";
 import { useApi } from "../session";
 
 type Line = { lineNo: number; product: string; batchNo: string; expiryDate: string; qty: number; unitPrice: number; discountBp: number; net: number; vat: number };
@@ -10,6 +12,7 @@ type Line = { lineNo: number; product: string; batchNo: string; expiryDate: stri
 export function InvoiceView() {
   const { t, lang } = useI18n();
   const { companyId, invoiceId } = useParams();
+  const can = useCan();
   const q = useApi<{ invoice: Record<string, any>; lines: Line[] }>(`/c/${companyId}/invoices/${invoiceId}`);
 
   return (
@@ -21,7 +24,10 @@ export function InvoiceView() {
           <>
             <div className="page-head no-print">
               <button className="link" onClick={() => history.back()}>{t("back")}</button>
-              <button className="primary" onClick={() => window.print()}>{t("print")}</button>
+              <div className="toolbar">
+                {can.void && i.status === "posted" && <VoidButton path={`/c/${companyId}/invoices/${invoiceId}/void`} onDone={q.reload} />}
+                <button className="primary" onClick={() => window.print()}>{t("print")}</button>
+              </div>
             </div>
             <article className="invoice">
               <header className="inv-head">
@@ -73,6 +79,7 @@ export function InvoiceView() {
                 <div className="grand"><span>{t("total")} ({t("egp")})</span><span className="num">{egp(i.total)}</span></div>
               </div>
               {i.notes && <p className="muted">{i.notes}</p>}
+              {i.void_reason && <p className="form-error">{t("void")}: {i.void_reason}</p>}
             </article>
           </>
         );

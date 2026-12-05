@@ -247,6 +247,7 @@ export async function runImport(
   type Batch = { id: string; cost: number; price: number; receivedOn: string };
   const batchIds = new Map<string, Batch>(); // product \0 batchNo
   const batchRows: Row[] = [], grRows: Row[] = [], moveRows: Row[] = [];
+  let maxReceiptNo = 0;
   const grIds = new Map<string, string>();
   const events: { date: string; order: number; batch: string; qty: number; where: string }[] = [];
   let grNo = 0;
@@ -394,6 +395,7 @@ export async function runImport(
     const amount = money(r.amount);
     receiptTotal += amount;
     const rid = id();
+    maxReceiptNo = Math.max(maxReceiptNo, i + 1);
     receiptRows.push([
       rid, companyId, `R-${i + 1}`, r.date, cust.id, method, amount, r.reference ?? null,
       repFor(cust.brickId, r.date), "posted", notes,
@@ -479,7 +481,7 @@ export async function runImport(
     ...insertMany(db, "receipt_allocations", ["company_id", "receipt_id", "invoice_id", "amount"], allocRows),
     ...insertMany(db, "cash_entries", ["id", "company_id", "date", "category_id", "description", "amount", "method", "counterparty", "rep_id", "reference"], cashRows),
     db.prepare("UPDATE number_series SET next_no = ? WHERE company_id = ? AND series = 'invoice'").bind(maxInvoiceNo + 1, companyId),
-    db.prepare("UPDATE number_series SET prefix = 'R-', next_no = ? WHERE company_id = ? AND series = 'receipt'").bind(receiptRows.length + 1, companyId),
+    db.prepare("UPDATE number_series SET prefix = 'R-', next_no = ? WHERE company_id = ? AND series = 'receipt'").bind(maxReceiptNo + 1, companyId), // numbers keep the sheet row, so skipped rows leave gaps
     db.prepare("UPDATE number_series SET prefix = 'GR-', next_no = ? WHERE company_id = ? AND series = 'goods_receipt'").bind(grNo + 1, companyId),
     db.prepare("UPDATE number_series SET prefix = 'CN-', next_no = ? WHERE company_id = ? AND series = 'credit_note'").bind(cnRows.length + 1, companyId),
     db

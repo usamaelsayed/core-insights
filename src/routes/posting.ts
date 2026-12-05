@@ -1,0 +1,399 @@
+import { Hono, type Context } from "hono";
+import { auditStmt, requireRole } from "../lib/guard";
+import { customerScope } from "../lib/scope";
+import { readJson, str } from "../lib/validate";
+import type { AppEnv } from "../types";
+
+// Data entry: sales invoices and customer receipts.
+// Every posting runs as ONE D1 batch (a single transaction): the document, its
+// lines, stock movements, number series and audit row land together or not at all.
+export const posting = new Hono<AppEnv>();
+
+const canInvoice = requireRole("owner", "accountant", "sales_manager");
+const canReceive = requireRole("owner", "accountant", "sales_manager", "rep");
+const canVoid = requireRole("owner", "accountant");
+const canOverrideCredit = (role: string) => role === "owner" || role === "sales_manager";
+
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+const todayStr = () => new Date().toISOString().slice(0, 10);
+const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * 86_400_000).toISOString().slice(0, 10);
+const intIn = (v: unknown, min: number, max: number) =>
+  typeof v === "number" && Number.isInteger(v) && v >= min && v <= max ? v : null;
+
+type Problem = { code: string; line?: number; [k: string]: unknown };
+
+/** The customer as the poster may see it, with balance, credit settings and current rep. */
+async function loadCustomer(c: Context<AppEnv>, customerId: unknown, date: string) {
+  if (typeof customerId !== "string") return null;
+  const scope = customerScope(c);
+  return c.env.DB.prepare(
+    `SELECT cu.id, cu.name, cu.code, cu.brick_id, cu.active, vb.balance,
+            COALESCE(cu.credit_limit, co.default_credit_limit) AS credit_limit,
+            COALESCE(cu.terms_days, co.default_terms_days) AS terms_days,
+            co.near_limit_bp, co.default_vat_bp, co.expiry_critical_days,
+            (SELECT a.rep_id FROM rep_brick_assignments a WHERE a.company_id = cu.company_id AND a.brick_id = cu.brick_id
+               AND a.valid_from <= ? AND (a.valid_to IS NULL OR a.valid_to >= ?) ORDER BY a.valid_from DESC LIMIT 1) AS rep_id
+       FROM customers cu JOIN companies co ON co.id = cu.company_id
+       JOIN v_customer_balance vb ON vb.customer_id = cu.id
+      WHERE cu.company_id = ? AND cu.id = ? AND ${scope.sql}`,
+  )
+    .bind(date, date, c.get("companyId"), customerId, ...scope.params)
+    .first<{
+      id: string; name: string; code: string; brick_id: string; active: number; balance: number; credit_limit: number;
+      terms_days: number; near_limit_bp: number; default_vat_bp: number; expiry_critical_days: number; rep_id: string | null;
+    }>();
+}
+
+
+/**
+ * Invoices that are really still open. Imported receipts are not linked to
+ * invoices, so per-invoice "paid" is incomplete. The customer balance is the
+ * truth: it is made of the NEWEST invoices (same rule as the aging report).
+ * Returned oldest first, which is the order receipts settle them.
+ */
+async function openInvoices(db: D1Database, companyId: string, customerId: string, balance: number) {
+  const { results } = await db
+    .prepare(
+      `SELECT invoice_id AS id, number, date, due_date AS dueDate, total, total - credited - paid AS open
+         FROM v_invoice_open WHERE company_id = ? AND customer_id = ? AND total - credited - paid > 0
+        ORDER BY date DESC, CAST(number AS INTEGER) DESC`,
+    )
+    .bind(companyId, customerId)
+    .all<{ id: string; number: string; date: string; dueDate: string; total: number; open: number }>();
+  let left = balance;
+  const out: typeof results = [];
+  for (const r of results) {
+    if (left <= 0) break;
+    const open = Math.min(r.open, left);
+    out.push({ ...r, open });
+    left -= open;
+  }
+  return out.reverse();
+}
+
+// ───────────────────────── Lookups for the entry screens ─────────────────────────
+
+/** Products with sellable batches (in stock, not expired), FEFO order. */
+posting.get("/entry/products", async (c) => {
+  const co = c.get("companyId");
+  const t = todayStr();
+  const { results } = await c.env.DB.prepare(
+    `SELECT p.id, p.name, COALESCE(p.vat_bp, comp.default_vat_bp) AS vatBp,
+            s.batch_id AS batchId, s.batch_no AS batchNo, s.expiry_date AS expiryDate, s.on_hand AS onHand, s.sale_price AS salePrice
+       FROM products p JOIN companies comp ON comp.id = p.company_id
+       LEFT JOIN v_batch_stock s ON s.product_id = p.id AND s.on_hand > 0 AND s.expiry_date > ?
+      WHERE p.company_id = ? AND p.active = 1
+      ORDER BY p.name, s.expiry_date`,
+  )
+    .bind(t, co)
+    .all<{ id: string; name: string; vatBp: number; batchId: string | null; batchNo: string; expiryDate: string; onHand: number; salePrice: number }>();
+  const map = new Map<string, { id: string; name: string; vatBp: number; onHand: number; batches: unknown[] }>();
+  for (const r of results) {
+    const p = map.get(r.id) ?? { id: r.id, name: r.name, vatBp: r.vatBp, onHand: 0, batches: [] };
+    if (r.batchId) {
+      p.onHand += r.onHand;
+      p.batches.push({ id: r.batchId, batchNo: r.batchNo, expiryDate: r.expiryDate, onHand: r.onHand, salePrice: r.salePrice });
+    }
+    map.set(r.id, p);
+  }
+  return c.json([...map.values()]);
+});
+
+/** Customer facts for the entry screens: balance, limit, rep, open invoices. */
+posting.get("/entry/customers/:id", async (c) => {
+  const cu = await loadCustomer(c, c.req.param("id"), todayStr());
+  if (!cu) return c.json({ error: "not_found" }, 404);
+  const open = await openInvoices(c.env.DB, c.get("companyId"), cu.id, cu.balance);
+  const rep = cu.rep_id ? await c.env.DB.prepare("SELECT name FROM reps WHERE id = ?").bind(cu.rep_id).first<{ name: string }>() : null;
+  return c.json({
+    id: cu.id, name: cu.name, code: cu.code, balance: cu.balance, creditLimit: cu.credit_limit, termsDays: cu.terms_days,
+    rep: rep?.name ?? null, openInvoices: open,
+  });
+});
+
+// ───────────────────────── Sales invoices ─────────────────────────
+
+type PlanLine = {
+  productId: string; product: string; batchId: string; batchNo: string; expiryDate: string; qty: number;
+  unitPrice: number; discountBp: number; vatBp: number; net: number; vat: number; unitCost: number; overrideReason: string | null;
+};
+
+posting.post("/invoices", canInvoice, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const user = c.get("user");
+  const dryRun = c.req.query("dryRun") === "1";
+  const body = await readJson(c);
+  const problems: Problem[] = [];
+
+  const date = typeof body?.date === "string" && ISO.test(body.date) ? body.date : null;
+  if (!date) problems.push({ code: "bad_date" });
+  else if (date > todayStr()) problems.push({ code: "future_date" });
+  const d = date ?? todayStr();
+
+  const cu = await loadCustomer(c, body?.customerId, d);
+  if (!cu) problems.push({ code: "customer_not_found" });
+  else if (!cu.active) problems.push({ code: "customer_inactive" });
+
+  const rawLines = Array.isArray(body?.lines) ? (body!.lines as Record<string, unknown>[]) : [];
+  if (!rawLines.length) problems.push({ code: "no_lines" });
+  if (rawLines.length > 50) problems.push({ code: "too_many_lines" });
+
+  // Sellable stock for every product on the invoice, earliest expiry first.
+  const productIds = [...new Set(rawLines.map((l) => l?.productId).filter((x): x is string => typeof x === "string"))].slice(0, 50);
+  const stock = productIds.length
+    ? (
+        await db
+          .prepare(
+            `SELECT p.id AS product_id, p.name, COALESCE(p.vat_bp, comp.default_vat_bp) AS vat_bp,
+                    s.batch_id, s.batch_no, s.expiry_date, s.on_hand, s.unit_cost, s.sale_price
+               FROM products p JOIN companies comp ON comp.id = p.company_id
+               LEFT JOIN v_batch_stock s ON s.product_id = p.id AND s.on_hand > 0
+              WHERE p.company_id = ? AND p.active = 1 AND p.id IN (${productIds.map(() => "?").join(",")})
+              ORDER BY s.expiry_date`,
+          )
+          .bind(co, ...productIds)
+          .all<{
+            product_id: string; name: string; vat_bp: number; batch_id: string | null; batch_no: string; expiry_date: string;
+            on_hand: number; unit_cost: number; sale_price: number;
+          }>()
+      ).results
+    : [];
+  const left = new Map(stock.filter((s) => s.batch_id).map((s) => [s.batch_id!, s.on_hand]));
+
+  const plan: PlanLine[] = [];
+  rawLines.slice(0, 50).forEach((l, i) => {
+    const line = i + 1;
+    const rows = stock.filter((s) => s.product_id === l?.productId);
+    if (!rows.length) return problems.push({ code: "product_not_found", line });
+    const qty = intIn(l.qty, 1, 1_000_000);
+    if (!qty) return problems.push({ code: "bad_qty", line });
+    const discountBp = l.discountBp == null ? 0 : intIn(l.discountBp, 0, 10_000);
+    if (discountBp == null) return problems.push({ code: "bad_discount", line });
+    const price = l.unitPrice == null ? null : intIn(l.unitPrice, 0, 1_000_000_00);
+    if (l.unitPrice != null && price == null) return problems.push({ code: "bad_price", line });
+
+    // Only unexpired batches can be sold.
+    const sellable = rows.filter((s) => s.batch_id && s.expiry_date > d && (left.get(s.batch_id) ?? 0) > 0);
+    const take = (s: (typeof rows)[number], q: number, reason: string | null) => {
+      left.set(s.batch_id!, (left.get(s.batch_id!) ?? 0) - q);
+      const unitPrice = price ?? s.sale_price;
+      const net = Math.round((q * unitPrice * (10_000 - discountBp)) / 10_000);
+      plan.push({
+        productId: s.product_id, product: s.name, batchId: s.batch_id!, batchNo: s.batch_no, expiryDate: s.expiry_date, qty: q,
+        unitPrice, discountBp, vatBp: s.vat_bp, net, vat: Math.round((net * s.vat_bp) / 10_000), unitCost: s.unit_cost, overrideReason: reason,
+      });
+    };
+
+    if (typeof l.batchId === "string" && l.batchId) {
+      const s = rows.find((r) => r.batch_id === l.batchId);
+      if (!s) return problems.push({ code: "batch_not_found", line });
+      if (s.expiry_date <= d) return problems.push({ code: "batch_expired", line, batchNo: s.batch_no });
+      const avail = left.get(s.batch_id!) ?? 0;
+      if (avail < qty) return problems.push({ code: "insufficient_stock", line, product: s.name, available: avail });
+      const fefoFirst = sellable[0]?.batch_id;
+      const reason = fefoFirst && fefoFirst !== s.batch_id ? str(l.overrideReason, 200) : null;
+      if (fefoFirst && fefoFirst !== s.batch_id && !reason) return problems.push({ code: "override_reason_required", line, batchNo: s.batch_no });
+      take(s, qty, reason);
+    } else {
+      const avail = sellable.reduce((sum, s) => sum + (left.get(s.batch_id!) ?? 0), 0);
+      if (avail < qty) return problems.push({ code: "insufficient_stock", line, product: rows[0].name, available: avail });
+      let need = qty;
+      for (const s of sellable) {
+        if (!need) break;
+        const q = Math.min(need, left.get(s.batch_id!) ?? 0);
+        if (q > 0) take(s, q, null);
+        need -= q;
+      }
+    }
+  });
+
+  const subtotal = plan.reduce((s, l) => s + l.net, 0);
+  const vatTotal = plan.reduce((s, l) => s + l.vat, 0);
+  const total = subtotal + vatTotal;
+  const balanceAfter = (cu?.balance ?? 0) + total;
+  const limit = cu?.credit_limit ?? 0;
+  const overLimit = !!cu && total > 0 && balanceAfter > limit;
+  const creditReason = str(body?.creditOverrideReason, 300);
+  if (overLimit && !dryRun) {
+    if (!creditReason) problems.push({ code: "credit_limit", balanceAfter, limit, canOverride: canOverrideCredit(c.get("role")) });
+    else if (!canOverrideCredit(c.get("role"))) problems.push({ code: "credit_override_forbidden" });
+  }
+  const notes = str(body?.notes, 500);
+
+  const critical = addDays(d, cu?.expiry_critical_days ?? 90);
+  const preview = {
+    customer: cu ? { id: cu.id, name: cu.name, code: cu.code } : null,
+    date: d, dueDate: addDays(d, cu?.terms_days ?? 0),
+    lines: plan.map(({ unitCost, ...l }) => ({ ...l, nearExpiry: l.expiryDate <= critical })),
+    subtotal, vatTotal, total,
+    balanceBefore: cu?.balance ?? 0, balanceAfter, creditLimit: limit,
+    creditStatus: overLimit ? "over_limit" : cu && balanceAfter > (limit * cu.near_limit_bp) / 10_000 ? "near_limit" : "ok",
+    canOverrideCredit: canOverrideCredit(c.get("role")),
+  };
+
+  if (problems.length) return c.json({ error: "invalid", problems, preview }, 422);
+  if (dryRun) return c.json({ preview });
+
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const stmts: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `INSERT INTO sales_invoices (id, company_id, number, date, due_date, customer_id, brick_id, rep_id, status,
+                                     subtotal, vat_total, total, notes, created_by, posted_at)
+         VALUES (?1, ?2, (SELECT prefix || next_no FROM number_series WHERE company_id = ?2 AND series = 'invoice'),
+                 ?3, ?4, ?5, ?6, ?7, 'posted', ?8, ?9, ?10, ?11, ?12, ?13)`,
+      )
+      .bind(id, co, d, preview.dueDate, cu!.id, cu!.brick_id, cu!.rep_id, subtotal, vatTotal, total, notes, user.id, now),
+    db.prepare("UPDATE number_series SET next_no = next_no + 1 WHERE company_id = ? AND series = 'invoice'").bind(co),
+    ...plan.flatMap((l, i) => [
+      db
+        .prepare(
+          `INSERT INTO sales_invoice_lines (id, company_id, invoice_id, line_no, product_id, batch_id, qty, unit_price, discount_bp,
+                                            vat_bp, net_amount, vat_amount, unit_cost, batch_override_reason)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(crypto.randomUUID(), co, id, i + 1, l.productId, l.batchId, l.qty, l.unitPrice, l.discountBp, l.vatBp, l.net, l.vat, l.unitCost, l.overrideReason),
+      db
+        .prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id) VALUES (?, ?, ?, ?, ?, 'sale', 'sales_invoice', ?)")
+        .bind(crypto.randomUUID(), co, l.batchId, d, -l.qty, id),
+    ]),
+    auditStmt(db, {
+      companyId: co, userId: user.id, entity: "sales_invoices", entityId: id, action: "post",
+      after: { total, lines: plan.length, creditOverride: overLimit ? { reason: creditReason, balanceAfter, limit } : undefined },
+    }),
+  ];
+  try {
+    await db.batch(stmts);
+  } catch (e) {
+    // Someone else sold the same stock a moment ago.
+    if (String(e).includes("insufficient_stock")) return c.json({ error: "invalid", problems: [{ code: "stock_changed" }] }, 409);
+    throw e;
+  }
+  const row = await db.prepare("SELECT number FROM sales_invoices WHERE id = ?").bind(id).first<{ number: string }>();
+  return c.json({ id, number: row?.number, total }, 201);
+});
+
+posting.post("/invoices/:id/void", canVoid, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const reason = str((await readJson(c))?.reason, 300);
+  if (!reason) return c.json({ error: "invalid", problems: [{ code: "reason_required" }] }, 400);
+  const inv = await db
+    .prepare("SELECT id, number, status, total FROM sales_invoices WHERE company_id = ? AND id = ?")
+    .bind(co, c.req.param("id"))
+    .first<{ id: string; number: string; status: string; total: number }>();
+  if (!inv) return c.json({ error: "not_found" }, 404);
+  if (inv.status !== "posted") return c.json({ error: "invalid", problems: [{ code: "not_posted" }] }, 409);
+  const linked = await db
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM receipt_allocations a JOIN receipts r ON r.id = a.receipt_id WHERE a.invoice_id = ?1 AND r.status = 'posted')
+            + (SELECT COUNT(*) FROM credit_notes WHERE invoice_id = ?1 AND status = 'posted') AS n`,
+    )
+    .bind(inv.id)
+    .first<{ n: number }>();
+  if (linked?.n) return c.json({ error: "invalid", problems: [{ code: "has_payments_or_returns" }] }, 409);
+
+  const { results: moves } = await db
+    .prepare("SELECT batch_id, date, qty FROM stock_movements WHERE company_id = ? AND source_type = 'sales_invoice' AND source_id = ?")
+    .bind(co, inv.id)
+    .all<{ batch_id: string; qty: number }>();
+  const today = todayStr();
+  await db.batch([
+    db.prepare("UPDATE sales_invoices SET status = 'void', void_reason = ? WHERE id = ? AND status = 'posted'").bind(reason, inv.id),
+    ...moves.map((m) =>
+      db
+        .prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id) VALUES (?, ?, ?, ?, ?, 'void', 'sales_invoice', ?)")
+        .bind(crypto.randomUUID(), co, m.batch_id, today, -m.qty, inv.id),
+    ),
+    auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "sales_invoices", entityId: inv.id, action: "void", before: { status: "posted", total: inv.total }, after: { reason } }),
+  ]);
+  return c.json({ ok: true });
+});
+
+// ───────────────────────── Receipts ─────────────────────────
+
+const METHODS = ["cash", "vf_cash", "instapay", "bank_transfer", "cheque"];
+
+posting.post("/receipts", canReceive, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const user = c.get("user");
+  const body = await readJson(c);
+  const problems: Problem[] = [];
+
+  const date = typeof body?.date === "string" && ISO.test(body.date) ? body.date : null;
+  if (!date) problems.push({ code: "bad_date" });
+  else if (date > todayStr()) problems.push({ code: "future_date" });
+  const d = date ?? todayStr();
+  const cu = await loadCustomer(c, body?.customerId, d);
+  if (!cu) problems.push({ code: "customer_not_found" });
+  const method = typeof body?.method === "string" && METHODS.includes(body.method) ? body.method : null;
+  if (!method) problems.push({ code: "bad_method" });
+  const amount = intIn(body?.amount, 1, 100_000_000_00);
+  if (!amount) problems.push({ code: "bad_amount" });
+  const reference = str(body?.reference, 100);
+  const notes = str(body?.notes, 500);
+  let cheque: { no: string; bank: string | null; due: string } | null = null;
+  if (method === "cheque") {
+    const no = str(body?.chequeNo, 50);
+    const due = typeof body?.chequeDue === "string" && ISO.test(body.chequeDue) ? body.chequeDue : null;
+    if (!no) problems.push({ code: "cheque_no_required" });
+    if (!due) problems.push({ code: "cheque_due_required" });
+    if (no && due) cheque = { no, bank: str(body?.chequeBank, 100), due };
+  }
+  if (problems.length) return c.json({ error: "invalid", problems }, 422);
+
+  // Settle the oldest open invoices first (the same rule the aging report uses).
+  const allocations: { invoiceId: string; amount: number }[] = [];
+  if (body?.allocate !== "none") {
+    const open = await openInvoices(db, co, cu!.id, cu!.balance);
+    let left = amount!;
+    for (const o of open) {
+      if (!left) break;
+      const a = Math.min(left, o.open);
+      allocations.push({ invoiceId: o.id, amount: a });
+      left -= a;
+    }
+  }
+
+  const id = crypto.randomUUID();
+  const collectedBy = c.get("role") === "rep" ? c.get("repId") : null;
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO receipts (id, company_id, number, date, customer_id, method, amount, reference, collected_by, rep_id,
+                               cheque_no, cheque_bank, cheque_due, cheque_status, status, notes, created_by)
+         VALUES (?1, ?2, (SELECT prefix || next_no FROM number_series WHERE company_id = ?2 AND series = 'receipt'),
+                 ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'posted', ?14, ?15)`,
+      )
+      .bind(id, co, d, cu!.id, method, amount, reference, collectedBy, cu!.rep_id, cheque?.no ?? null, cheque?.bank ?? null, cheque?.due ?? null,
+        cheque ? "received" : null, notes, user.id),
+    db.prepare("UPDATE number_series SET next_no = next_no + 1 WHERE company_id = ? AND series = 'receipt'").bind(co),
+    ...allocations.map((a) =>
+      db.prepare("INSERT INTO receipt_allocations (company_id, receipt_id, invoice_id, amount) VALUES (?, ?, ?, ?)").bind(co, id, a.invoiceId, a.amount),
+    ),
+    auditStmt(db, { companyId: co, userId: user.id, entity: "receipts", entityId: id, action: "post", after: { amount, method, allocations: allocations.length } }),
+  ]);
+  const row = await db.prepare("SELECT number FROM receipts WHERE id = ?").bind(id).first<{ number: string }>();
+  return c.json({ id, number: row?.number, amount, allocated: allocations.reduce((s, a) => s + a.amount, 0) }, 201);
+});
+
+posting.post("/receipts/:id/void", canVoid, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const reason = str((await readJson(c))?.reason, 300);
+  if (!reason) return c.json({ error: "invalid", problems: [{ code: "reason_required" }] }, 400);
+  const r = await db
+    .prepare("SELECT id, status, amount FROM receipts WHERE company_id = ? AND id = ?")
+    .bind(co, c.req.param("id"))
+    .first<{ id: string; status: string; amount: number }>();
+  if (!r) return c.json({ error: "not_found" }, 404);
+  if (r.status !== "posted") return c.json({ error: "invalid", problems: [{ code: "not_posted" }] }, 409);
+  await db.batch([
+    db.prepare("UPDATE receipts SET status = 'void', void_reason = ? WHERE id = ? AND status = 'posted'").bind(reason, r.id),
+    auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "receipts", entityId: r.id, action: "void", before: { status: "posted", amount: r.amount }, after: { reason } }),
+  ]);
+  return c.json({ ok: true });
+});

@@ -4,6 +4,7 @@ import { qs } from "../api";
 import { Async, Badge, DateRange, PageHead, sum, Table, type Col } from "../components/ui";
 import { date, egp, today, yearStart } from "../format";
 import { useI18n } from "../i18n";
+import { useCan } from "../Layout";
 import { useApi } from "../session";
 
 type Row = { id: string; number: string; date: string; dueDate: string; status: string; total: number; customerId: string; customer: string; rep: string | null; lines: number };
@@ -12,6 +13,7 @@ export function Invoices() {
   const { t } = useI18n();
   const { companyId } = useParams();
   const nav = useNavigate();
+  const can = useCan();
   const [range, setRange] = useState({ from: yearStart(), to: today() });
   const [q, setQ] = useState("");
   const dq = useDeferredValue(q.trim());
@@ -33,8 +35,8 @@ export function Invoices() {
       <PageHead title={t("invoices")}>
         <input className="search" placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
         <DateRange from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
+        {can.invoice && <Link className="button primary" to="new">{t("newInvoice")}</Link>}
       </PageHead>
-      <p className="hint">{t("dataEntrySoon")}</p>
       <Async q={res}>{(rows) => <Table rows={rows} cols={cols} onRow={(r) => nav(r.id)} />}</Async>
     </>
   );
