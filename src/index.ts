@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { readSession } from "./auth/session";
 import { auth } from "./routes/auth";
+import { importRoute } from "./routes/import";
 import { members } from "./routes/members";
 import type { AppEnv, Role } from "./types";
 
@@ -75,6 +76,7 @@ scoped.get("/customers", async (c) => {
 });
 
 scoped.route("/", members);
+scoped.route("/", importRoute);
 
 app.route("/api/c/:companyId", scoped);
 
