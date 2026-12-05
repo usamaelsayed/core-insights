@@ -109,3 +109,29 @@ is never sold; rep, brick and unit cost are frozen on the invoice; over the
 credit limit is refused unless an owner or sales manager gives a reason (audited);
 a trigger keeps stock from going below zero even when two people sell at once.
 Errors come back as `{ error: "invalid", problems: [{ code, line?, … }] }`.
+
+## Running without Excel
+
+Everything the workbook did now has a screen. The Excel import is only for
+bringing over history once; after that, data is entered in the app.
+
+| Area | Screen | API (under `/api/c/:companyId`) | Who can change it |
+|---|---|---|---|
+| Company details, VAT, credit and expiry rules, opening cash | Settings | `GET/PATCH /settings` | owner |
+| Cash categories | Settings | `GET/POST/PATCH /cash-categories` | owner, accountant |
+| Customers (code `c…` is automatic) | Customers → New / Edit | `POST/PATCH /customers` | owner, accountant, sales manager |
+| Products | Products | `GET/POST/PATCH /products` | owner, accountant |
+| Regions, territories, bricks, reps, rep ↔ brick from a date | Sales map | `/geo`, `/regions`, `/territories`, `/bricks`, `/bricks/:id/assign`, `/reps` | owner, sales manager |
+| Stock in (new batches, optional supplier bill) | Stock in | `GET/POST /goods-receipts`, `/:id/void` | owner, accountant, warehouse |
+| Expired / damaged / samples / counts | Adjustments | `GET/POST /adjustments`, `/:id/void` | owner, accountant, warehouse |
+| Returns (credit notes, with or without an invoice) | Returns | `GET/POST /credit-notes`, `/invoices/:id/returnable` | owner, accountant, sales manager |
+| Expenses and other income | Cash book | `GET/POST /cash-entries`, `/:id/void` | owner, accountant |
+| Cheques: deposited → cleared or bounced | Cheques | `GET /cheques`, `POST /receipts/:id/cheque` | owner, accountant |
+| Suppliers, bills, payments | Suppliers | `/suppliers`, `/supplier-bills`, `/supplier-payments` | owner, accountant |
+| Profit and loss, cash position | Profit & loss, Cash book | `GET /pnl`, `GET /cash-position` | read: owner, accountant, sales manager, viewer |
+
+Reassigning a brick closes the old rep's assignment the day before, so past
+sales stay with the rep who made them. A bounced cheque drops out of the
+customer's paid amount. Reps never see cost, profit, suppliers or stock-in value.
+Document numbers: invoices continue the Excel numbering; others use
+`CN-`, `R-`, `GR-`, `ADJ-`, `SB-`, `SP-`.

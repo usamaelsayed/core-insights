@@ -44,6 +44,7 @@ export function CustomerCard() {
               <DateRange from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
               {can.invoice && <Link className="button" to={`../invoices/new?customer=${c.id}`}>{t("newInvoice")}</Link>}
               {can.receive && <Link className="button" to={`../receipts/new?customer=${c.id}`}>{t("newReceipt")}</Link>}
+              {can.invoice && <Link className="button" to="edit">{t("edit")}</Link>}
               <button onClick={() => window.print()}>{t("print")}</button>
             </PageHead>
             <div className="kpis">

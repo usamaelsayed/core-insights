@@ -1,0 +1,66 @@
+import { useState } from "react";
+import { useParams } from "react-router-dom";
+import { EntityForm, send, type Field } from "../components/form";
+import { Async, Badge, Card, PageHead, Table } from "../components/ui";
+import { egp, n } from "../format";
+import { useI18n } from "../i18n";
+import { useCompany } from "../Layout";
+import { useApi } from "../session";
+
+type Product = { id: string; sku: string; name: string; pack: string | null; etaItemCode: string | null; vatBp: number | null; reorderLevel: number | null; listPrice: number; active: number; onHand: number; batches: number };
+
+export function Products() {
+  const { t } = useI18n();
+  const { companyId } = useParams();
+  const role = useCompany()?.role ?? "";
+  const canEdit = role === "owner" || role === "accountant";
+  const base = `/c/${companyId}`;
+  const q = useApi<Product[]>(`${base}/products`);
+  const [editing, setEditing] = useState<Product | "new" | null>(null);
+
+  const fields: Field[] = [
+    { key: "name", label: t("name"), required: true, wide: true },
+    { key: "sku", label: t("sku"), required: true, dir: "ltr" },
+    { key: "pack", label: t("pack") },
+    { key: "listPrice", label: `${t("listPrice")} (${t("egp")})`, type: "money", optional: true },
+    { key: "reorderLevel", label: t("reorderLevel"), type: "int", optional: true, hint: t("useDefault") },
+    { key: "vatBp", label: t("vatRate"), type: "pct", optional: true, hint: t("useDefault") },
+    { key: "etaItemCode", label: t("etaCode"), dir: "ltr" },
+    ...(editing && editing !== "new" ? [{ key: "active", label: t("active"), type: "checkbox" as const }] : []),
+  ];
+
+  return (
+    <>
+      <PageHead title={t("products")}>
+        {canEdit && !editing && <button className="primary" onClick={() => setEditing("new")}>{t("newProduct")}</button>}
+      </PageHead>
+      {editing && (
+        <Card title={editing === "new" ? t("newProduct") : `${t("edit")}: ${editing.name}`}>
+          <EntityForm key={editing === "new" ? "new" : editing.id} fields={fields} initial={editing === "new" ? undefined : editing}
+            submitLabel={editing === "new" ? t("create") : t("saveChanges")} onCancel={() => setEditing(null)}
+            onSubmit={async (v) => {
+              if (editing === "new") await send(`${base}/products`, "POST", v);
+              else await send(`${base}/products/${editing.id}`, "PATCH", v);
+              setEditing(null);
+              q.reload();
+            }} />
+        </Card>
+      )}
+      <Async q={q}>
+        {(rows) => (
+          <Table rows={rows} onRow={canEdit ? (r) => setEditing(r) : undefined} cols={[
+            { key: "sku", label: t("sku"), className: "muted" },
+            { key: "name", label: t("name"), className: "strong" },
+            { key: "pack", label: t("pack"), render: (r) => r.pack ?? "" },
+            { key: "listPrice", label: t("listPrice"), num: true, render: (r) => (r.listPrice ? egp(r.listPrice) : "—") },
+            { key: "vatBp", label: t("vatRate"), num: true, render: (r) => (r.vatBp == null ? <span className="muted">—</span> : `${n(r.vatBp / 100)}%`) },
+            { key: "reorderLevel", label: t("reorderLevel"), num: true, render: (r) => (r.reorderLevel == null ? "—" : n(r.reorderLevel)) },
+            { key: "batches", label: t("batchesCount"), num: true },
+            { key: "onHand", label: t("onHand"), num: true, render: (r) => n(r.onHand) },
+            { key: "active", label: t("status"), render: (r) => <Badge value={r.active ? "active" : "inactive"} /> },
+          ]} />
+        )}
+      </Async>
+    </>
+  );
+}

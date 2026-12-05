@@ -38,12 +38,22 @@ export const NUMBER_SERIES = [
   "adjustment",
 ] as const;
 
+export const SERIES_PREFIX: Record<(typeof NUMBER_SERIES)[number], string> = {
+  invoice: "",
+  credit_note: "CN-",
+  receipt: "R-",
+  goods_receipt: "GR-",
+  supplier_bill: "SB-",
+  supplier_payment: "SP-",
+  adjustment: "ADJ-",
+};
+
 /** Creates a company with its default settings, numbering and cash categories in one batch. */
 export function createCompanyStatements(db: D1Database, companyId: string, nameAr: string, nameEn: string) {
   return [
     db.prepare("INSERT INTO companies (id, name_ar, name_en) VALUES (?, ?, ?)").bind(companyId, nameAr, nameEn),
     ...NUMBER_SERIES.map((s) =>
-      db.prepare("INSERT INTO number_series (company_id, series) VALUES (?, ?)").bind(companyId, s),
+      db.prepare("INSERT INTO number_series (company_id, series, prefix) VALUES (?, ?, ?)").bind(companyId, s, SERIES_PREFIX[s]),
     ),
     ...DEFAULT_CASH_CATEGORIES.map((c) =>
       db

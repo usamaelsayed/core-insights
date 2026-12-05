@@ -1,4 +1,4 @@
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { Async, Badge } from "../components/ui";
 import { date, egp, n } from "../format";
 import { useI18n } from "../i18n";
@@ -25,6 +25,7 @@ export function InvoiceView() {
             <div className="page-head no-print">
               <button className="link" onClick={() => history.back()}>{t("back")}</button>
               <div className="toolbar">
+                {can.invoice && i.status === "posted" && <Link className="button" to={`../returns/new?invoice=${invoiceId}`}>{t("newReturn")}</Link>}
                 {can.void && i.status === "posted" && <VoidButton path={`/c/${companyId}/invoices/${invoiceId}/void`} onDone={q.reload} />}
                 <button className="primary" onClick={() => window.print()}>{t("print")}</button>
               </div>

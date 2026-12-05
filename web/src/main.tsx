@@ -17,6 +17,13 @@ import { NewInvoice } from "./pages/NewInvoice";
 import { NewReceipt } from "./pages/NewReceipt";
 import { Receipts } from "./pages/Receipts";
 import { Team } from "./pages/Team";
+import { CustomerForm } from "./pages/CustomerForm";
+import { CashBook, Cheques, ProfitLoss, Suppliers } from "./pages/Money";
+import { Products } from "./pages/Products";
+import { NewReturn, Returns } from "./pages/Returns";
+import { SalesMap } from "./pages/SalesMap";
+import { Settings } from "./pages/Settings";
+import { Adjustments, StockIn } from "./pages/StockIn";
 import { SessionProvider } from "./session";
 import "./styles.css";
 
@@ -33,7 +40,9 @@ createRoot(document.getElementById("root")!).render(
               <Route index element={<Navigate to="dashboard" replace />} />
               <Route path="dashboard" element={<Dashboard />} />
               <Route path="customers" element={<Customers />} />
+              <Route path="customers/new" element={<CustomerForm />} />
               <Route path="customers/:customerId" element={<CustomerCard />} />
+              <Route path="customers/:customerId/edit" element={<CustomerForm />} />
               <Route path="ar" element={<Ar />} />
               <Route path="invoices" element={<Invoices />} />
               <Route path="invoices/new" element={<NewInvoice />} />
@@ -41,6 +50,17 @@ createRoot(document.getElementById("root")!).render(
               <Route path="invoices/:invoiceId" element={<InvoiceView />} />
               <Route path="receipts" element={<Receipts />} />
               <Route path="inventory" element={<Inventory />} />
+              <Route path="returns" element={<Returns />} />
+              <Route path="returns/new" element={<NewReturn />} />
+              <Route path="products" element={<Products />} />
+              <Route path="stock-in" element={<StockIn />} />
+              <Route path="adjustments" element={<Adjustments />} />
+              <Route path="cash-book" element={<CashBook />} />
+              <Route path="cheques" element={<Cheques />} />
+              <Route path="suppliers" element={<Suppliers />} />
+              <Route path="pnl" element={<ProfitLoss />} />
+              <Route path="sales-map" element={<SalesMap />} />
+              <Route path="settings" element={<Settings />} />
               <Route path="team" element={<Team />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />

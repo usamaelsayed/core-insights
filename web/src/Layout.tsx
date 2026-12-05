@@ -4,14 +4,48 @@ import { Loading } from "./components/ui";
 import { roleKey, useI18n, type Key } from "./i18n";
 import { useSession, type Company } from "./session";
 
-const NAV: { to: string; key: Key; icon: string; roles?: string[] }[] = [
-  { to: "dashboard", key: "dashboard", icon: "M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z" },
-  { to: "customers", key: "customers", icon: "M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM4 21a8 8 0 0 1 16 0" },
-  { to: "ar", key: "ar", icon: "M4 20V10m6 10V4m6 16v-7m6 7V8" },
-  { to: "invoices", key: "invoices", icon: "M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8" },
-  { to: "receipts", key: "receipts", icon: "M3 6h18v12H3zM3 10h18M7 15h4" },
-  { to: "inventory", key: "inventory", icon: "M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8" },
-  { to: "team", key: "team", icon: "M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm14 10v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8", roles: ["owner"] },
+const STAFF = ["owner", "accountant", "sales_manager", "warehouse", "viewer"];
+const FIN = ["owner", "accountant", "sales_manager", "viewer"];
+
+type NavItem = { to: string; key: Key; icon: string; roles?: string[] };
+const NAV: { group?: Key; items: NavItem[] }[] = [
+  { items: [{ to: "dashboard", key: "dashboard", icon: "M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z" }] },
+  {
+    group: "navSales",
+    items: [
+      { to: "customers", key: "customers", icon: "M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM4 21a8 8 0 0 1 16 0" },
+      { to: "invoices", key: "invoices", icon: "M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8" },
+      { to: "receipts", key: "receipts", icon: "M3 6h18v12H3zM3 10h18M7 15h4" },
+      { to: "returns", key: "returns", icon: "M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3" },
+      { to: "ar", key: "ar", icon: "M4 20V10m6 10V4m6 16v-7m6 7V8" },
+    ],
+  },
+  {
+    group: "navStock",
+    items: [
+      { to: "inventory", key: "inventory", icon: "M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8" },
+      { to: "products", key: "products", icon: "M4 7h16M4 12h16M4 17h10" },
+      { to: "stock-in", key: "stockIn", icon: "M12 3v12m-5-5l5 5 5-5M4 21h16", roles: STAFF },
+      { to: "adjustments", key: "adjustments", icon: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4", roles: STAFF },
+    ],
+  },
+  {
+    group: "navMoney",
+    items: [
+      { to: "cash-book", key: "cashBook", icon: "M2 7h20v12H2zM16 13h2M2 11h20", roles: FIN },
+      { to: "cheques", key: "cheques", icon: "M3 7h18v10H3zM6 13h6M15 13h3", roles: FIN },
+      { to: "suppliers", key: "suppliers", icon: "M3 21V8l6-4v17M9 21h12V10l-6-3", roles: FIN },
+      { to: "pnl", key: "pnl", icon: "M3 3v18h18M7 15l4-4 3 3 6-7", roles: FIN },
+    ],
+  },
+  {
+    group: "navSetup",
+    items: [
+      { to: "sales-map", key: "salesMap", icon: "M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14m6-12v14" },
+      { to: "team", key: "team", icon: "M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm14 10v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8", roles: ["owner"] },
+      { to: "settings", key: "settings", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12h2M3 12h2M12 3v2M12 19v2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4", roles: STAFF },
+    ],
+  },
 ];
 
 export const useCompany = () => {
@@ -54,12 +88,21 @@ export function Layout() {
           </div>
         </div>
         <nav>
-          {NAV.filter((n) => !n.roles || n.roles.includes(company.role)).map((n) => (
-            <NavLink key={n.to} to={n.to}>
-              <svg viewBox="0 0 24 24" aria-hidden><path d={n.icon} /></svg>
-              {t(n.key)}
-            </NavLink>
-          ))}
+          {NAV.map((g, i) => {
+            const items = g.items.filter((n) => !n.roles || n.roles.includes(company.role));
+            if (!items.length) return null;
+            return (
+              <div key={i} className="nav-group">
+                {g.group && <div className="nav-head">{t(g.group)}</div>}
+                {items.map((n) => (
+                  <NavLink key={n.to} to={n.to}>
+                    <svg viewBox="0 0 24 24" aria-hidden><path d={n.icon} /></svg>
+                    {t(n.key)}
+                  </NavLink>
+                ))}
+              </div>
+            );
+          })}
         </nav>
         <div className="side-foot">
           <div className="who">

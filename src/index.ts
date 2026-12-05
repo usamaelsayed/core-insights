@@ -2,10 +2,13 @@ import { Hono } from "hono";
 import { readSession } from "./auth/session";
 import { auth } from "./routes/auth";
 import { importRoute } from "./routes/import";
+import { masters } from "./routes/masters";
 import { members } from "./routes/members";
+import { money } from "./routes/money";
 import { posting } from "./routes/posting";
 import { reports } from "./routes/reports";
 import { sales } from "./routes/sales";
+import { stock } from "./routes/stock";
 import type { AppEnv, Role } from "./types";
 
 export type { Env } from "./types";
@@ -61,6 +64,9 @@ scoped.use("*", async (c, next) => {
 
 scoped.route("/", sales);
 scoped.route("/", posting);
+scoped.route("/", masters);
+scoped.route("/", stock);
+scoped.route("/", money);
 scoped.route("/", reports);
 scoped.route("/", members);
 scoped.route("/", importRoute);
