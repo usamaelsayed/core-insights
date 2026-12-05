@@ -41,7 +41,24 @@ Settings → Builds → Connect**, so every push to `main` deploys automatically
 - Every POST/PUT/PATCH/DELETE must be `application/json` (CSRF guard).
 - Company routes live under `/api/c/:companyId/…` and require a session plus an active membership.
 
-Test: start `npx wrangler dev --port 8799`, then run `.\scripts\test-auth.ps1`.
+### Invitations and members (owner only)
+
+| Method | Path | Body | Result |
+| --- | --- | --- | --- |
+| POST | `/api/c/:companyId/invitations` | `login`, `role`, `repId` (required for `rep`) | Invite link valid 7 days, e.g. `https://…/invite#<token>` |
+| GET | `/api/c/:companyId/invitations` | | Open invitations |
+| DELETE | `/api/c/:companyId/invitations/:id` | `{}` | Revokes an open invitation |
+| GET | `/api/c/:companyId/members` | | Members with roles and status |
+| PATCH | `/api/c/:companyId/members/:userId` | any of `role`, `repId`, `active` | Changes role or deactivates; the last active owner is protected |
+| GET | `/api/auth/invite/:token` | | Company, role, and whether the person already has an account |
+| POST | `/api/auth/accept-invite` | `token`, plus `fullName` and `password` for new people | Joins the company; existing users must be signed in as the invited account |
+
+Roles: `owner`, `accountant`, `sales_manager`, `rep`, `warehouse`, `viewer`. A `rep` login is tied to one rep
+record and sees only customers in the bricks that rep covers today. Invite links are not emailed yet: the owner
+copies the link and shares it (for example on WhatsApp).
+
+Tests: start `npx wrangler dev --port 8799`, then run `.\scripts\test-auth.ps1`, `.\scripts\test-members.ps1`
+and `.\scripts\test-rep-invite.local.ps1` (local only). The first two also take `-Base <live URL>`.
 
 ## Database design rules
 

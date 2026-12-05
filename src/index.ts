@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { readSession } from "./auth/session";
 import { auth } from "./routes/auth";
+import { members } from "./routes/members";
 import type { AppEnv, Role } from "./types";
 
 export type { Env } from "./types";
@@ -72,6 +73,8 @@ scoped.get("/customers", async (c) => {
   const { results } = await stmt.all();
   return c.json(results);
 });
+
+scoped.route("/", members);
 
 app.route("/api/c/:companyId", scoped);
 

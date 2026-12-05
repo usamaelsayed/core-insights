@@ -1,41 +1,121 @@
 import { Hono } from "hono";
 import { createCompanyStatements } from "../db/defaults";
 import { dummyHash, hashPassword, verifyPassword } from "../auth/password";
-import { endSession, readSession, startSession } from "../auth/session";
+import { endSession, readSession, sha256Hex, startSession } from "../auth/session";
+import { auditStmt } from "../lib/guard";
+import { identifier, readJson, str } from "../lib/validate";
 import type { AppEnv } from "../types";
 
 const MAX_FAILURES = 10;
 const WINDOW_MS = 15 * 60_000;
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PHONE_RE = /^\+?[0-9]{8,15}$/;
+type OpenInvite = {
+  id: string;
+  company_id: string;
+  email: string | null;
+  phone: string | null;
+  role: string;
+  rep_id: string | null;
+  name_ar: string;
+  name_en: string;
+};
 
-function str(v: unknown, max = 200): string | null {
-  if (typeof v !== "string") return null;
-  const t = v.trim();
-  return t.length > 0 && t.length <= max ? t : null;
-}
-
-/** Normalises the login identifier: lower-case email, or digits-only phone. */
-function identifier(raw: unknown): { email: string | null; phone: string | null } | null {
-  const v = str(raw, 254);
-  if (!v) return null;
-  if (EMAIL_RE.test(v)) return { email: v.toLowerCase(), phone: null };
-  const p = v.replace(/[\s-]/g, "");
-  if (PHONE_RE.test(p)) return { email: null, phone: p };
-  return null;
-}
-
-async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown> | null> {
-  try {
-    const body = await c.req.json();
-    return body && typeof body === "object" ? (body as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
+/** The invitation for this token if it is still open and not expired. */
+async function findInvite(db: D1Database, token: unknown): Promise<OpenInvite | null> {
+  if (typeof token !== "string" || !/^[0-9a-f]{64}$/.test(token)) return null;
+  return db
+    .prepare(
+      `SELECT i.id, i.company_id, i.email, i.phone, i.role, i.rep_id, co.name_ar, co.name_en
+         FROM invitations i JOIN companies co ON co.id = i.company_id
+        WHERE i.token_hash = ? AND i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?`,
+    )
+    .bind(await sha256Hex(token), new Date().toISOString())
+    .first<OpenInvite>();
 }
 
 export const auth = new Hono<AppEnv>();
+
+// What an invite link is for, so the page can show "Join Horizon Pharma as Accountant"
+// and ask for a password only when the person has no account yet.
+auth.get("/invite/:token", async (c) => {
+  const inv = await findInvite(c.env.DB, c.req.param("token"));
+  if (!inv) return c.json({ error: "invalid_or_expired" }, 404);
+  const user = await c.env.DB.prepare("SELECT 1 FROM users WHERE email = ? OR phone = ?")
+    .bind(inv.email, inv.phone)
+    .first();
+  return c.json({
+    company: { nameAr: inv.name_ar, nameEn: inv.name_en },
+    role: inv.role,
+    login: inv.email ?? inv.phone,
+    accountExists: !!user,
+  });
+});
+
+// Accept an invitation. New people set their name and password here; people who
+// already have an account must be signed in as that account.
+auth.post("/accept-invite", async (c) => {
+  const db = c.env.DB;
+  const body = await readJson(c);
+  const inv = await findInvite(db, body?.token);
+  if (!inv) return c.json({ error: "invalid_or_expired" }, 404);
+
+  const existing = await db
+    .prepare("SELECT id FROM users WHERE email = ? OR phone = ?")
+    .bind(inv.email, inv.phone)
+    .first<{ id: string }>();
+
+  const stmts: D1PreparedStatement[] = [];
+  let userId: string;
+  let isNew = false;
+
+  if (existing) {
+    const me = await readSession(c, db);
+    if (!me || me.id !== existing.id) {
+      return c.json({ error: "login_required", message: `Log in as ${inv.email ?? inv.phone} to accept` }, 401);
+    }
+    userId = existing.id;
+  } else {
+    const fullName = str(body?.fullName);
+    const password = typeof body?.password === "string" ? body.password : "";
+    const errors: Record<string, string> = {};
+    if (!fullName) errors.fullName = "Required";
+    if (password.length < 10 || password.length > 200) errors.password = "Use 10 to 200 characters";
+    if (Object.keys(errors).length) return c.json({ error: "invalid", fields: errors }, 400);
+    userId = crypto.randomUUID();
+    isNew = true;
+    stmts.push(
+      db
+        .prepare("INSERT INTO users (id, email, phone, full_name, password_hash) VALUES (?, ?, ?, ?, ?)")
+        .bind(userId, inv.email, inv.phone, fullName, await hashPassword(password)),
+    );
+  }
+
+  const now = new Date().toISOString();
+  stmts.push(
+    // Re-activates a former member instead of failing on the primary key.
+    db
+      .prepare(
+        `INSERT INTO memberships (company_id, user_id, role, rep_id, active) VALUES (?, ?, ?, ?, 1)
+         ON CONFLICT(company_id, user_id) DO UPDATE SET role = excluded.role, rep_id = excluded.rep_id, active = 1`,
+      )
+      .bind(inv.company_id, userId, inv.role, inv.rep_id),
+    db
+      .prepare("UPDATE invitations SET accepted_at = ?, accepted_by = ? WHERE id = ? AND accepted_at IS NULL")
+      .bind(now, userId, inv.id),
+    auditStmt(db, {
+      companyId: inv.company_id,
+      userId,
+      entity: "memberships",
+      entityId: userId,
+      action: "create",
+      after: { role: inv.role, rep_id: inv.rep_id, invitation: inv.id },
+    }),
+  );
+  await db.batch(stmts);
+
+  if (isNew) await startSession(c, db, userId);
+  return c.json({ company: { id: inv.company_id, nameAr: inv.name_ar, nameEn: inv.name_en }, role: inv.role }, 201);
+});
 
 // Create a user, a company, and make the user its owner — all in one D1 batch.
 auth.post("/signup", async (c) => {
