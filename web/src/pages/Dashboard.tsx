@@ -1,0 +1,101 @@
+import { useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { qs } from "../api";
+import { RankBars, SalesCollectionsChart } from "../components/charts";
+import { Async, Card, DateRange, Kpi, PageHead } from "../components/ui";
+import { date, egp, n, pct, today, yearStart } from "../format";
+import { useI18n } from "../i18n";
+import { useApi } from "../session";
+
+type Dash = {
+  kpis: { sales: number; collected: number; collectionRate: number | null; grossProfit: number | null; grossMargin: number | null; ar: number; over90: number; stockValue: number | null; activeCustomers: number };
+  monthly: { m: string; sales: number; collected: number }[];
+  byProduct: { name: string; units: number; sales: number }[];
+  byRep: { name: string; sales: number }[];
+  topDebtors: { id: string; name: string; balance: number; b90: number; rep: string | null }[];
+  alerts: { expiring: { product: string; batch_no: string; expiry_date: string; on_hand: number }[]; lowStock: { product: string; on_hand: number | null; reorder_level: number }[]; expiryCriticalDays: number };
+};
+
+export function Dashboard() {
+  const { t } = useI18n();
+  const { companyId } = useParams();
+  const nav = useNavigate();
+  const [range, setRange] = useState({ from: yearStart(), to: today() });
+  const q = useApi<Dash>(`/c/${companyId}/dashboard${qs(range)}`);
+
+  return (
+    <>
+      <PageHead title={t("dashboard")}>
+        <DateRange from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
+      </PageHead>
+      <Async q={q}>
+        {(d) => {
+          const k = d.kpis;
+          const critical = new Date(Date.now() + d.alerts.expiryCriticalDays * 86_400_000).toISOString().slice(0, 10);
+          return (
+            <>
+              <div className="kpis">
+                <Kpi label={t("sales")} value={egp(k.sales, false)} sub={t("egp")} />
+                <Kpi label={t("collected")} value={egp(k.collected, false)} sub={`${t("collectionRate")}: ${pct(k.collectionRate)}`}
+                  tone={k.collectionRate != null && k.collectionRate < 0.8 ? "warn" : "good"} />
+                {k.grossProfit != null && <Kpi label={t("grossProfit")} value={egp(k.grossProfit, false)} sub={`${t("grossMargin")}: ${pct(k.grossMargin)}`} />}
+                <Kpi label={t("arTotal")} value={egp(k.ar, false)} sub={`${t("over90")}: ${egp(k.over90, false)}`} tone={k.over90 > 0 ? "bad" : undefined} />
+                {k.stockValue != null && <Kpi label={t("stockValue")} value={egp(k.stockValue, false)} sub={t("egp")} />}
+                <Kpi label={t("activeCustomers")} value={n(k.activeCustomers)} />
+              </div>
+
+              <Card title={t("salesVsCollections")}>
+                <SalesCollectionsChart data={d.monthly} />
+              </Card>
+
+              <div className="grid2">
+                <Card title={t("topDebtors")} extra={<a onClick={() => nav("../ar")}>{t("ar")} ←</a>}>
+                  <RankBars rows={d.topDebtors.map((x) => ({
+                    label: x.name, value: x.balance,
+                    sub: `${x.rep ?? t("unassigned")}${x.b90 ? ` · ${t("over90")}: ${egp(x.b90, false)}` : ""}`,
+                    onClick: () => nav(`../customers/${x.id}`),
+                  }))} />
+                </Card>
+                <div className="stack">
+                  <Card title={t("salesByProduct")}>
+                    <RankBars rows={d.byProduct.map((p) => ({ label: p.name, value: p.sales, sub: `${n(p.units)} ${t("units")}` }))} />
+                  </Card>
+                  <Card title={t("salesByRep")}>
+                    <RankBars rows={d.byRep.map((r) => ({ label: r.name || t("unassigned"), value: r.sales }))} />
+                  </Card>
+                </div>
+              </div>
+
+              {(d.alerts.expiring.length > 0 || d.alerts.lowStock.length > 0) && (
+                <div className="grid2">
+                  <Card title={t("expiryAlerts")}>
+                    {d.alerts.expiring.length === 0 ? <div className="state">{t("noData")}</div> : (
+                      <ul className="alerts">
+                        {d.alerts.expiring.map((x) => (
+                          <li key={x.batch_no} className={x.expiry_date <= critical ? "bad" : "warn"}>
+                            <b>{x.product}</b> · {x.batch_no} · {t("expiry")} {date(x.expiry_date)} · <span className="num">{n(x.on_hand)}</span> {t("units")}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </Card>
+                  <Card title={t("reorderAlerts")}>
+                    {d.alerts.lowStock.length === 0 ? <div className="state">{t("noData")}</div> : (
+                      <ul className="alerts">
+                        {d.alerts.lowStock.map((x) => (
+                          <li key={x.product} className="warn">
+                            <b>{x.product}</b> · {t("onHand")} <span className="num">{n(x.on_hand ?? 0)}</span> / {t("reorderLevel")} <span className="num">{n(x.reorder_level)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </Card>
+                </div>
+              )}
+            </>
+          );
+        }}
+      </Async>
+    </>
+  );
+}

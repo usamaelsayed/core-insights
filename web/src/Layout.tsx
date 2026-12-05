@@ -1,0 +1,84 @@
+import { useState } from "react";
+import { Link, Navigate, NavLink, Outlet, useLocation, useParams } from "react-router-dom";
+import { Loading } from "./components/ui";
+import { roleKey, useI18n, type Key } from "./i18n";
+import { useSession, type Company } from "./session";
+
+const NAV: { to: string; key: Key; icon: string; roles?: string[] }[] = [
+  { to: "dashboard", key: "dashboard", icon: "M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z" },
+  { to: "customers", key: "customers", icon: "M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM4 21a8 8 0 0 1 16 0" },
+  { to: "ar", key: "ar", icon: "M4 20V10m6 10V4m6 16v-7m6 7V8" },
+  { to: "invoices", key: "invoices", icon: "M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8" },
+  { to: "receipts", key: "receipts", icon: "M3 6h18v12H3zM3 10h18M7 15h4" },
+  { to: "inventory", key: "inventory", icon: "M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8" },
+  { to: "team", key: "team", icon: "M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm14 10v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8", roles: ["owner"] },
+];
+
+export const useCompany = () => {
+  const { companyId } = useParams();
+  const { me } = useSession();
+  return me?.companies.find((c) => c.id === companyId) as Company;
+};
+
+export function Layout() {
+  const { me, logout } = useSession();
+  const { t, lang, setLang } = useI18n();
+  const { companyId } = useParams();
+  const loc = useLocation();
+  const [open, setOpen] = useState(false);
+
+  if (me === undefined) return <Loading />;
+  if (me === null) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname)}`} replace />;
+  const company = me.companies.find((c) => c.id === companyId);
+  if (!company) return <Navigate to="/" replace />;
+  const name = lang === "ar" ? company.nameAr : company.nameEn;
+
+  return (
+    <div className={`shell ${open ? "nav-open" : ""}`}>
+      <aside className="side" onClick={() => setOpen(false)}>
+        <div className="brand">
+          <Logo />
+          <div>
+            <div className="brand-name">{t("appName")}</div>
+            <div className="brand-co" title={name}>{name}</div>
+          </div>
+        </div>
+        <nav>
+          {NAV.filter((n) => !n.roles || n.roles.includes(company.role)).map((n) => (
+            <NavLink key={n.to} to={n.to}>
+              <svg viewBox="0 0 24 24" aria-hidden><path d={n.icon} /></svg>
+              {t(n.key)}
+            </NavLink>
+          ))}
+        </nav>
+        <div className="side-foot">
+          <div className="who">
+            <div className="who-name">{me.user.fullName}</div>
+            <div className="who-role">{t(roleKey(company.role))}</div>
+          </div>
+          {me.companies.length > 1 && <Link to="/">{t("switchCompany")}</Link>}
+          <button className="link" onClick={logout}>{t("signOut")}</button>
+        </div>
+      </aside>
+      <div className="main">
+        <div className="topbar">
+          <button className="menu-btn" aria-label="menu" onClick={() => setOpen((o) => !o)}>☰</button>
+          <div className="topbar-co">{name}</div>
+          <button className="lang" onClick={() => setLang(lang === "ar" ? "en" : "ar")}>{t("language")}</button>
+        </div>
+        <main className="content">
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  );
+}
+
+export function Logo() {
+  return (
+    <svg className="logo" viewBox="0 0 32 32" aria-hidden>
+      <rect width="32" height="32" rx="8" />
+      <path d="M9 22V12m7 10V8m7 14v-6" />
+    </svg>
+  );
+}

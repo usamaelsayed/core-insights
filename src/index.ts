@@ -3,6 +3,8 @@ import { readSession } from "./auth/session";
 import { auth } from "./routes/auth";
 import { importRoute } from "./routes/import";
 import { members } from "./routes/members";
+import { reports } from "./routes/reports";
+import { sales } from "./routes/sales";
 import type { AppEnv, Role } from "./types";
 
 export type { Env } from "./types";
@@ -56,25 +58,8 @@ scoped.use("*", async (c, next) => {
   await next();
 });
 
-// Customers: reps only see customers in bricks they currently cover.
-scoped.get("/customers", async (c) => {
-  const companyId = c.get("companyId");
-  const today = new Date().toISOString().slice(0, 10);
-  const stmt =
-    c.get("role") === "rep"
-      ? c.env.DB.prepare(
-          `SELECT cu.* FROM customers cu
-           JOIN rep_brick_assignments a
-             ON a.company_id = cu.company_id AND a.brick_id = cu.brick_id
-          WHERE cu.company_id = ? AND a.rep_id = ?
-            AND a.valid_from <= ? AND (a.valid_to IS NULL OR a.valid_to >= ?)
-          ORDER BY cu.name`,
-        ).bind(companyId, c.get("repId"), today, today)
-      : c.env.DB.prepare("SELECT * FROM customers WHERE company_id = ? ORDER BY name").bind(companyId);
-  const { results } = await stmt.all();
-  return c.json(results);
-});
-
+scoped.route("/", sales);
+scoped.route("/", reports);
 scoped.route("/", members);
 scoped.route("/", importRoute);
 

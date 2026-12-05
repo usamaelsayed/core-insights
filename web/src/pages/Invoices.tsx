@@ -1,0 +1,41 @@
+import { useDeferredValue, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { qs } from "../api";
+import { Async, Badge, DateRange, PageHead, sum, Table, type Col } from "../components/ui";
+import { date, egp, today, yearStart } from "../format";
+import { useI18n } from "../i18n";
+import { useApi } from "../session";
+
+type Row = { id: string; number: string; date: string; dueDate: string; status: string; total: number; customerId: string; customer: string; rep: string | null; lines: number };
+
+export function Invoices() {
+  const { t } = useI18n();
+  const { companyId } = useParams();
+  const nav = useNavigate();
+  const [range, setRange] = useState({ from: yearStart(), to: today() });
+  const [q, setQ] = useState("");
+  const dq = useDeferredValue(q.trim());
+  const res = useApi<Row[]>(`/c/${companyId}/invoices${qs({ ...range, q: dq })}`);
+
+  const cols: Col<Row>[] = [
+    { key: "number", label: t("number"), value: (r) => Number(r.number) || r.number, className: "strong" },
+    { key: "date", label: t("date"), render: (r) => date(r.date) },
+    { key: "customer", label: t("customer"), render: (r) => <Link to={`../customers/${r.customerId}`} onClick={(e) => e.stopPropagation()}>{r.customer}</Link> },
+    { key: "rep", label: t("rep"), render: (r) => r.rep ?? <span className="muted">{t("unassigned")}</span> },
+    { key: "lines", label: t("lines"), num: true },
+    { key: "dueDate", label: t("dueDate"), render: (r) => date(r.dueDate) },
+    { key: "status", label: t("status"), render: (r) => <Badge value={r.status} /> },
+    { key: "total", label: `${t("total")} (${t("egp")})`, num: true, render: (r) => egp(r.total), total: (rows) => egp(sum(rows.filter((r) => r.status === "posted"), (r) => r.total)) },
+  ];
+
+  return (
+    <>
+      <PageHead title={t("invoices")}>
+        <input className="search" placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
+        <DateRange from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
+      </PageHead>
+      <p className="hint">{t("dataEntrySoon")}</p>
+      <Async q={res}>{(rows) => <Table rows={rows} cols={cols} onRow={(r) => nav(r.id)} />}</Async>
+    </>
+  );
+}

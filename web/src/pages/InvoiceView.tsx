@@ -1,0 +1,82 @@
+import { useParams } from "react-router-dom";
+import { Async, Badge } from "../components/ui";
+import { date, egp, n } from "../format";
+import { useI18n } from "../i18n";
+import { useApi } from "../session";
+
+type Line = { lineNo: number; product: string; batchNo: string; expiryDate: string; qty: number; unitPrice: number; discountBp: number; net: number; vat: number };
+
+/** Printable invoice. Uses the company's details from settings. */
+export function InvoiceView() {
+  const { t, lang } = useI18n();
+  const { companyId, invoiceId } = useParams();
+  const q = useApi<{ invoice: Record<string, any>; lines: Line[] }>(`/c/${companyId}/invoices/${invoiceId}`);
+
+  return (
+    <Async q={q}>
+      {({ invoice: i, lines }) => {
+        const subtotal = lines.reduce((s, l) => s + l.net, 0);
+        const vat = lines.reduce((s, l) => s + l.vat, 0);
+        return (
+          <>
+            <div className="page-head no-print">
+              <button className="link" onClick={() => history.back()}>{t("back")}</button>
+              <button className="primary" onClick={() => window.print()}>{t("print")}</button>
+            </div>
+            <article className="invoice">
+              <header className="inv-head">
+                <div>
+                  <div className="inv-co">{lang === "ar" ? i.companyAr : i.companyEn}</div>
+                  <div className="muted">{[i.companyAddress, i.companyPhone, i.companyEmail, i.companyWebsite].filter(Boolean).join(" · ")}</div>
+                </div>
+                <div className="inv-title">
+                  <h1>{t("taxInvoice")}</h1>
+                  <div className="num">#{i.number}</div>
+                  {i.status !== "posted" && <Badge value={i.status} />}
+                </div>
+              </header>
+              <section className="inv-meta">
+                <div>
+                  <div className="muted">{t("billTo")}</div>
+                  <b>{i.customer}</b> <span className="muted">({i.customerCode})</span>
+                  <div>{i.customerAddress}</div>
+                  <div dir="ltr" className="inline">{i.customerPhone}</div>
+                </div>
+                <dl className="facts compact">
+                  <div><dt>{t("date")}</dt><dd>{date(i.date)}</dd></div>
+                  <div><dt>{t("dueDate")}</dt><dd>{date(i.due_date)}</dd></div>
+                  <div><dt>{t("rep")}</dt><dd>{i.rep ?? "—"}</dd></div>
+                  <div><dt>{t("brick")}</dt><dd>{[i.region, i.territory, i.brick].filter(Boolean).join(" / ") || "—"}</dd></div>
+                </dl>
+              </section>
+              <table className="inv-lines">
+                <thead>
+                  <tr>
+                    <th>#</th><th>{t("product")}</th><th>{t("batch")}</th><th>{t("expiry")}</th>
+                    <th className="num">{t("qty")}</th><th className="num">{t("unitPrice")}</th>
+                    <th className="num">{t("discount")}</th><th className="num">{t("net")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lines.map((l) => (
+                    <tr key={l.lineNo}>
+                      <td>{l.lineNo}</td><td>{l.product}</td><td>{l.batchNo}</td><td>{date(l.expiryDate)}</td>
+                      <td className="num">{n(l.qty)}</td><td className="num">{egp(l.unitPrice)}</td>
+                      <td className="num">{l.discountBp ? `${n(l.discountBp / 100)}%` : "—"}</td><td className="num">{egp(l.net)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="inv-totals">
+                <div><span>{t("subtotal")}</span><span className="num">{egp(subtotal)}</span></div>
+                {vat > 0 && <div><span>{t("vat")}</span><span className="num">{egp(vat)}</span></div>}
+                <div className="grand"><span>{t("total")} ({t("egp")})</span><span className="num">{egp(i.total)}</span></div>
+              </div>
+              {i.notes && <p className="muted">{i.notes}</p>}
+            </article>
+          </>
+        );
+      }}
+    </Async>
+  );
+}

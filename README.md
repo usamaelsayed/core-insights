@@ -71,3 +71,24 @@ and `.\scripts\test-rep-invite.local.ps1` (local only). The first two also take 
 - Posted documents are voided with a reason, never deleted.
 
 Schema: [migrations/0001_init.sql](migrations/0001_init.sql).
+
+## Web screens
+
+React + Vite app in `web/`, built to `web/dist` and served by the same Worker
+(`assets` in wrangler.jsonc; `/api/*` always reaches the Worker first).
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Worker + API + built screens on http://127.0.0.1:8799 (run `npm run build` first) |
+| `npm run dev:web` | Vite with hot reload on :5173, proxying `/api` to :8799 |
+| `npm run deploy` | build the screens, then `wrangler deploy` |
+
+Screens: sign-in, invitation, company picker, dashboard, customers + customer
+statement, receivables aging, invoices + printable invoice, receipts, inventory,
+team (owner only). Arabic (RTL) by default with an English switch. Reps see only
+their bricks and never see cost, profit or stock value. Entering invoices and
+receipts on screen is the next release.
+
+Read APIs (all under `/api/c/:companyId`): `GET /dashboard?from&to`, `/ar?asOf&all=1`,
+`/inventory`, `/customers?q`, `/customers/:id?from&to`, `/invoices?from&to&q`,
+`/invoices/:id`, `/receipts?from&to&q`, `/reps`, `/company`.

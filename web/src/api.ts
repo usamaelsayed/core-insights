@@ -1,0 +1,28 @@
+// Small fetch wrapper. Every write is JSON (the API refuses anything else).
+export class ApiError extends Error {
+  constructor(public status: number, public body: any) {
+    super(body?.message ?? body?.error ?? `HTTP ${status}`);
+  }
+}
+
+export async function api<T = any>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method: init.method ?? (init.body === undefined ? "GET" : "POST"),
+    headers: init.body === undefined ? {} : { "content-type": "application/json" },
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    credentials: "same-origin",
+  });
+  const body = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
+  if (!res.ok) {
+    if (res.status === 401 && !path.startsWith("/auth/")) window.dispatchEvent(new Event("ci:unauthorized"));
+    throw new ApiError(res.status, body);
+  }
+  return body as T;
+}
+
+export const qs = (params: Record<string, string | undefined | null>) => {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) p.set(k, v);
+  const s = p.toString();
+  return s ? `?${s}` : "";
+};
