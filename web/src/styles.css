@@ -312,3 +312,28 @@ button.danger.solid:disabled { opacity: 0.45; cursor: not-allowed; }
 .reset-box label { display: grid; gap: 6px; font-size: 13px; color: var(--ink-2); max-width: 420px; }
 .reset-counts { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .reset-counts b { color: var(--bad); }
+
+/* ---------- income & expenses statement ---------- */
+.page-tabs { margin-bottom: 18px; }
+.presets { display: flex; gap: 4px; flex-wrap: wrap; }
+.presets button.active { background: var(--brand-soft); border-color: var(--brand-2); color: var(--brand); font-weight: 600; }
+table.flow-table th, table.flow-table td { white-space: nowrap; }
+table.flow-table .flow-groups th { text-align: center; }
+table.flow-table th.grp-in { background: var(--good-bg); color: var(--good); }
+table.flow-table th.grp-out { background: var(--bad-bg); color: var(--bad); }
+table.flow-table th.in { background: #f1faf5; }
+table.flow-table th.out { background: #fdf4f3; }
+table.flow-table td.total, table.flow-table th.total { font-weight: 700; }
+table.flow-table td.total.in { color: var(--good); }
+table.flow-table td.total.out { color: var(--bad); }
+table.flow-table .neg { color: var(--bad); }
+table.flow-table tr.clickable { cursor: pointer; }
+table.flow-table tr.clickable:hover td, table.flow-table tr.open td { background: var(--brand-soft); }
+table.flow-table tfoot td { font-weight: 700; border-top: 2px solid var(--ink-2); }
+tr.flow-detail > td { background: #fafbfc; padding: 8px 12px 14px; white-space: normal; }
+table.flow-lines { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.flow-lines td { padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: normal; }
+.flow-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-inline-end: 6px; }
+.flow-dot.in { background: var(--good); }
+.flow-dot.out { background: var(--bad); }
+@media print { .page-tabs, .presets { display: none; } }

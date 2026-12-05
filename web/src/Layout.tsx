@@ -36,7 +36,7 @@ const NAV: { group?: Key; items: NavItem[] }[] = [
       { to: "cash-book", key: "cashBook", icon: "M2 7h20v12H2zM16 13h2M2 11h20", roles: FIN },
       { to: "cheques", key: "cheques", icon: "M3 7h18v10H3zM6 13h6M15 13h3", roles: FIN },
       { to: "suppliers", key: "suppliers", icon: "M3 21V8l6-4v17M9 21h12V10l-6-3", roles: FIN },
-      { to: "pnl", key: "pnl", icon: "M3 3v18h18M7 15l4-4 3 3 6-7", roles: FIN },
+      { to: "pnl", key: "incomeExpenses", icon: "M3 3v18h18M7 15l4-4 3 3 6-7", roles: FIN },
     ],
   },
   {

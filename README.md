@@ -146,3 +146,19 @@ the team and their logins (and the reps linked to a login or invitation), and
 the audit log, which records who ran it. Numbering restarts from 1.
 Cloudflare D1 Time Travel can still restore the database to a point in the last
 30 days (`wrangler d1 time-travel restore`) if it was run by mistake.
+
+## Income & expenses
+
+The menu's "Income & expenses" page (`/pnl`) has two tabs:
+
+- **Income & expenses**: money in (customer collections, other income and
+  funding by category) and money out (expense categories, supplier payments),
+  month by month, with the running balance. Date filter with presets; click a
+  month to see its lines. API: `GET /cashflow?from&to`. Same rules as the cash
+  position: from `cash_start_date`, cheques count once cleared.
+- **Profit & loss**: unchanged.
+
+`scripts/finance-sheet-sql.cjs` imported the old "Total Balance Sheet" workbook
+(expenses by column, month blocks) into the cash book once. Customer collections
+in that sheet were copies of ERP receipts and were skipped. Each row carries the
+reference `sheet:<row>:<column>`, so re-running adds nothing.

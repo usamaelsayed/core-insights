@@ -18,7 +18,8 @@ import { NewReceipt } from "./pages/NewReceipt";
 import { Receipts } from "./pages/Receipts";
 import { Team } from "./pages/Team";
 import { CustomerForm } from "./pages/CustomerForm";
-import { CashBook, Cheques, ProfitLoss, Suppliers } from "./pages/Money";
+import { CashBook, Cheques, Suppliers } from "./pages/Money";
+import { Finance } from "./pages/Finance";
 import { Products } from "./pages/Products";
 import { NewReturn, Returns } from "./pages/Returns";
 import { SalesMap } from "./pages/SalesMap";
@@ -58,7 +59,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="cash-book" element={<CashBook />} />
               <Route path="cheques" element={<Cheques />} />
               <Route path="suppliers" element={<Suppliers />} />
-              <Route path="pnl" element={<ProfitLoss />} />
+              <Route path="pnl" element={<Finance />} />
               <Route path="sales-map" element={<SalesMap />} />
               <Route path="settings" element={<Settings />} />
               <Route path="team" element={<Team />} />

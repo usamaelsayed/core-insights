@@ -295,3 +295,60 @@ money.get("/cash-position", financeRead, async (c) => {
     balance: comp!.opening_cash + inflow - outflow, chequesInHand: chequesInHand?.n ?? 0,
   });
 });
+
+/**
+ * Income and expenses statement (the "balance sheet" the business kept in a
+ * spreadsheet): money in and money out by category, month by month, with the
+ * running balance. Same rules as /cash-position: from cash_start_date, cheques
+ * count once cleared, void entries never count.
+ */
+money.get("/cashflow", financeRead, async (c) => {
+  if (!canSeeCost(c)) return c.json({ error: "forbidden" }, 403);
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const comp = await db.prepare("SELECT opening_cash, COALESCE(cash_start_date, '2000-01-01') AS start FROM companies WHERE id = ?").bind(co).first<{ opening_cash: number; start: string }>();
+  const start = comp!.start;
+  const to = isoDate(c.req.query("to"), "2999-12-31");
+  const from = [isoDate(c.req.query("from"), start), start].sort()[1];
+
+  const flows = `
+    SELECT date, 'in' AS flow, '_collections' AS k, NULL AS name, amount FROM receipts
+     WHERE company_id = ?1 AND status = 'posted' AND (method <> 'cheque' OR cheque_status = 'cleared')
+    UNION ALL SELECT e.date, k.flow, k.id, k.name, e.amount FROM cash_entries e JOIN cash_categories k ON k.id = e.category_id
+     WHERE e.company_id = ?1 AND e.status = 'posted'
+    UNION ALL SELECT date, 'out', '_suppliers', NULL, amount FROM supplier_payments WHERE company_id = ?1 AND status = 'posted'`;
+  const [opening, rows] = await db.batch([
+    db.prepare(`SELECT COALESCE(SUM(CASE WHEN flow = 'in' THEN amount ELSE -amount END), 0) AS net FROM (${flows}) WHERE date >= ?2 AND date < ?3`).bind(co, start, from),
+    db.prepare(`SELECT substr(date, 1, 7) AS month, flow, k, MAX(name) AS name, SUM(amount) AS amount FROM (${flows})
+                 WHERE date BETWEEN ?2 AND ?3 GROUP BY month, flow, k ORDER BY month`).bind(co, from, to),
+  ]);
+  const openingBalance = comp!.opening_cash + ((opening.results[0] as { net: number })?.net ?? 0);
+  type Row = { month: string; flow: "in" | "out"; k: string; name: string | null; amount: number };
+  const data = rows.results as Row[];
+
+  // Columns in a stable order: collections first, then categories by size.
+  const cols = (flow: "in" | "out") => {
+    const m = new Map<string, { key: string; name: string | null; total: number }>();
+    for (const r of data.filter((x) => x.flow === flow)) {
+      const col = m.get(r.k) ?? { key: r.k, name: r.name, total: 0 };
+      col.total += r.amount;
+      m.set(r.k, col);
+    }
+    return [...m.values()].sort((a, b) => (a.key === "_collections" ? -1 : b.key === "_collections" ? 1 : b.total - a.total));
+  };
+  const inCols = cols("in");
+  const outCols = cols("out");
+
+  let balance = openingBalance;
+  const months = [...new Set(data.map((r) => r.month))].map((month) => {
+    const cells: Record<string, number> = {};
+    for (const r of data.filter((x) => x.month === month)) cells[r.k] = r.amount;
+    const inflow = data.filter((x) => x.month === month && x.flow === "in").reduce((s, r) => s + r.amount, 0);
+    const outflow = data.filter((x) => x.month === month && x.flow === "out").reduce((s, r) => s + r.amount, 0);
+    balance += inflow - outflow;
+    return { month, cells, inflow, outflow, net: inflow - outflow, balance };
+  });
+  const inflow = months.reduce((s, m) => s + m.inflow, 0);
+  const outflow = months.reduce((s, m) => s + m.outflow, 0);
+  return c.json({ from, to, startDate: start, openingBalance, inCols, outCols, months, inflow, outflow, net: inflow - outflow, closingBalance: openingBalance + inflow - outflow });
+});
