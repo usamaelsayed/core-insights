@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link, Navigate, NavLink, Outlet, useLocation, useParams } from "react-router-dom";
+import { useState, type MouseEvent } from "react";
+import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Loading } from "./components/ui";
 import { roleKey, useI18n, type Key } from "./i18n";
@@ -71,6 +71,22 @@ export function Layout() {
   const { companyId } = useParams();
   const loc = useLocation();
   const [open, setOpen] = useState(false);
+  const navigate = useNavigate();
+
+  // Some browser extensions hang for minutes inside their own click listener on
+  // links that stay on screen (the sidebar). Handle a plain left click here, in
+  // the capture phase, so the click never reaches those listeners.
+  // Ctrl/Shift/middle clicks still go through as normal links.
+  const onNavClickCapture = (e: MouseEvent<HTMLElement>) => {
+    const a = (e.target as HTMLElement).closest("a");
+    if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const href = a.getAttribute("href");
+    if (!href?.startsWith("/")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setOpen(false);
+    navigate(href);
+  };
 
   if (me === undefined) return <Loading />;
   if (me === null) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname)}`} replace />;
@@ -88,7 +104,7 @@ export function Layout() {
             <div className="brand-co" title={name}>{name}</div>
           </div>
         </div>
-        <nav>
+        <nav onClickCapture={onNavClickCapture}>
           {NAV.map((g, i) => {
             const items = g.items.filter((n) => !n.roles || n.roles.includes(company.role));
             if (!items.length) return null;
