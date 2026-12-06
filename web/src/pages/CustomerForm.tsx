@@ -1,5 +1,8 @@
+import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { api, ApiError } from "../api";
 import { EntityForm, send, type Field } from "../components/form";
+import { n } from "../format";
 import { Async, Card, PageHead } from "../components/ui";
 import { useI18n, type Key } from "../i18n";
 import { useApi } from "../session";
@@ -22,6 +25,28 @@ export function CustomerForm() {
   const geo = useApi<Geo>(`${base}/geo`);
   const existing = useApi<{ customer: Record<string, any> }>(customerId ? `${base}/customers/${customerId}?from=2999-01-01` : null);
   const editing = !!customerId;
+  const [confirmDel, setConfirmDel] = useState(false);
+  const [delErr, setDelErr] = useState("");
+
+  async function remove() {
+    setDelErr("");
+    try {
+      await api(`${base}/customers/${customerId}`, { method: "DELETE", body: {} });
+      nav("../customers", { replace: true });
+    } catch (e) {
+      const b = e instanceof ApiError ? e.body : null;
+      if (b?.error === "in_use") {
+        const parts = [
+          b.invoices ? `${n(b.invoices)} ${t("nInvoices")}` : "",
+          b.receipts ? `${n(b.receipts)} ${t("nReceipts")}` : "",
+          b.returns ? `${n(b.returns)} ${t("nReturns")}` : "",
+          b.openingBalance ? t("openingBalance") : "",
+        ].filter(Boolean).join("، ");
+        setDelErr(`${t("customerInUse")}${parts ? ` (${parts})` : ""}`);
+      } else setDelErr(t("genericError"));
+      setConfirmDel(false);
+    }
+  }
 
   return (
     <>
@@ -50,6 +75,15 @@ export function CustomerForm() {
             <Card>
               <EntityForm fields={fields} initial={initial} submitLabel={editing ? t("saveChanges") : t("create")}
                 onCancel={() => nav(-1)}
+                extra={editing ? (confirmDel ? (
+                  <span className="inline-form">
+                    <span className="field-error">{t("confirmDeleteCustomer")}</span>
+                    <button type="button" className="danger" onClick={remove}>{t("deleteCustomer")}</button>
+                    <button type="button" onClick={() => setConfirmDel(false)}>{t("cancel")}</button>
+                  </span>
+                ) : (
+                  <button type="button" className="danger" onClick={() => { setDelErr(""); setConfirmDel(true); }}>{t("deleteCustomer")}</button>
+                )) : undefined}
                 onSubmit={async (v) => {
                   if (editing) {
                     await send(`${base}/customers/${customerId}`, "PATCH", v);
@@ -59,6 +93,7 @@ export function CustomerForm() {
                     nav(`../customers/${r.id}`, { replace: true });
                   }
                 }} />
+              {delErr && <div className="field-error">{delErr}</div>}
             </Card>
           );
         }}

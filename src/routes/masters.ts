@@ -136,6 +136,37 @@ masters.patch("/customers/:id", salesAdmin, async (c) => {
   return fail ?? c.json({ ok: true });
 });
 
+/**
+ * Delete a customer entered by mistake. Only when nothing points at them: no
+ * invoice, receipt or return in any status (drafts and voids included) and no
+ * opening balance. Anyone with history is turned off (active = 0) instead.
+ */
+masters.delete("/customers/:id", salesAdmin, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const id = c.req.param("id");
+  const before = await db.prepare("SELECT * FROM customers WHERE company_id = ? AND id = ?").bind(co, id).first<{ opening_balance: number }>();
+  if (!before) return c.json({ error: "not_found" }, 404);
+  const use = await db.prepare(
+    `SELECT (SELECT COUNT(*) FROM sales_invoices WHERE company_id = ?1 AND customer_id = ?2) AS invoices,
+            (SELECT COUNT(*) FROM receipts WHERE company_id = ?1 AND customer_id = ?2) AS receipts,
+            (SELECT COUNT(*) FROM credit_notes WHERE company_id = ?1 AND customer_id = ?2) AS returns`,
+  ).bind(co, id).first<{ invoices: number; receipts: number; returns: number }>();
+  if (use && (use.invoices || use.receipts || use.returns || before.opening_balance)) {
+    return c.json({ error: "in_use", ...use, openingBalance: before.opening_balance }, 409);
+  }
+  try {
+    await db.batch([
+      db.prepare("DELETE FROM customers WHERE company_id = ? AND id = ?").bind(co, id),
+      auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "customers", entityId: id, action: "delete", before }),
+    ]);
+  } catch {
+    // Something else still points at the customer.
+    return c.json({ error: "in_use" }, 409);
+  }
+  return c.json({ ok: true });
+});
+
 // ───────────────────────── Products ─────────────────────────
 
 const PRODUCT: Spec = {

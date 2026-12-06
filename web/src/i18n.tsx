@@ -263,6 +263,12 @@ const dict = {
   // customers
   newCustomer: ["عميل جديد", "New customer"],
   editCustomer: ["تعديل بيانات العميل", "Edit customer"],
+  deleteCustomer: ["حذف العميل", "Delete customer"],
+  nInvoices: ["فاتورة", "invoices"],
+  nReceipts: ["تحصيل", "receipts"],
+  nReturns: ["مرتجع", "returns"],
+  confirmDeleteCustomer: ["متأكد؟ الحذف نهائي.", "Sure? This cannot be undone."],
+  customerInUse: ["العميل ده عليه حركات فمينفعش يتحذف. شيل علامة «نشط» واحفظ علشان يتوقف.", "This customer has history, so it can’t be deleted. Untick Active and save to turn it off."],
   taxId: ["الرقم الضريبي", "Tax ID"],
   codeAuto: ["فارغ = تلقائي", "empty = automatic"],
   // products
