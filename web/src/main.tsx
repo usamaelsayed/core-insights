@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { I18nProvider } from "./i18n";
 import { Layout } from "./Layout";
+import { Home } from "./pages/Home";
 import { Ar } from "./pages/Ar";
 import { Companies } from "./pages/Companies";
 import { CustomerCard } from "./pages/CustomerCard";
@@ -39,7 +40,8 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/invite" element={<Invite />} />
             <Route path="/" element={<Companies />} />
             <Route path="/c/:companyId" element={<Layout />}>
-              <Route index element={<Navigate to="dashboard" replace />} />
+              <Route index element={<Navigate to="home" replace />} />
+              <Route path="home" element={<Home />} />
               <Route path="dashboard" element={<Dashboard />} />
               <Route path="customers" element={<Customers />} />
               <Route path="customers/new" element={<CustomerForm />} />
@@ -49,6 +51,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="invoices" element={<Invoices />} />
               <Route path="invoices/new" element={<NewInvoice />} />
               <Route path="receipts/new" element={<NewReceipt />} />
+              <Route path="receipts/:receiptId/edit" element={<NewReceipt />} />
               <Route path="invoices/:invoiceId" element={<InvoiceView />} />
               <Route path="receipts" element={<Receipts />} />
               <Route path="inventory" element={<Inventory />} />

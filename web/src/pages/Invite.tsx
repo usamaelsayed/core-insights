@@ -45,7 +45,7 @@ export function Invite() {
         body: preview!.accountExists ? { token } : { token, fullName, password },
       });
       await refresh();
-      nav(`/c/${res.company.id}/dashboard`, { replace: true });
+      nav(`/c/${res.company.id}/home`, { replace: true });
     } catch (e) {
       const b = e instanceof ApiError ? e.body : null;
       setErr(b?.fields ? Object.values(b.fields).join(" · ") : b?.message ?? t("genericError"));

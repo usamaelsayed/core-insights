@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { auditStmt, requireRole } from "../lib/guard";
-import { canSeeCost, isoDate } from "../lib/scope";
+import { canSeeCost, isLimited, isoDate } from "../lib/scope";
 import { readJson, str } from "../lib/validate";
 import type { AppEnv } from "../types";
 
@@ -9,7 +9,10 @@ import type { AppEnv } from "../types";
 export const money = new Hono<AppEnv>();
 
 const finance = requireRole("owner", "accountant");
-const financeRead = requireRole("owner", "accountant", "sales_manager", "viewer");
+const financeRole = requireRole("owner", "accountant", "sales_manager", "viewer");
+// Company-wide money is not for a manager who sees only part of the company.
+const financeRead = async (c: Parameters<typeof financeRole>[0], next: Parameters<typeof financeRole>[1]) =>
+  isLimited(c) ? c.json({ error: "forbidden" }, 403) : financeRole(c, next);
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const METHODS = ["cash", "vf_cash", "instapay", "bank_transfer", "cheque"];
 const MONEY_MAX = 100_000_000_00;

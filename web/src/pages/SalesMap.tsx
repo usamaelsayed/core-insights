@@ -149,6 +149,7 @@ export function SalesMap() {
                   <div key={r.id} className="geo-region">
                     <div className="geo-level">
                       <span className="geo-name">{t("region")}: {r.name}</span>
+                      {!r.manager && gd.head && <span className="geo-dotted">{t("dottedRegion")}: {gd.head.name}</span>}
                       <PersonSlot label={t("regionManager")} person={r.manager} options={people} canEdit={canEdit} value={r.managerId ?? ""}
                         onSave={async (id) => { await send(`${base}/regions/${r.id}`, "PATCH", { managerId: id || null }); reload(); }} />
                     </div>
@@ -162,6 +163,7 @@ export function SalesMap() {
                               <button key={b.id} type="button" className={"geo-area" + (b.rep ? "" : " empty")} disabled={!canEdit} onClick={() => openAssign(b)}>
                                 <span className="strong">{b.code}</span>
                                 <span>{b.rep ?? t("noRep")}</span>
+                                {!b.rep && (r.manager || gd.head) && <span className="geo-dotted">{t("dottedArea")}: {r.manager ?? gd.head!.name}</span>}
                               </button>
                             ))}
                           </div>

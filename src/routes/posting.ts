@@ -51,14 +51,19 @@ async function loadCustomer(c: Context<AppEnv>, customerId: unknown, date: strin
  * truth: it is made of the NEWEST invoices (same rule as the aging report).
  * Returned oldest first, which is the order receipts settle them.
  */
-async function openInvoices(db: D1Database, companyId: string, customerId: string, balance: number) {
+async function openInvoices(db: D1Database, companyId: string, customerId: string, balance: number, withoutReceipt: string | null = null) {
+  // withoutReceipt: open amounts as if that receipt's allocations did not exist (used when editing it).
   const { results } = await db
     .prepare(
-      `SELECT invoice_id AS id, number, date, due_date AS dueDate, total, total - credited - paid AS open
-         FROM v_invoice_open WHERE company_id = ? AND customer_id = ? AND total - credited - paid > 0
+      `SELECT id, number, date, dueDate, total, open FROM (
+         SELECT v.invoice_id AS id, v.number, v.date, v.due_date AS dueDate, v.total,
+                v.total - v.credited - v.paid
+                  + COALESCE((SELECT SUM(ra.amount) FROM receipt_allocations ra WHERE ra.receipt_id = ?3 AND ra.invoice_id = v.invoice_id), 0) AS open
+           FROM v_invoice_open v WHERE v.company_id = ?1 AND v.customer_id = ?2)
+        WHERE open > 0
         ORDER BY date DESC, CAST(number AS INTEGER) DESC`,
     )
-    .bind(companyId, customerId)
+    .bind(companyId, customerId, withoutReceipt)
     .all<{ id: string; number: string; date: string; dueDate: string; total: number; open: number }>();
   let left = balance;
   const out: typeof results = [];
@@ -378,6 +383,116 @@ posting.post("/receipts", canReceive, async (c) => {
   ]);
   const row = await db.prepare("SELECT number FROM receipts WHERE id = ?").bind(id).first<{ number: string }>();
   return c.json({ id, number: row?.number, amount, allocated: allocations.reduce((s, a) => s + a.amount, 0) }, 201);
+});
+
+/** One receipt as the edit screen needs it. */
+posting.get("/receipts/:id", async (c) => {
+  const scope = customerScope(c);
+  const r = await c.env.DB.prepare(
+    `SELECT r.id, r.number, r.date, r.customer_id AS customerId, r.method, r.amount, r.reference, r.notes, r.status,
+            r.cheque_no AS chequeNo, r.cheque_bank AS chequeBank, r.cheque_due AS chequeDue, r.cheque_status AS chequeStatus,
+            (SELECT COUNT(*) FROM receipt_allocations ra WHERE ra.receipt_id = r.id) AS allocations
+       FROM receipts r JOIN customers cu ON cu.id = r.customer_id
+      WHERE r.company_id = ? AND r.id = ? AND ${scope.sql}`,
+  )
+    .bind(c.get("companyId"), c.req.param("id"), ...scope.params)
+    .first();
+  return r ? c.json(r) : c.json({ error: "not_found" }, 404);
+});
+
+/**
+ * Correct a posted receipt: date, customer, method, amount, reference, notes,
+ * cheque details. The number stays. If the amount or customer changes, its
+ * invoice allocations are redone oldest-first (unless it was never allocated).
+ * A cheque already deposited, cleared or bounced keeps its amount and method.
+ */
+posting.patch("/receipts/:id", canVoid, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const body = await readJson(c);
+  const old = await db
+    .prepare(
+      `SELECT r.*, (SELECT COUNT(*) FROM receipt_allocations ra WHERE ra.receipt_id = r.id) AS alloc_count
+         FROM receipts r WHERE r.company_id = ? AND r.id = ?`,
+    )
+    .bind(co, c.req.param("id"))
+    .first<{
+      id: string; status: string; date: string; customer_id: string; method: string; amount: number; reference: string | null; notes: string | null;
+      cheque_no: string | null; cheque_bank: string | null; cheque_due: string | null; cheque_status: string | null; alloc_count: number;
+    }>();
+  if (!old) return c.json({ error: "not_found" }, 404);
+  if (old.status !== "posted") return c.json({ error: "invalid", problems: [{ code: "not_posted" }] }, 409);
+  const problems: Problem[] = [];
+
+  const has = (k: string) => body != null && k in body;
+  const date = has("date") ? (typeof body!.date === "string" && ISO.test(body!.date) ? body!.date : null) : old.date;
+  if (!date) problems.push({ code: "bad_date" });
+  else if (date > todayStr()) problems.push({ code: "future_date" });
+  const cu = await loadCustomer(c, has("customerId") ? body!.customerId : old.customer_id, date ?? old.date);
+  if (!cu) problems.push({ code: "customer_not_found" });
+  const method = has("method") ? (typeof body!.method === "string" && METHODS.includes(body!.method) ? body!.method : null) : old.method;
+  if (!method) problems.push({ code: "bad_method" });
+  const amount = has("amount") ? intIn(body!.amount, 1, 100_000_000_00) : old.amount;
+  if (!amount) problems.push({ code: "bad_amount" });
+  const reference = has("reference") ? str(body!.reference, 100) : old.reference;
+  const notes = has("notes") ? str(body!.notes, 500) : old.notes;
+  let cheque: { no: string; bank: string | null; due: string } | null = null;
+  if (method === "cheque") {
+    const no = has("chequeNo") ? str(body!.chequeNo, 50) : old.cheque_no;
+    const due = has("chequeDue") ? (typeof body!.chequeDue === "string" && ISO.test(body!.chequeDue) ? body!.chequeDue : null) : old.cheque_due;
+    if (!no) problems.push({ code: "cheque_no_required" });
+    if (!due) problems.push({ code: "cheque_due_required" });
+    if (no && due) cheque = { no, bank: has("chequeBank") ? str(body!.chequeBank, 100) : old.cheque_bank, due };
+  }
+  // A cheque already in the bank: money and method are settled there.
+  if (old.method === "cheque" && old.cheque_status && old.cheque_status !== "received"
+    && (amount !== old.amount || method !== "cheque" || cheque?.no !== old.cheque_no || cheque?.due !== old.cheque_due)) {
+    problems.push({ code: "cheque_in_process" });
+  }
+  if (problems.length) return c.json({ error: "invalid", problems }, 422);
+
+  const id = old.id;
+  const reallocate = old.alloc_count > 0 && (amount !== old.amount || cu!.id !== old.customer_id);
+  const allocations: { invoiceId: string; amount: number }[] = [];
+  if (reallocate) {
+    const balance = cu!.balance + (cu!.id === old.customer_id ? old.amount : 0);
+    const open = await openInvoices(db, co, cu!.id, balance, id);
+    let left = amount!;
+    for (const o of open) {
+      if (!left) break;
+      const a = Math.min(left, o.open);
+      allocations.push({ invoiceId: o.id, amount: a });
+      left -= a;
+    }
+  }
+  const after = {
+    date, customer_id: cu!.id, method, amount, reference, notes,
+    cheque_no: cheque?.no ?? null, cheque_bank: cheque?.bank ?? null, cheque_due: cheque?.due ?? null,
+    cheque_status: cheque ? (old.method === "cheque" ? old.cheque_status : "received") : null,
+  };
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE receipts SET date = ?, customer_id = ?, method = ?, amount = ?, reference = ?, notes = ?, rep_id = ?,
+                cheque_no = ?, cheque_bank = ?, cheque_due = ?, cheque_status = ?
+          WHERE id = ? AND company_id = ? AND status = 'posted'`,
+      )
+      .bind(date, cu!.id, method, amount, reference, notes, cu!.rep_id, after.cheque_no, after.cheque_bank, after.cheque_due, after.cheque_status, id, co),
+    ...(reallocate
+      ? [
+          db.prepare("DELETE FROM receipt_allocations WHERE company_id = ? AND receipt_id = ?").bind(co, id),
+          ...allocations.map((a) =>
+            db.prepare("INSERT INTO receipt_allocations (company_id, receipt_id, invoice_id, amount) VALUES (?, ?, ?, ?)").bind(co, id, a.invoiceId, a.amount),
+          ),
+        ]
+      : []),
+    auditStmt(db, {
+      companyId: co, userId: c.get("user").id, entity: "receipts", entityId: id, action: "update",
+      before: { date: old.date, customer_id: old.customer_id, method: old.method, amount: old.amount, reference: old.reference, notes: old.notes, cheque_no: old.cheque_no, cheque_due: old.cheque_due },
+      after: { ...after, reallocated: reallocate ? allocations.length : undefined },
+    }),
+  ]);
+  return c.json({ ok: true, reallocated: reallocate });
 });
 
 posting.post("/receipts/:id/void", canVoid, async (c) => {

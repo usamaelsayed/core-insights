@@ -1,4 +1,5 @@
 import type { SessionUser } from "./auth/session";
+import type { Scope } from "./lib/scope";
 
 export type Env = { DB: D1Database };
 
@@ -11,5 +12,6 @@ export type AppEnv = {
     companyId: string;
     role: Role;
     repId: string | null;
+    scope: Scope;
   };
 };

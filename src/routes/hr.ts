@@ -3,6 +3,7 @@ import { HANDLERS, employeeOfUser, type ApprovalRow } from "../lib/approvals";
 import { insertStmt, readFields, uniqueError, updateStmt, v, type Spec } from "../lib/fields";
 import { auditStmt, requireRole } from "../lib/guard";
 import { readJson, str } from "../lib/validate";
+import { employeeScope } from "../lib/scope";
 import type { AppEnv } from "../types";
 
 // The shared people layer every module reads: departments, employees and who
@@ -105,7 +106,7 @@ hr.get("/employees", staff, async (c) => {
        LEFT JOIN employees m ON m.id = e.manager_id
        LEFT JOIN users u ON u.id = e.user_id
        LEFT JOIN reps r ON r.company_id = e.company_id AND r.employee_id = e.id
-      WHERE e.company_id = ?
+      WHERE e.company_id = ? AND ${employeeScope(c)}
       ORDER BY e.status, e.full_name`,
   )
     .bind(c.get("companyId"))

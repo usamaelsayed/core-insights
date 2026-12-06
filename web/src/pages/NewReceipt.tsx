@@ -11,7 +11,8 @@ const METHODS = ["cash", "vf_cash", "instapay", "bank_transfer", "cheque"];
 export function NewReceipt() {
   const { t } = useI18n();
   const problemText = useProblems();
-  const { companyId } = useParams();
+  const { companyId, receiptId } = useParams();
+  const editing = !!receiptId;
   const [params] = useSearchParams();
   const nav = useNavigate();
   const base = `/c/${companyId}`;
@@ -27,8 +28,22 @@ export function NewReceipt() {
 
   useEffect(() => {
     const id = params.get("customer");
-    if (id) api<EntryCustomer>(`${base}/entry/customers/${id}`).then(setCustomer, () => {});
-  }, [base, params]);
+    if (id && !editing) api<EntryCustomer>(`${base}/entry/customers/${id}`).then(setCustomer, () => {});
+  }, [base, params, editing]);
+
+  // Editing: load the receipt and its customer into the form.
+  const [chequeLocked, setChequeLocked] = useState(false);
+  useEffect(() => {
+    if (!receiptId) return;
+    api<{ customerId: string; date: string; method: string; amount: number; reference: string | null; notes: string | null; chequeNo: string | null; chequeBank: string | null; chequeDue: string | null; chequeStatus: string | null }>(`${base}/receipts/${receiptId}`)
+      .then((r) => {
+        setDate(r.date); setMethod(r.method); setAmount(String(r.amount / 100)); setReference(r.reference ?? ""); setNotes(r.notes ?? "");
+        setCheque({ no: r.chequeNo ?? "", bank: r.chequeBank ?? "", due: r.chequeDue ?? "" });
+        setChequeLocked(r.method === "cheque" && !!r.chequeStatus && r.chequeStatus !== "received");
+        return api<EntryCustomer>(`${base}/entry/customers/${r.customerId}`).then(setCustomer);
+      })
+      .catch(() => setProblems([{ code: "not_found" }]));
+  }, [base, receiptId]);
 
   // Show how the amount would settle the oldest open invoices.
   const piastres = toPiastres(amount) ?? 0;
@@ -44,13 +59,14 @@ export function NewReceipt() {
     setBusy(true);
     setProblems([]);
     try {
-      await api(`${base}/receipts`, {
+      await api(editing ? `${base}/receipts/${receiptId}` : `${base}/receipts`, {
+        method: editing ? "PATCH" : "POST",
         body: {
           customerId: customer?.id, date, method, amount: toPiastres(amount), reference: reference || undefined, notes: notes || undefined,
           ...(method === "cheque" ? { chequeNo: cheque.no, chequeBank: cheque.bank || undefined, chequeDue: cheque.due } : {}),
         },
       });
-      nav(customer ? `../customers/${customer.id}` : "../receipts", { replace: true });
+      nav(editing ? "../receipts" : customer ? `../customers/${customer.id}` : "../receipts", { replace: true });
     } catch (e) {
       if (e instanceof ApiError) setProblems(e.body?.problems ?? [{ code: e.message }]);
     } finally {
@@ -60,7 +76,8 @@ export function NewReceipt() {
 
   return (
     <>
-      <PageHead title={t("newReceipt")} />
+      <PageHead title={editing ? t("editReceipt") : t("newReceipt")} />
+      {editing && <p className="hint">{chequeLocked ? t("editReceiptChequeHint") : t("editReceiptHint")}</p>}
       <Card title={t("customer")}>
         <CustomerPicker base={base} value={customer} onChange={setCustomer} />
       </Card>
@@ -68,27 +85,27 @@ export function NewReceipt() {
         <form className="receipt-form" onSubmit={submit}>
           <label>{t("date")}<input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} required /></label>
           <label>{t("method")}
-            <select value={method} onChange={(e) => setMethod(e.target.value)}>
+            <select value={method} disabled={chequeLocked} onChange={(e) => setMethod(e.target.value)}>
               {METHODS.map((m) => <option key={m} value={m}>{t(m as Key)}</option>)}
             </select>
           </label>
-          <label>{t("amount")} ({t("egp")})<input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required dir="ltr" /></label>
+          <label>{t("amount")} ({t("egp")})<input inputMode="decimal" value={amount} disabled={chequeLocked} onChange={(e) => setAmount(e.target.value)} required dir="ltr" /></label>
           <label>{t("reference")}<input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={100} /></label>
           {method === "cheque" && (
             <>
-              <label>{t("chequeNo")}<input value={cheque.no} onChange={(e) => setCheque({ ...cheque, no: e.target.value })} required /></label>
+              <label>{t("chequeNo")}<input value={cheque.no} disabled={chequeLocked} onChange={(e) => setCheque({ ...cheque, no: e.target.value })} required /></label>
               <label>{t("chequeBank")}<input value={cheque.bank} onChange={(e) => setCheque({ ...cheque, bank: e.target.value })} /></label>
-              <label>{t("chequeDue")}<input type="date" value={cheque.due} onChange={(e) => setCheque({ ...cheque, due: e.target.value })} required /></label>
+              <label>{t("chequeDue")}<input type="date" value={cheque.due} disabled={chequeLocked} onChange={(e) => setCheque({ ...cheque, due: e.target.value })} required /></label>
             </>
           )}
           <label className="wide">{t("notes")}<input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500} /></label>
           {problems.length > 0 && <ul className="problems wide">{problemText(problems).map((p) => <li key={p}>{p}</li>)}</ul>}
           <div className="entry-actions wide">
-            <button className="primary" disabled={!customer || !piastres || busy}>{busy ? t("posting") : t("postReceipt")}</button>
+            <button className="primary" disabled={!customer || !piastres || busy}>{busy ? t("posting") : editing ? t("saveChanges") : t("postReceipt")}</button>
           </div>
         </form>
       </Card>
-      {customer && customer.openInvoices.length > 0 && (
+      {!editing && customer && customer.openInvoices.length > 0 && (
         <Card title={t("openInvoices")}>
           <div className="table-wrap">
             <table>

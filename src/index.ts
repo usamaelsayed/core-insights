@@ -13,6 +13,7 @@ import { reset } from "./routes/reset";
 import { sales } from "./routes/sales";
 import { stock } from "./routes/stock";
 import type { AppEnv, Role } from "./types";
+import { isLimited, loadScope } from "./lib/scope";
 
 export type { Env } from "./types";
 
@@ -67,6 +68,10 @@ scoped.use("*", async (c, next) => {
   c.set("repId", m.rep_id);
   await next();
 });
+scoped.use("*", loadScope);
+
+/** What part of the company the current member sees (the screens hide what is out of reach). */
+scoped.get("/my-scope", (c) => c.json({ limited: isLimited(c), areas: c.get("scope").bricks?.length ?? null }));
 
 scoped.route("/", sales);
 scoped.route("/", posting);

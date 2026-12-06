@@ -382,3 +382,23 @@ img.logo { object-fit: contain; border-radius: 8px; background: #fff; }
 .geo-area.empty { border-style: dashed; color: #8a6d1f; background: #fffaf0; }
 .geo-area:disabled { cursor: default; }
 .geo-person { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.row-actions { display: inline-flex; gap: 6px; align-items: center; }
+
+/* Platform home */
+.home-head h1 { margin: 0 0 4px; font-size: 1.4rem; }
+.home-head { margin-bottom: 16px; }
+.app-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.app-tile { display: grid; gap: 4px; padding: 16px; border: 1px solid #dfe5e4; border-radius: 10px; background: #fff; color: inherit; text-decoration: none; }
+.app-tile svg { width: 26px; height: 26px; fill: none; stroke: var(--brand, #0f5f5c); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.app-tile:hover { border-color: var(--brand, #0f5f5c); }
+.app-tile.soon { border-style: dashed; color: #8a8f8e; background: transparent; }
+.app-tile.soon svg { stroke: #a9b0af; }
+.app-name { font-weight: 700; }
+.app-sub { font-size: 0.85rem; color: #6b7574; }
+.home-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .home-grid { grid-template-columns: minmax(0, 1fr); } }
+.inbox { list-style: none; margin: 0; padding: 0; }
+.inbox li { padding: 8px 0; border-top: 1px solid #edf1f0; }
+.inbox li:first-child { border-top: 0; }
+.geo-dotted { font-size: 0.75rem; color: #8a6d1f; }

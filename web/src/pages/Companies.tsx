@@ -9,14 +9,14 @@ export function Companies() {
   const { t, lang } = useI18n();
   if (me === undefined) return <Loading />;
   if (me === null) return <Navigate to="/login" replace />;
-  if (me.companies.length === 1) return <Navigate to={`/c/${me.companies[0].id}/dashboard`} replace />;
+  if (me.companies.length === 1) return <Navigate to={`/c/${me.companies[0].id}/home`} replace />;
   return (
     <AuthFrame>
       <h1>{t("chooseCompany")}</h1>
       {me.companies.length === 0 && <p>{t("noCompanies")}</p>}
       <div className="company-list">
         {me.companies.map((c) => (
-          <Link key={c.id} to={`/c/${c.id}/dashboard`}>
+          <Link key={c.id} to={`/c/${c.id}/home`}>
             <b>{lang === "ar" ? c.nameAr : c.nameEn}</b>
             <span>{t(roleKey(c.role))}</span>
           </Link>

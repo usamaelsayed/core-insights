@@ -29,7 +29,7 @@ export function Receipts() {
     { key: "reference", label: t("reference"), render: (r) => r.reference ?? "" },
     { key: "notes", label: t("note"), render: (r) => <span className="muted">{r.notes ?? ""}</span> },
     { key: "amount", label: `${t("amount")} (${t("egp")})`, num: true, render: (r) => egp(r.amount), total: (rows) => egp(sum(rows, (r) => r.amount)) },
-    ...(can.void ? [{ key: "x", label: "", render: (r: Row) => <VoidButton path={`/c/${companyId}/receipts/${r.id}/void`} onDone={res.reload} /> }] : []),
+    ...(can.void ? [{ key: "x", label: "", render: (r: Row) => <span className="row-actions"><Link className="button small" to={`${r.id}/edit`}>{t("edit")}</Link><VoidButton path={`/c/${companyId}/receipts/${r.id}/void`} onDone={res.reload} /></span> }] : []),
   ];
 
   return (

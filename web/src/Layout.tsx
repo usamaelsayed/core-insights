@@ -3,14 +3,17 @@ import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useParams } 
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Loading } from "./components/ui";
 import { roleKey, useI18n, type Key } from "./i18n";
-import { useSession, type Company } from "./session";
+import { useApi, useSession, type Company } from "./session";
 
 const STAFF = ["owner", "accountant", "sales_manager", "warehouse", "viewer"];
 const FIN = ["owner", "accountant", "sales_manager", "viewer"];
 
 type NavItem = { to: string; key: Key; icon: string; roles?: string[] };
 const NAV: { group?: Key; items: NavItem[] }[] = [
-  { items: [{ to: "dashboard", key: "dashboard", icon: "M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z" }] },
+  { items: [
+    { to: "home", key: "home", icon: "M3 11l9-8 9 8M5 9v12h14V9M10 21v-6h4v6" },
+    { to: "dashboard", key: "dashboard", icon: "M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z" },
+  ] },
   {
     group: "navSales",
     items: [
@@ -79,6 +82,7 @@ export function Layout() {
   const loc = useLocation();
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
+  const scope = useApi<{ limited: boolean }>(companyId ? `/c/${companyId}/my-scope` : null);
 
   // Some browser extensions hang for minutes inside their own click listener on
   // links that stay on screen (the sidebar). Handle a plain left click here, in
@@ -129,7 +133,8 @@ export function Layout() {
         </div>
         <nav onClickCapture={onNavClickCapture}>
           {NAV.map((g, i) => {
-            const items = g.items.filter((n) => !n.roles || n.roles.includes(company.role));
+            // A manager who sees only part of the company does not get company-wide money.
+            const items = g.items.filter((n) => (!n.roles || n.roles.includes(company.role)) && !(n.roles === FIN && scope.data?.limited));
             if (!items.length) return null;
             return (
               <div key={i} className="nav-group">
