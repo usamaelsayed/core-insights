@@ -241,13 +241,21 @@ masters.get("/geo", async (c) => {
   const db = c.env.DB;
   const co = c.get("companyId");
   const today = new Date().toISOString().slice(0, 10);
-  const [regions, territories, bricks] = await db.batch([
-    db.prepare("SELECT id, name FROM regions WHERE company_id = ? ORDER BY name").bind(co),
+  const [head, regions, territories, bricks] = await db.batch([
+    db.prepare(
+      `SELECT e.id, e.full_name AS name, e.job_title AS jobTitle FROM companies co
+         JOIN employees e ON e.id = co.sales_head_employee_id WHERE co.id = ?`,
+    ).bind(co),
+    db.prepare(
+      `SELECT g.id, g.name, g.manager_employee_id AS managerId, e.full_name AS manager
+         FROM regions g LEFT JOIN employees e ON e.id = g.manager_employee_id
+        WHERE g.company_id = ? ORDER BY g.name`,
+    ).bind(co),
     db.prepare("SELECT id, region_id AS regionId, name FROM territories WHERE company_id = ? ORDER BY name").bind(co),
     db
       .prepare(
         `SELECT b.id, b.territory_id AS territoryId, b.code, b.sector,
-                a.rep_id AS repId, r.name AS rep, a.valid_from AS since,
+                a.rep_id AS repId, r.name AS rep, r.employee_id AS repEmployeeId, a.valid_from AS since,
                 (SELECT COUNT(*) FROM customers cu WHERE cu.brick_id = b.id) AS customers
            FROM bricks b
            LEFT JOIN rep_brick_assignments a ON a.brick_id = b.id AND a.valid_from <= ?2 AND (a.valid_to IS NULL OR a.valid_to >= ?2)
@@ -256,7 +264,113 @@ masters.get("/geo", async (c) => {
       )
       .bind(co, today),
   ]);
-  return c.json({ regions: regions.results, territories: territories.results, bricks: bricks.results });
+  return c.json({ head: head.results[0] ?? null, regions: regions.results, territories: territories.results, bricks: bricks.results });
+});
+
+/** An employee who can run a level of the map: exists and has not left. */
+async function activeEmployee(db: D1Database, co: string, id: unknown) {
+  return !!(await db.prepare("SELECT 1 FROM employees WHERE company_id = ? AND id = ? AND status = 'active'").bind(co, id).first());
+}
+
+/** Who runs the whole country: the sales head (business unit or sales manager). */
+masters.post("/sales-head", mapAdmin, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const body = await readJson(c);
+  const id = v.optId()(body?.employeeId);
+  if (!id.ok) return invalid(c, { employeeId: id.error });
+  if (id.value && !(await activeEmployee(db, co, id.value))) return invalid(c, { employeeId: "not_found" });
+  const fail = await save(c, [db.prepare("UPDATE companies SET sales_head_employee_id = ? WHERE id = ?").bind(id.value ?? null, co)], { companyId: co, userId: c.get("user").id, entity: "companies", entityId: co, action: "update", after: { salesHead: id.value ?? null } });
+  return fail ?? c.json({ ok: true });
+});
+
+/**
+ * What the org chart should look like according to the map:
+ *   region manager -> sales head
+ *   rep            -> manager of the region their areas are in
+ * A rep whose areas sit in regions with different managers is a conflict and
+ * is left alone. Only differences are returned.
+ */
+async function alignment(db: D1Database, co: string) {
+  const today = new Date().toISOString().slice(0, 10);
+  const [head, regions, cover, emps] = await db.batch([
+    db.prepare("SELECT sales_head_employee_id AS id FROM companies WHERE id = ?").bind(co),
+    db.prepare("SELECT manager_employee_id AS managerId FROM regions WHERE company_id = ? AND manager_employee_id IS NOT NULL").bind(co),
+    db.prepare(
+      `SELECT r.employee_id AS employeeId, g.manager_employee_id AS managerId
+         FROM rep_brick_assignments a
+         JOIN reps r ON r.id = a.rep_id
+         JOIN bricks b ON b.id = a.brick_id
+         JOIN territories t ON t.id = b.territory_id
+         JOIN regions g ON g.id = t.region_id
+        WHERE a.company_id = ?1 AND a.valid_from <= ?2 AND (a.valid_to IS NULL OR a.valid_to >= ?2)
+          AND r.active = 1 AND r.employee_id IS NOT NULL`,
+    ).bind(co, today),
+    db.prepare(
+      `SELECT e.id, e.full_name AS name, e.manager_id AS managerId, m.full_name AS manager
+         FROM employees e LEFT JOIN employees m ON m.id = e.manager_id
+        WHERE e.company_id = ? AND e.status = 'active'`,
+    ).bind(co),
+  ]);
+  const headId = (head.results[0] as { id: string | null } | undefined)?.id ?? null;
+  const byId = new Map((emps.results as { id: string; name: string; managerId: string | null; manager: string | null }[]).map((e) => [e.id, e]));
+
+  const want = new Map<string, { to: string; role: "regionManager" | "rep" }>();
+  if (headId && byId.has(headId)) {
+    for (const r of regions.results as { managerId: string }[]) if (r.managerId !== headId) want.set(r.managerId, { to: headId, role: "regionManager" });
+  }
+  const repBosses = new Map<string, Set<string>>();
+  for (const x of cover.results as { employeeId: string; managerId: string | null }[]) {
+    if (!x.managerId || x.managerId === x.employeeId) continue; // region with nobody running it: nothing to align to
+    if (!repBosses.has(x.employeeId)) repBosses.set(x.employeeId, new Set());
+    repBosses.get(x.employeeId)!.add(x.managerId);
+  }
+  const conflicts: { id: string; name: string }[] = [];
+  for (const [emp, bosses] of repBosses) {
+    if (want.has(emp) || emp === headId) continue; // managers who also cover an area keep their own line
+    if (bosses.size > 1) {
+      const e = byId.get(emp);
+      if (e) conflicts.push({ id: emp, name: e.name });
+      continue;
+    }
+    want.set(emp, { to: [...bosses][0], role: "rep" });
+  }
+
+  const changes: { id: string; name: string; role: "regionManager" | "rep"; fromId: string | null; from: string | null; toId: string; to: string }[] = [];
+  for (const [id, w] of want) {
+    const e = byId.get(id);
+    const boss = byId.get(w.to);
+    if (!e || !boss || e.managerId === w.to) continue;
+    changes.push({ id, name: e.name, role: w.role, fromId: e.managerId, from: e.manager, toId: w.to, to: boss.name });
+  }
+  return { changes, conflicts };
+}
+
+masters.get("/sales-structure/alignment", async (c) => c.json(await alignment(c.env.DB, c.get("companyId"))));
+
+/** Applies the alignment: each listed person gets the manager the map says. */
+masters.post("/sales-structure/align", mapAdmin, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const { changes } = await alignment(db, co);
+  if (!changes.length) return c.json({ ok: true, changed: 0 });
+  // Refuse a set of changes that would make a loop in the chart.
+  const { results } = await db.prepare("SELECT id, manager_id AS managerId FROM employees WHERE company_id = ?").bind(co).all<{ id: string; managerId: string | null }>();
+  const boss = new Map(results.map((e) => [e.id, e.managerId]));
+  for (const ch of changes) boss.set(ch.id, ch.toId);
+  for (const ch of changes) {
+    const seen = new Set<string>();
+    for (let at: string | null | undefined = ch.id; at; at = boss.get(at)) {
+      if (seen.has(at)) return invalid(c, { align: "cycle" });
+      seen.add(at);
+    }
+  }
+  const fail = await save(
+    c,
+    changes.map((ch) => db.prepare("UPDATE employees SET manager_id = ? WHERE company_id = ? AND id = ?").bind(ch.toId, co, ch.id)),
+    { companyId: co, userId: c.get("user").id, entity: "employees", entityId: co, action: "update", after: { alignToSalesMap: changes.map((ch) => ({ id: ch.id, from: ch.fromId, to: ch.toId })) } },
+  );
+  return fail ?? c.json({ ok: true, changed: changes.length });
 });
 
 masters.post("/regions", mapAdmin, async (c) => {
@@ -270,7 +384,8 @@ masters.post("/regions", mapAdmin, async (c) => {
 
 masters.patch("/regions/:id", mapAdmin, async (c) => {
   const co = c.get("companyId");
-  const { values, errors, empty } = readFields(await readJson(c), { name: { col: "name", check: v.text(100) } }, "update");
+  const { values, errors, empty } = readFields(await readJson(c), { name: { col: "name", check: v.text(100) }, managerId: { col: "manager_employee_id", check: v.optId() } }, "update");
+  if (values.manager_employee_id && !(await activeEmployee(c.env.DB, co, values.manager_employee_id))) errors.managerId = "not_found";
   if (Object.keys(errors).length) return invalid(c, errors);
   if (empty) return c.json({ ok: true });
   const fail = await save(c, [updateStmt(c.env.DB, "regions", values, co, c.req.param("id"))], { companyId: co, userId: c.get("user").id, entity: "regions", entityId: c.req.param("id"), action: "update", after: values }, { name: "name" });

@@ -202,6 +202,14 @@ hr.post("/employees/:id/leave", hrAdmin, async (c) => {
     db.prepare("UPDATE approval_requests SET approver_employee_id = ? WHERE company_id = ? AND approver_employee_id = ? AND status = 'pending'").bind(emp.manager_id, co, id),
     db.prepare("UPDATE employees SET status = 'left', left_date = ? WHERE company_id = ? AND id = ?").bind(date.value, co, id),
     db.prepare("UPDATE reps SET active = 0 WHERE company_id = ? AND employee_id = ?").bind(co, id),
+    // Their seat on the sales map falls vacant: region, country, and the areas they covered (from the day they left).
+    db.prepare("UPDATE regions SET manager_employee_id = NULL WHERE company_id = ? AND manager_employee_id = ?").bind(co, id),
+    db.prepare("UPDATE companies SET sales_head_employee_id = NULL WHERE id = ? AND sales_head_employee_id = ?").bind(co, id),
+    db.prepare(
+      `UPDATE rep_brick_assignments SET valid_to = MAX(valid_from, ?1)
+        WHERE company_id = ?2 AND (valid_to IS NULL OR valid_to > ?1)
+          AND rep_id IN (SELECT id FROM reps WHERE company_id = ?2 AND employee_id = ?3)`,
+    ).bind(date.value, co, id),
     ...(emp.user_id ? [db.prepare("UPDATE memberships SET active = 0 WHERE company_id = ? AND user_id = ? AND role <> 'owner'").bind(co, emp.user_id)] : []),
   ];
   const fail = await save(c, stmts, { companyId: co, userId: c.get("user").id, entity: "employees", entityId: id, action: "update", before: emp, after: { status: "left", leftDate: date.value } });

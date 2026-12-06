@@ -368,3 +368,17 @@ table.flow-lines td { padding: 5px 8px; border-bottom: 1px solid var(--line); wh
 .domain-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; max-width: 480px; }
 img.logo { object-fit: contain; border-radius: 8px; background: #fff; }
 @media print { .org-tree { overflow: visible; } }
+
+/* Sales structure: country → regions → governorates → areas */
+.geo-tree { display: grid; gap: 12px; }
+.geo-level { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; justify-content: space-between; }
+.geo-name { font-weight: 700; }
+.geo-country { padding: 10px 12px; border-radius: 8px; background: var(--brand-soft, #e6f3f2); }
+.geo-region { border: 1px solid #dfe5e4; border-radius: 8px; padding: 10px 12px; margin-inline-start: 18px; display: grid; gap: 8px; }
+.geo-gov { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; padding-inline-start: 18px; border-inline-start: 2px solid #e3e9e8; }
+.geo-gov-name { min-width: 150px; padding-top: 6px; }
+.geo-areas { display: flex; flex-wrap: wrap; gap: 6px; }
+.geo-area { display: grid; gap: 2px; text-align: start; padding: 6px 10px; border: 1px solid #cfe0de; border-radius: 6px; background: #fff; font-size: 0.85rem; cursor: pointer; }
+.geo-area.empty { border-style: dashed; color: #8a6d1f; background: #fffaf0; }
+.geo-area:disabled { cursor: default; }
+.geo-person { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }

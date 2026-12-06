@@ -83,6 +83,8 @@ reset.post("/reset", requireRole("owner"), async (c) => {
     ...WIPE.map((t) => db.prepare(`DELETE FROM ${t} WHERE company_id = ?1`).bind(co)),
     db.prepare("UPDATE reps SET manager_id = NULL WHERE company_id = ?1").bind(co),
     db.prepare("UPDATE employees SET manager_id = NULL, department_id = NULL WHERE company_id = ?1").bind(co),
+    db.prepare("UPDATE regions SET manager_employee_id = NULL WHERE company_id = ?1").bind(co),
+    db.prepare("UPDATE companies SET sales_head_employee_id = NULL WHERE id = ?1").bind(co),
     db.prepare(`DELETE FROM reps WHERE company_id = ?1 AND NOT ${KEPT_REP}`).bind(co),
     // Employees go too, except those who have a login or a kept rep record.
     db.prepare("DELETE FROM employees WHERE company_id = ?1 AND user_id IS NULL AND id NOT IN (SELECT employee_id FROM reps WHERE company_id = ?1 AND employee_id IS NOT NULL)").bind(co),

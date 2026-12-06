@@ -8,13 +8,19 @@ import { useI18n } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi } from "../session";
 
+type Person = { id: string; name: string; jobTitle?: string | null };
 type Geo = {
-  regions: { id: string; name: string }[];
+  head: Person | null;
+  regions: { id: string; name: string; managerId: string | null; manager: string | null }[];
   territories: { id: string; regionId: string; name: string }[];
-  bricks: { id: string; territoryId: string; code: string; sector: string; repId: string | null; rep: string | null; since: string | null; customers: number }[];
+  bricks: { id: string; territoryId: string; code: string; sector: string; repId: string | null; rep: string | null; repEmployeeId: string | null; since: string | null; customers: number }[];
 };
 type Rep = { id: string; code: string; name: string; tier: string | null; hiringDate: string | null; employeeId: string | null; manager: string | null; active: number; bricks: string | null; login: string | null };
 type Brick = Geo["bricks"][number];
+type Alignment = {
+  changes: { id: string; name: string; role: "regionManager" | "rep"; from: string | null; to: string }[];
+  conflicts: { id: string; name: string }[];
+};
 
 export function SalesMap() {
   const { t } = useI18n();
@@ -30,7 +36,21 @@ export function SalesMap() {
   const [assign, setAssign] = useState<Brick | null>(null);
   const [assignTo, setAssignTo] = useState({ repId: "", from: today() });
   const [assignErr, setAssignErr] = useState("");
-  const reload = () => { geo.reload(); reps.reload(); emps.reload(); setForm(null); setAssign(null); };
+  const align = useApi<Alignment>(`${base}/sales-structure/alignment`);
+  const [alignErr, setAlignErr] = useState("");
+  const reload = () => { geo.reload(); reps.reload(); emps.reload(); align.reload(); setForm(null); setAssign(null); };
+  const people = (emps.data ?? []).filter((e) => e.status === "active").map((e) => ({ value: e.id, label: e.fullName }));
+  const openAssign = (b: Brick) => { setAssign(b); setAssignTo({ repId: b.repId ?? "", from: today() }); setAssignErr(""); window.scrollTo({ top: 0, behavior: "smooth" }); };
+
+  async function applyAlign() {
+    setAlignErr("");
+    try {
+      await send(`${base}/sales-structure/align`, "POST", {});
+      reload();
+    } catch (e) {
+      if (e instanceof ApiError) setAlignErr(fieldError(Object.values(e.body?.fields ?? {})[0] as string ?? e.message));
+    }
+  }
 
   const g = geo.data;
   const regionOpts = (g?.regions ?? []).map((r) => ({ value: r.id, label: r.name }));
@@ -113,6 +133,72 @@ export function SalesMap() {
         </Card>
       )}
 
+      <Card title={t("salesStructure")}>
+        <p className="muted small">{t("structureHint")}</p>
+        <Async q={geo}>
+          {(gd) => (
+            <div className="geo-tree">
+              <div className="geo-level geo-country">
+                <span className="geo-name">{t("country")}</span>
+                <PersonSlot label={t("salesHead")} person={gd.head?.name ?? null} options={people} canEdit={canEdit} value={gd.head?.id ?? ""}
+                  onSave={async (id) => { await send(`${base}/sales-head`, "POST", { employeeId: id || null }); reload(); }} />
+              </div>
+              {gd.regions.map((r) => {
+                const govs = gd.territories.filter((x) => x.regionId === r.id);
+                return (
+                  <div key={r.id} className="geo-region">
+                    <div className="geo-level">
+                      <span className="geo-name">{t("region")}: {r.name}</span>
+                      <PersonSlot label={t("regionManager")} person={r.manager} options={people} canEdit={canEdit} value={r.managerId ?? ""}
+                        onSave={async (id) => { await send(`${base}/regions/${r.id}`, "PATCH", { managerId: id || null }); reload(); }} />
+                    </div>
+                    {govs.map((gv) => {
+                      const areas = gd.bricks.filter((b) => b.territoryId === gv.id);
+                      return (
+                        <div key={gv.id} className="geo-gov">
+                          <span className="geo-gov-name">{gv.name} <span className="muted small">({n(areas.length)} {t("areasCount")})</span></span>
+                          <div className="geo-areas">
+                            {areas.map((b) => (
+                              <button key={b.id} type="button" className={"geo-area" + (b.rep ? "" : " empty")} disabled={!canEdit} onClick={() => openAssign(b)}>
+                                <span className="strong">{b.code}</span>
+                                <span>{b.rep ?? t("noRep")}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Async>
+      </Card>
+
+      <Card title={t("alignTitle")}>
+        <Async q={align}>
+          {(a) => (
+            <>
+              {a.changes.length === 0 ? <p className="muted">{t("alignNone")}</p> : (
+                <>
+                  <p className="muted small">{t("alignHint")}</p>
+                  <Table rows={a.changes} cols={[
+                    { key: "name", label: t("name"), className: "strong" },
+                    { key: "role", label: t("role"), render: (x) => t(x.role === "rep" ? "rep" : "regionManager") },
+                    { key: "from", label: t("currentManager"), render: (x) => x.from ?? <span className="muted">—</span> },
+                    { key: "to", label: t("newManager"), className: "strong" },
+                  ]} />
+                  {canEdit && <div className="actions"><button className="primary" onClick={applyAlign}>{t("alignApply")}</button></div>}
+                </>
+              )}
+              {a.conflicts.map((x) => <p key={x.id} className="field-error">{x.name}: {t("alignConflict")}</p>)}
+              {alignErr && <div className="field-error">{alignErr}</div>}
+            </>
+          )}
+        </Async>
+      </Card>
+
       <Card title={t("reps")}>
         <Async q={reps}>
           {(rows) => (
@@ -140,11 +226,45 @@ export function SalesMap() {
               { key: "customers", label: t("customers"), num: true, render: (b) => n(b.customers) },
               { key: "rep", label: t("rep"), render: (b) => b.rep ?? <span className="muted">{t("noRep")}</span> },
               { key: "since", label: t("fromDate"), render: (b) => (b.since ? fmtDate(b.since) : "") },
-              ...(canEdit ? [{ key: "x", label: "", render: (b: Brick) => <button className="small" onClick={() => { setAssign(b); setAssignTo({ repId: b.repId ?? "", from: today() }); setAssignErr(""); }}>{t("assignRep")}</button> }] : []),
+              ...(canEdit ? [{ key: "x", label: "", render: (b: Brick) => <button className="small" onClick={() => openAssign(b)}>{t("assignRep")}</button> }] : []),
             ]} />
           )}
         </Async>
       </Card>
     </>
+  );
+}
+
+/** One seat in the structure (country head or region manager): who sits there, and a picker to change it. */
+function PersonSlot({ label, person, value, options, canEdit, onSave }: {
+  label: string; person: string | null; value: string; options: { value: string; label: string }[]; canEdit: boolean; onSave: (id: string) => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const fieldError = useFieldError();
+  const [editing, setEditing] = useState<string | null>(null);
+  const [err, setErr] = useState("");
+  if (editing !== null) {
+    return (
+      <span className="geo-person">
+        <span className="muted small">{label}</span>
+        <select value={editing} onChange={(e) => setEditing(e.target.value)}>
+          <option value="">{t("vacant")}</option>
+          {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+        <button className="small primary" onClick={async () => {
+          setErr("");
+          try { await onSave(editing); setEditing(null); } catch (e) { setErr(e instanceof ApiError ? fieldError(Object.values(e.body?.fields ?? {})[0] as string ?? e.message) : t("genericError")); }
+        }}>{t("save")}</button>
+        <button className="small" onClick={() => setEditing(null)}>{t("cancel")}</button>
+        {err && <span className="field-error">{err}</span>}
+      </span>
+    );
+  }
+  return (
+    <span className="geo-person">
+      <span className="muted small">{label}</span>
+      {person ? <span className="strong">{person}</span> : <span className="tag">{t("vacant")}</span>}
+      {canEdit && <button className="small" onClick={() => setEditing(value)}>{t("setPerson")}</button>}
+    </span>
   );
 }
