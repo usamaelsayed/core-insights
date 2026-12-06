@@ -59,6 +59,16 @@ const NAV: { group?: Key; items: NavItem[] }[] = [
     ],
   },
   {
+    group: "navCrm",
+    items: [
+      { to: "crm-today", key: "crmToday", icon: "M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12zM12 11a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" },
+      { to: "crm-plan", key: "crmPlan", icon: "M4 5h16v16H4zM4 10h16M9 3v4M15 3v4" },
+      { to: "doctors", key: "doctors", icon: "M4 4v6a6 6 0 0 0 12 0V4M10 16v2a4 4 0 0 0 8 0v-3M18 15a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" },
+      { to: "crm-team", key: "crmTeam", icon: "M3 3v18h18M7 15l4-4 3 3 6-7", roles: ["owner", "sales_manager", "accountant", "viewer"] },
+      { to: "crm-settings", key: "crmSettings", icon: "M4 6h16M4 12h16M4 18h16M8 4v4M16 10v4M10 16v4", roles: ["owner"] },
+    ],
+  },
+  {
     group: "navSetup",
     items: [
       { to: "sales-map", key: "salesMap", icon: "M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14m6-12v14" },

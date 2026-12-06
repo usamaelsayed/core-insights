@@ -1,0 +1,740 @@
+import { Hono, type Context } from "hono";
+import { HANDLERS, openApproval } from "../lib/approvals";
+import {
+  addDays, addMonths, cleanCrmSettings, crmSettings, distanceM, isMonth, lastDay, LOYALTIES, monthOf, POTENTIALS, required, spreadPlan,
+} from "../lib/crm";
+import { readFields, v } from "../lib/fields";
+import { auditStmt, requireRole } from "../lib/guard";
+import { settingsOn, workingDays } from "../lib/payroll";
+import { customerScope, employeeScope } from "../lib/scope";
+import { readJson, str } from "../lib/validate";
+import type { AppEnv } from "../types";
+import { myEmployee } from "./nas";
+
+/**
+ * CRM, release 1: doctors (approved by the manager), the monthly visit plan
+ * (approved by the manager), and the daily visit log with products, samples,
+ * location and double visits. Visibility follows the org chart and the map,
+ * through the same scope as the rest of the system.
+ */
+export const crm = new Hono<AppEnv>();
+
+type C = Context<AppEnv>;
+const owner = requireRole("owner");
+const invalid = (c: C, fields: Record<string, string>) => c.json({ error: "invalid", fields }, 400);
+const val = (r: { ok: boolean }) => (r as unknown as { value: unknown }).value;
+/** Today in Egypt: visits logged after midnight Cairo time belong to the new day. */
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
+const audit = (c: C, entity: string, entityId: string, action: string, after?: unknown) =>
+  auditStmt(c.env.DB, { companyId: c.get("companyId"), userId: c.get("user").id, entity, entityId, action, after });
+const LOY_AR: Record<string, string> = { writer: "يكتب", trial: "تجربة", non: "لا يكتب" };
+
+const seesEmployee = (c: C, id: string) => {
+  const e = c.get("scope").employees;
+  return e == null || e.includes(id);
+};
+const seesBrick = (c: C, id: string) => {
+  const b = c.get("scope").bricks;
+  return b == null || b.includes(id);
+};
+
+/** The rep record and the bricks it covers on a date. */
+async function fieldOf(db: D1Database, co: string, employeeId: string, date: string) {
+  const rep = await db.prepare("SELECT id FROM reps WHERE company_id = ? AND employee_id = ?").bind(co, employeeId).first<{ id: string }>();
+  if (!rep) return { repId: null, bricks: [] as string[] };
+  const { results } = await db
+    .prepare("SELECT brick_id FROM rep_brick_assignments WHERE company_id = ?1 AND rep_id = ?2 AND valid_from <= ?3 AND (valid_to IS NULL OR valid_to >= ?3)")
+    .bind(co, rep.id, date)
+    .all<{ brick_id: string }>();
+  return { repId: rep.id, bricks: results.map((r) => r.brick_id) };
+}
+const inList = (ids: string[]) => (ids.length ? ids.map((i) => `'${i.replace(/'/g, "''")}'`).join(",") : "''");
+
+/** Samples handed to the rep from the warehouse, minus samples given in visits, by product. */
+async function sampleBalance(db: D1Database, co: string, employeeId: string) {
+  const [issued, given] = await db.batch([
+    db.prepare(
+      `SELECT b.product_id AS productId, -SUM(l.qty) AS qty
+         FROM stock_adjustments a JOIN stock_adjustment_lines l ON l.adjustment_id = a.id JOIN batches b ON b.id = l.batch_id
+         JOIN reps r ON r.id = a.rep_id
+        WHERE a.company_id = ? AND a.reason = 'sample' AND a.status = 'posted' AND r.employee_id = ?
+        GROUP BY b.product_id`,
+    ).bind(co, employeeId),
+    db.prepare(
+      `SELECT s.product_id AS productId, SUM(s.qty) AS qty FROM visit_samples s JOIN visits v ON v.id = s.visit_id
+        WHERE v.company_id = ? AND v.employee_id = ? AND v.status = 'done' GROUP BY s.product_id`,
+    ).bind(co, employeeId),
+  ]);
+  const map = new Map<string, { issued: number; given: number }>();
+  for (const r of issued.results as { productId: string; qty: number }[]) map.set(r.productId, { issued: r.qty, given: 0 });
+  for (const r of given.results as { productId: string; qty: number }[]) {
+    const x = map.get(r.productId) ?? { issued: 0, given: 0 };
+    x.given = r.qty;
+    map.set(r.productId, x);
+  }
+  return map;
+}
+
+/** Everyone above this employee in the org chart (for double visits). */
+async function managersAbove(db: D1Database, co: string, employeeId: string) {
+  const { results } = await db.prepare("SELECT id, full_name AS name, manager_id, status FROM employees WHERE company_id = ?").bind(co)
+    .all<{ id: string; name: string; manager_id: string | null; status: string }>();
+  const byId = new Map(results.map((e) => [e.id, e]));
+  const out: { id: string; name: string }[] = [];
+  let cur = byId.get(employeeId)?.manager_id ?? null;
+  const seen = new Set<string>();
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const e = byId.get(cur);
+    if (!e) break;
+    if (e.status === "active") out.push({ id: e.id, name: e.name });
+    cur = e.manager_id;
+  }
+  return out;
+}
+
+// ───────────────────────── Approvals: what a decision does ─────────────────────────
+
+HANDLERS.doctor = (db, req, decision) => [
+  db.prepare("UPDATE doctors SET status = ? WHERE company_id = ? AND id = ? AND status = 'pending'").bind(decision, req.company_id, req.entity_id),
+];
+HANDLERS.visit_plan = (db, req, decision) =>
+  decision === "approved"
+    ? [
+        db.prepare("UPDATE visit_plans SET status = 'approved', approved_at = ?, return_note = NULL WHERE company_id = ? AND id = ? AND status = 'pending'")
+          .bind(new Date().toISOString(), req.company_id, req.entity_id),
+        db.prepare("UPDATE plan_items SET planned_date = date WHERE company_id = ? AND plan_id = ?").bind(req.company_id, req.entity_id),
+      ]
+    : [
+        // Sent back: the rep edits it and submits again. The manager's note was saved on the request just before.
+        db.prepare("UPDATE visit_plans SET status = 'draft', return_note = (SELECT note FROM approval_requests WHERE id = ?) WHERE company_id = ? AND id = ? AND status = 'pending'")
+          .bind(req.id, req.company_id, req.entity_id),
+      ];
+
+// ───────────────────────── Settings ─────────────────────────
+
+crm.get("/crm/settings", async (c) => c.json(await crmSettings(c.env.DB, c.get("companyId"))));
+
+crm.put("/crm/settings", owner, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const { value, errors } = cleanCrmSettings(await readJson(c));
+  if (!value) return invalid(c, errors);
+  await db.batch([
+    db.prepare(
+      `INSERT INTO crm_settings (company_id, data, updated_by, updated_at) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT (company_id) DO UPDATE SET data = ?2, updated_by = ?3, updated_at = ?4`,
+    ).bind(co, JSON.stringify(value), c.get("user").id, new Date().toISOString()),
+    audit(c, "crm_settings", co, "update", value),
+  ]);
+  return c.json(value);
+});
+
+// ───────────────────────── Doctors ─────────────────────────
+
+const DOCTOR = {
+  name: { col: "name", check: v.text(120) },
+  specialty: { col: "specialty", check: v.text(60) },
+  place: { col: "place", check: v.optText(120) },
+  address: { col: "address", check: v.optText(200) },
+  place2: { col: "place2", check: v.optText(120) },
+  address2: { col: "address2", check: v.optText(200) },
+  brickId: { col: "brick_id", check: v.text(60) },
+  phone: { col: "phone", check: v.optText(20) },
+  potential: { col: "potential", check: v.oneOf(...POTENTIALS) },
+  loyalty: { col: "loyalty", check: v.oneOf(...LOYALTIES) },
+  bestTime: { col: "best_time", check: v.optText(100) },
+  note: { col: "note", check: v.optText(300) },
+};
+
+/** Doctors I can see (by area), with their class, current rep and this month's visits. */
+crm.get("/crm/doctors", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const s = await crmSettings(db, co);
+  const scope = customerScope(c, "d");
+  const status = c.req.query("status");
+  const t = today();
+  const month = monthOf(t);
+  const { results } = await db
+    .prepare(
+      `SELECT d.id, d.name, d.specialty, d.place, d.address, d.place2, d.address2, d.brick_id AS brickId, b.code AS brick, d.phone,
+              d.potential, d.loyalty, d.best_time AS bestTime, d.note, d.status, d.created_at AS createdAt,
+              (d.lat IS NOT NULL) AS located, ae.full_name AS addedBy,
+              (SELECT e.full_name FROM rep_brick_assignments a JOIN reps r ON r.id = a.rep_id JOIN employees e ON e.id = r.employee_id
+                WHERE a.brick_id = d.brick_id AND a.valid_from <= ?2 AND (a.valid_to IS NULL OR a.valid_to >= ?2) LIMIT 1) AS rep,
+              (SELECT COUNT(*) FROM visits v WHERE v.company_id = ?1 AND v.doctor_id = d.id AND v.status = 'done' AND v.date >= ?3) AS visitsThisMonth,
+              (SELECT MAX(v.date) FROM visits v WHERE v.company_id = ?1 AND v.doctor_id = d.id AND v.status = 'done') AS lastVisit
+         FROM doctors d JOIN bricks b ON b.id = d.brick_id LEFT JOIN employees ae ON ae.id = d.added_by_employee_id
+        WHERE d.company_id = ?1 AND ${scope.sql} ${status ? "AND d.status = ?4" : "AND ?4 = ?4"}
+        ORDER BY d.status = 'pending' DESC, d.potential, d.name LIMIT 3000`,
+    )
+    .bind(co, t, `${month}-01`, status ?? "")
+    .all<{ potential: string; loyalty: string }>();
+  return c.json(results.map((d) => ({ ...d, required: required(s, d.potential, d.loyalty) })));
+});
+
+/** Bricks I may add doctors in. */
+crm.get("/crm/bricks", async (c) => {
+  const scope = customerScope(c, "b");
+  const { results } = await c.env.DB
+    .prepare(`SELECT b.id, b.code, t.name AS territory FROM bricks b JOIN territories t ON t.id = b.territory_id WHERE b.company_id = ? AND ${scope.sql.replace("b.brick_id", "b.id")} ORDER BY b.code`)
+    .bind(c.get("companyId"))
+    .all();
+  return c.json(results);
+});
+
+crm.post("/crm/doctors", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const body = await readJson(c);
+  const s = await crmSettings(db, co);
+  const { values, errors } = readFields(body, DOCTOR, "create");
+  if (!errors.specialty && s.specialties.length && !s.specialties.includes(values.specialty as string)) errors.specialty = "invalid_choice";
+  if (!errors.brickId) {
+    const b = await db.prepare("SELECT id FROM bricks WHERE company_id = ? AND id = ?").bind(co, values.brick_id).first();
+    if (!b || !seesBrick(c, values.brick_id as string)) errors.brickId = "invalid_choice";
+  }
+  if (Object.keys(errors).length) return invalid(c, errors);
+  // Same phone, or same name in the same area = probably already on the list.
+  const dup = await db
+    .prepare("SELECT id FROM doctors WHERE company_id = ? AND status <> 'rejected' AND ((phone IS NOT NULL AND phone = ?) OR (name = ? AND brick_id = ?)) LIMIT 1")
+    .bind(co, values.phone, values.name, values.brick_id)
+    .first();
+  if (dup) return invalid(c, { name: "duplicate_doctor" });
+
+  const me = await myEmployee(c);
+  const isOwner = c.get("role") === "owner";
+  if (!me && !isOwner) return invalid(c, { _: "no_employee" });
+  const id = crypto.randomUUID();
+  const row = { id, company_id: co, ...values, status: isOwner ? "approved" : "pending", added_by_employee_id: me?.id ?? null, created_by: c.get("user").id };
+  const stmts = [
+    db.prepare(`INSERT INTO doctors (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?").join(", ")})`).bind(...(Object.values(row) as (string | number | null)[])),
+    db.prepare("INSERT INTO doctor_class_log (id, company_id, doctor_id, date, potential, loyalty, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(crypto.randomUUID(), co, id, today(), values.potential, values.loyalty, c.get("user").id),
+    audit(c, "doctors", id, "create", row),
+  ];
+  if (!isOwner) {
+    const brick = await db.prepare("SELECT code FROM bricks WHERE id = ?").bind(values.brick_id).first<{ code: string }>();
+    const summary = `طبيب جديد · ${values.name} · ${values.specialty} · ${values.potential}/${LOY_AR[values.loyalty as string]} · ${brick?.code ?? ""}`;
+    const ap = await openApproval(db, { companyId: co, kind: "doctor", entityId: id, summary, requesterEmployeeId: me!.id, requestedBy: c.get("user").id });
+    stmts.push(ap.stmt);
+  }
+  await db.batch(stmts);
+  return c.json({ id, status: row.status }, 201);
+});
+
+crm.patch("/crm/doctors/:id", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const d = await db.prepare("SELECT * FROM doctors WHERE company_id = ? AND id = ?").bind(co, c.req.param("id")).first<Record<string, any>>();
+  if (!d || !seesBrick(c, d.brick_id)) return c.json({ error: "not_found" }, 404);
+  const body = await readJson(c);
+  const s = await crmSettings(db, co);
+  const { values, errors } = readFields(body, DOCTOR, "update");
+  if (values.specialty && s.specialties.length && !s.specialties.includes(values.specialty as string) && values.specialty !== d.specialty) errors.specialty = "invalid_choice";
+  if (values.brick_id && values.brick_id !== d.brick_id) {
+    const b = await db.prepare("SELECT id FROM bricks WHERE company_id = ? AND id = ?").bind(co, values.brick_id).first();
+    if (!b || !seesBrick(c, values.brick_id as string)) errors.brickId = "invalid_choice";
+  }
+  // Only managers and the owner may reactivate or deactivate.
+  if (body && "active" in body) {
+    if (c.get("role") === "rep") errors.active = "forbidden";
+    else if (d.status === "approved" && body.active === false) values.status = "inactive";
+    else if (d.status === "inactive" && body.active === true) values.status = "approved";
+  }
+  if (Object.keys(errors).length) return invalid(c, errors);
+  if (!Object.keys(values).length) return c.json({ ok: true });
+  const cols = Object.keys(values);
+  const stmts = [
+    db.prepare(`UPDATE doctors SET ${cols.map((k) => `${k} = ?`).join(", ")} WHERE company_id = ? AND id = ?`)
+      .bind(...cols.map((k) => values[k] as string | number | null), co, d.id),
+    audit(c, "doctors", d.id, "update", values),
+  ];
+  const p = (values.potential as string) ?? d.potential;
+  const l = (values.loyalty as string) ?? d.loyalty;
+  if (p !== d.potential || l !== d.loyalty) {
+    stmts.push(db.prepare("INSERT INTO doctor_class_log (id, company_id, doctor_id, date, potential, loyalty, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(crypto.randomUUID(), co, d.id, today(), p, l, c.get("user").id));
+  }
+  await db.batch(stmts);
+  return c.json({ ok: true });
+});
+
+crm.get("/crm/doctors/:id", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const d = await db.prepare("SELECT d.*, b.code AS brick FROM doctors d JOIN bricks b ON b.id = d.brick_id WHERE d.company_id = ? AND d.id = ?")
+    .bind(co, c.req.param("id")).first<Record<string, any>>();
+  if (!d || !seesBrick(c, d.brick_id)) return c.json({ error: "not_found" }, 404);
+  const [visits, log] = await db.batch([
+    db.prepare(
+      `SELECT v.id, v.date, e.full_name AS employee, v.loc_status AS locStatus, v.distance_m AS distanceM, v.feedback, v.plan_item_id IS NULL AS unplanned,
+              de.full_name AS doubleWith, v.double_status AS doubleStatus,
+              (SELECT GROUP_CONCAT(p.name, ' · ') FROM visit_products vp JOIN products p ON p.id = vp.product_id WHERE vp.visit_id = v.id) AS products,
+              (SELECT GROUP_CONCAT(p.name || ' ×' || vs.qty, ' · ') FROM visit_samples vs JOIN products p ON p.id = vs.product_id WHERE vs.visit_id = v.id) AS samples
+         FROM visits v JOIN employees e ON e.id = v.employee_id LEFT JOIN employees de ON de.id = v.double_employee_id
+        WHERE v.company_id = ? AND v.doctor_id = ? AND v.status = 'done' ORDER BY v.date DESC LIMIT 100`,
+    ).bind(co, d.id),
+    db.prepare("SELECT date, potential, loyalty FROM doctor_class_log WHERE company_id = ? AND doctor_id = ? ORDER BY date DESC, rowid DESC").bind(co, d.id),
+  ]);
+  return c.json({ doctor: d, visits: visits.results, classLog: log.results });
+});
+
+// ───────────────────────── Monthly plan ─────────────────────────
+
+/** Whose plan: the given employee if I can see them, else mine. */
+async function planOwner(c: C, employeeId?: string | null) {
+  if (employeeId) {
+    if (!seesEmployee(c, employeeId)) return null;
+    return c.env.DB.prepare("SELECT id, full_name AS name, code FROM employees WHERE company_id = ? AND id = ?").bind(c.get("companyId"), employeeId)
+      .first<{ id: string; name: string; code: string }>();
+  }
+  return myEmployee(c);
+}
+
+async function planView(c: C, emp: { id: string; name: string; code: string }, month: string) {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const s = await crmSettings(db, co);
+  const pay = await settingsOn(db, co, `${month}-01`);
+  const days = workingDays(`${month}-01`, lastDay(month), pay);
+  const field = await fieldOf(db, co, emp.id, today() > `${month}-01` ? today() : `${month}-01`);
+  const plan = await db.prepare("SELECT id, month, status, return_note AS returnNote, submitted_at AS submittedAt, approved_at AS approvedAt FROM visit_plans WHERE company_id = ? AND employee_id = ? AND month = ?")
+    .bind(co, emp.id, month).first<{ id: string; status: string }>();
+  const [items, doctors] = await db.batch([
+    db.prepare(
+      `SELECT i.id, i.date, i.planned_date AS plannedDate, i.doctor_id AS doctorId, i.customer_id AS customerId,
+              COALESCE(d.name, cu.name) AS name, d.specialty, d.potential, d.loyalty, COALESCE(db.code, cb.code) AS brick,
+              (SELECT v.date FROM visits v WHERE v.plan_item_id = i.id AND v.status = 'done' LIMIT 1) AS visitedOn
+         FROM plan_items i LEFT JOIN doctors d ON d.id = i.doctor_id LEFT JOIN customers cu ON cu.id = i.customer_id
+         LEFT JOIN bricks db ON db.id = d.brick_id LEFT JOIN bricks cb ON cb.id = cu.brick_id
+        WHERE i.company_id = ?1 AND i.plan_id = ?2 ORDER BY i.date, name`,
+    ).bind(co, plan?.id ?? ""),
+    db.prepare(
+      `SELECT d.id, d.name, d.specialty, d.potential, d.loyalty, b.code AS brick FROM doctors d JOIN bricks b ON b.id = d.brick_id
+        WHERE d.company_id = ? AND d.status = 'approved' AND d.brick_id IN (${inList(field.bricks)}) ORDER BY d.potential, d.name`,
+    ).bind(co),
+  ]);
+  const counts = new Map<string, number>();
+  for (const i of items.results as { doctorId: string | null }[]) if (i.doctorId) counts.set(i.doctorId, (counts.get(i.doctorId) ?? 0) + 1);
+  const me = await myEmployee(c);
+  return {
+    employee: emp,
+    month,
+    plan,
+    items: items.results,
+    doctors: (doctors.results as { id: string; potential: string; loyalty: string }[]).map((d) => ({ ...d, required: required(s, d.potential, d.loyalty), planned: counts.get(d.id) ?? 0 })),
+    workingDays: days,
+    isMine: me?.id === emp.id,
+    hasArea: field.bricks.length > 0,
+    opensOn: `${addMonths(month, -1)}-${String(s.planOpensDay).padStart(2, "0")}`,
+  };
+}
+
+crm.get("/crm/plan", async (c) => {
+  const month = c.req.query("month") ?? monthOf(today());
+  if (!isMonth(month)) return invalid(c, { month: "invalid" });
+  const emp = await planOwner(c, c.req.query("employeeId"));
+  if (!emp) return c.json({ employee: null });
+  return c.json(await planView(c, emp, month));
+});
+
+/** The plan behind an approval request (the manager opens it from the inbox). */
+crm.get("/crm/plans/:id", async (c) => {
+  const p = await c.env.DB.prepare("SELECT employee_id, month FROM visit_plans WHERE company_id = ? AND id = ?").bind(c.get("companyId"), c.req.param("id"))
+    .first<{ employee_id: string; month: string }>();
+  const emp = p && (await planOwner(c, p.employee_id));
+  if (!p || !emp) return c.json({ error: "not_found" }, 404);
+  return c.json(await planView(c, emp, p.month));
+});
+
+/** My own draft plan for a month, or 409 when it is already sent or approved. */
+async function myDraft(c: C, month: string, create: boolean) {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const me = await myEmployee(c);
+  if (!me) return { error: invalid(c, { _: "no_employee" }) };
+  let plan = await db.prepare("SELECT id, status FROM visit_plans WHERE company_id = ? AND employee_id = ? AND month = ?").bind(co, me.id, month).first<{ id: string; status: string }>();
+  if (plan && plan.status !== "draft") return { error: c.json({ error: "conflict", detail: "plan_locked" }, 409) };
+  if (!plan && create) {
+    plan = { id: crypto.randomUUID(), status: "draft" };
+    await db.prepare("INSERT INTO visit_plans (id, company_id, employee_id, month) VALUES (?, ?, ?, ?)").bind(plan.id, co, me.id, month).run();
+  }
+  return { me, plan };
+}
+
+const monthOpen = (month: string, opensDay: number) => {
+  const t = today();
+  const cur = monthOf(t);
+  if (month < cur) return false;
+  if (month === cur) return true;
+  return month === addMonths(cur, 1) && Number(t.slice(8, 10)) >= opensDay;
+};
+
+/** Fills my draft for the month from the matrix (replacing what the draft had). */
+crm.post("/crm/plan/generate", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const body = await readJson(c);
+  const month = body?.month;
+  if (!isMonth(month)) return invalid(c, { month: "invalid" });
+  const s = await crmSettings(db, co);
+  if (!monthOpen(month, s.planOpensDay)) return invalid(c, { month: "plan_not_open" });
+  const r = await myDraft(c, month, true);
+  if (r.error) return r.error;
+  const field = await fieldOf(db, co, r.me.id, today() > `${month}-01` ? today() : `${month}-01`);
+  if (!field.bricks.length) return invalid(c, { _: "no_area" });
+  const { results: docs } = await db
+    .prepare(`SELECT id, potential, loyalty FROM doctors WHERE company_id = ? AND status = 'approved' AND brick_id IN (${inList(field.bricks)})`)
+    .bind(co).all<{ id: string; potential: string; loyalty: string }>();
+  const pay = await settingsOn(db, co, `${month}-01`);
+  // This month: only the days still ahead.
+  const from = month === monthOf(today()) ? today() : `${month}-01`;
+  const days = workingDays(from, lastDay(month), pay);
+  const items = spreadPlan(days, docs.map((d) => ({ id: d.id, potential: d.potential, visits: required(s, d.potential, d.loyalty) })));
+  const stmts = [
+    db.prepare("DELETE FROM plan_items WHERE company_id = ? AND plan_id = ?").bind(co, r.plan!.id),
+    ...items.map((i) => db.prepare("INSERT INTO plan_items (id, company_id, plan_id, date, doctor_id) VALUES (?, ?, ?, ?, ?)").bind(crypto.randomUUID(), co, r.plan!.id, i.date, i.doctorId)),
+  ];
+  for (let k = 0; k < stmts.length; k += 200) await db.batch(stmts.slice(k, k + 200));
+  return c.json({ id: r.plan!.id, items: items.length });
+});
+
+crm.post("/crm/plan/items", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const body = await readJson(c);
+  const date = v.date()(body?.date);
+  if (!date.ok) return invalid(c, { date: date.error });
+  const d = val(date) as string;
+  const month = monthOf(d);
+  const s = await crmSettings(db, co);
+  if (!monthOpen(month, s.planOpensDay)) return invalid(c, { date: "plan_not_open" });
+  const r = await myDraft(c, month, true);
+  if (r.error) return r.error;
+  const field = await fieldOf(db, co, r.me.id, today());
+  const doctorId = typeof body?.doctorId === "string" ? body.doctorId : null;
+  const customerId = typeof body?.customerId === "string" ? body.customerId : null;
+  if (!!doctorId === !!customerId) return invalid(c, { doctorId: "required" });
+  const ok = doctorId
+    ? await db.prepare(`SELECT 1 FROM doctors WHERE company_id = ? AND id = ? AND status = 'approved' AND brick_id IN (${inList(field.bricks)})`).bind(co, doctorId).first()
+    : await db.prepare(`SELECT 1 FROM customers WHERE company_id = ? AND id = ? AND active = 1 AND brick_id IN (${inList(field.bricks)})`).bind(co, customerId).first();
+  if (!ok) return invalid(c, { [doctorId ? "doctorId" : "customerId"]: "invalid_choice" });
+  if (await sameDay(db, r.plan!.id, d, doctorId, customerId, "")) return invalid(c, { date: "already_planned" });
+  const id = crypto.randomUUID();
+  await db.prepare("INSERT INTO plan_items (id, company_id, plan_id, date, doctor_id, customer_id) VALUES (?, ?, ?, ?, ?, ?)").bind(id, co, r.plan!.id, d, doctorId, customerId).run();
+  return c.json({ id }, 201);
+});
+
+/** Is this doctor / pharmacy already on that day of the plan (other than item `except`)? */
+const sameDay = (db: D1Database, planId: string, date: string, doctorId: string | null, customerId: string | null, except: string) =>
+  db.prepare("SELECT 1 FROM plan_items WHERE plan_id = ? AND date = ? AND (doctor_id = ? OR customer_id = ?) AND id <> ?")
+    .bind(planId, date, doctorId ?? "", customerId ?? "", except).first();
+
+/** Move a planned visit to another day of the same month (draft or approved; not while waiting). */
+crm.patch("/crm/plan/items/:id", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const me = await myEmployee(c);
+  const it = await db.prepare(
+    `SELECT i.id, i.plan_id, i.doctor_id, i.customer_id, p.month, p.status, p.employee_id, (SELECT 1 FROM visits v WHERE v.plan_item_id = i.id AND v.status = 'done') AS visited
+       FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id WHERE i.company_id = ? AND i.id = ?`,
+  ).bind(co, c.req.param("id")).first<{ id: string; plan_id: string; doctor_id: string | null; customer_id: string | null; month: string; status: string; employee_id: string; visited: number | null }>();
+  if (!it || !me || it.employee_id !== me.id) return c.json({ error: "not_found" }, 404);
+  if (it.status === "pending" || it.visited) return c.json({ error: "conflict", detail: "plan_locked" }, 409);
+  const date = v.date()((await readJson(c))?.date);
+  if (!date.ok || monthOf(val(date) as string) !== it.month) return invalid(c, { date: "invalid_date" });
+  if (await sameDay(db, it.plan_id, val(date) as string, it.doctor_id, it.customer_id, it.id)) return invalid(c, { date: "already_planned" });
+  await db.prepare("UPDATE plan_items SET date = ? WHERE id = ?").bind(val(date), it.id).run();
+  return c.json({ ok: true });
+});
+
+crm.delete("/crm/plan/items/:id", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const me = await myEmployee(c);
+  const it = await db.prepare("SELECT i.id, p.status, p.employee_id FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id WHERE i.company_id = ? AND i.id = ?")
+    .bind(co, c.req.param("id")).first<{ id: string; status: string; employee_id: string }>();
+  if (!it || !me || it.employee_id !== me.id) return c.json({ error: "not_found" }, 404);
+  if (it.status !== "draft") return c.json({ error: "conflict", detail: "plan_locked" }, 409);
+  await db.prepare("DELETE FROM plan_items WHERE id = ?").bind(it.id).run();
+  return c.json({ ok: true });
+});
+
+crm.post("/crm/plan/:id/submit", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const me = await myEmployee(c);
+  const p = await db.prepare(
+    `SELECT p.id, p.month, p.status, p.employee_id, COUNT(i.id) AS items, COUNT(DISTINCT i.doctor_id) AS doctors, COUNT(i.customer_id) AS pharmacies
+       FROM visit_plans p LEFT JOIN plan_items i ON i.plan_id = p.id WHERE p.company_id = ? AND p.id = ? GROUP BY p.id`,
+  ).bind(co, c.req.param("id")).first<{ id: string; month: string; status: string; employee_id: string; items: number; doctors: number; pharmacies: number }>();
+  if (!p || !me || p.employee_id !== me.id) return c.json({ error: "not_found" }, 404);
+  if (p.status !== "draft") return c.json({ error: "conflict", detail: "plan_locked" }, 409);
+  if (!p.items) return invalid(c, { _: "plan_empty" });
+  const summary = `خطة زيارات ${p.month} · ${p.items} زيارة · ${p.doctors} طبيب${p.pharmacies ? ` · ${p.pharmacies} زيارة صيدلية` : ""}`;
+  const ap = await openApproval(db, { companyId: co, kind: "visit_plan", entityId: p.id, summary, requesterEmployeeId: me.id, requestedBy: c.get("user").id });
+  await db.batch([
+    db.prepare("UPDATE visit_plans SET status = 'pending', submitted_at = ? WHERE id = ? AND status = 'draft'").bind(new Date().toISOString(), p.id),
+    ap.stmt,
+    audit(c, "visit_plans", p.id, "update", { items: p.items }),
+  ]);
+  return c.json({ ok: true });
+});
+
+// ───────────────────────── Daily log ─────────────────────────
+
+const VISIT_COLS = `v.id, v.date, v.doctor_id AS doctorId, v.customer_id AS customerId, COALESCE(d.name, cu.name) AS name, d.specialty, d.potential, d.loyalty,
+  v.plan_item_id IS NULL AS unplanned, v.loc_status AS locStatus, v.distance_m AS distanceM, v.late, v.feedback, v.status,
+  de.full_name AS doubleWith, v.double_status AS doubleStatus, v.coach_rating AS coachRating, v.coach_note AS coachNote, e.full_name AS employee,
+  (SELECT GROUP_CONCAT(p.name, ' · ') FROM visit_products vp JOIN products p ON p.id = vp.product_id WHERE vp.visit_id = v.id) AS products,
+  (SELECT GROUP_CONCAT(p.name || ' ×' || vs.qty, ' · ') FROM visit_samples vs JOIN products p ON p.id = vs.product_id WHERE vs.visit_id = v.id) AS samples`;
+const VISIT_FROM = `visits v JOIN employees e ON e.id = v.employee_id LEFT JOIN doctors d ON d.id = v.doctor_id LEFT JOIN customers cu ON cu.id = v.customer_id
+  LEFT JOIN employees de ON de.id = v.double_employee_id`;
+
+/** My day: what is planned, what I logged, and what the visit form needs. */
+crm.get("/crm/day", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const me = await myEmployee(c);
+  if (!me) return c.json({ employee: null });
+  const s = await crmSettings(db, co);
+  const t = today();
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(c.req.query("date") ?? "") ? c.req.query("date")! : t;
+  const field = await fieldOf(db, co, me.id, t);
+  const [planned, visits, doctors, pharmacies, products] = await db.batch([
+    db.prepare(
+      `SELECT i.id, i.doctor_id AS doctorId, i.customer_id AS customerId, COALESCE(d.name, cu.name) AS name, d.specialty, d.potential, d.loyalty,
+              COALESCE(d.place, cu.address) AS place, d.best_time AS bestTime,
+              (SELECT v.id FROM visits v WHERE v.plan_item_id = i.id AND v.status = 'done' LIMIT 1) AS visitId
+         FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id LEFT JOIN doctors d ON d.id = i.doctor_id LEFT JOIN customers cu ON cu.id = i.customer_id
+        WHERE i.company_id = ? AND p.employee_id = ? AND i.date = ? ORDER BY d.potential, name`,
+    ).bind(co, me.id, date),
+    db.prepare(`SELECT ${VISIT_COLS} FROM ${VISIT_FROM} WHERE v.company_id = ? AND v.employee_id = ? AND v.date = ? ORDER BY v.created_at DESC`).bind(co, me.id, date),
+    db.prepare(`SELECT d.id, d.name, d.specialty, d.potential, d.loyalty, b.code AS brick FROM doctors d JOIN bricks b ON b.id = d.brick_id
+                 WHERE d.company_id = ? AND d.status = 'approved' AND d.brick_id IN (${inList(field.bricks)}) ORDER BY d.name`).bind(co),
+    db.prepare(`SELECT id, name FROM customers WHERE company_id = ? AND active = 1 AND brick_id IN (${inList(field.bricks)}) ORDER BY name`).bind(co),
+    db.prepare("SELECT id, name FROM products WHERE company_id = ? AND active = 1 ORDER BY name").bind(co),
+  ]);
+  const bal = await sampleBalance(db, co, me.id);
+  const names = new Map((products.results as { id: string; name: string }[]).map((p) => [p.id, p.name]));
+  return c.json({
+    employee: me,
+    date,
+    today: t,
+    earliest: addDays(t, -s.lateDays),
+    planned: planned.results,
+    visits: visits.results,
+    doctors: doctors.results,
+    pharmacies: pharmacies.results,
+    products: products.results,
+    samples: [...bal.entries()].map(([productId, x]) => ({ productId, name: names.get(productId) ?? "", ...x, left: x.issued - x.given })).filter((x) => x.issued || x.given),
+    managers: await managersAbove(db, co, me.id),
+    maxProducts: s.maxProducts,
+  });
+});
+
+crm.post("/crm/visits", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const me = await myEmployee(c);
+  if (!me) return invalid(c, { _: "no_employee" });
+  const body = await readJson(c);
+  const s = await crmSettings(db, co);
+  const t = today();
+  const errors: Record<string, string> = {};
+  const dateR = v.date()(body?.date ?? t);
+  const date = dateR.ok ? (val(dateR) as string) : "";
+  if (!dateR.ok) errors.date = dateR.error;
+  else if (date > t) errors.date = "future_date";
+  else if (date < addDays(t, -s.lateDays)) errors.date = "too_late";
+  const doctorId = typeof body?.doctorId === "string" && body.doctorId ? body.doctorId : null;
+  const customerId = typeof body?.customerId === "string" && body.customerId ? body.customerId : null;
+  if (!!doctorId === !!customerId) errors.doctorId = "required";
+  const feedback = body?.feedback ? str(body.feedback, 500) : null;
+  if (body?.feedback && !feedback) errors.feedback = "too_long";
+  const productIds: string[] = Array.isArray(body?.products) ? [...new Set((body!.products as unknown[]).filter((x): x is string => typeof x === "string"))] : [];
+  if (productIds.length > s.maxProducts) errors.products = "too_many";
+  const samples: { productId: string; qty: number }[] = Array.isArray(body?.samples)
+    ? (body!.samples as any[]).filter((x) => x && typeof x.productId === "string" && x.qty !== 0 && x.qty != null)
+    : [];
+  if (samples.some((x) => !Number.isInteger(x.qty) || x.qty < 1 || x.qty > 1000) || new Set(samples.map((x) => x.productId)).size !== samples.length) errors.samples = "invalid_number";
+  if (Object.keys(errors).length) return invalid(c, errors);
+
+  const field = await fieldOf(db, co, me.id, t);
+  const target = doctorId
+    ? await db.prepare(`SELECT id, lat, lng FROM doctors WHERE company_id = ? AND id = ? AND status = 'approved' AND brick_id IN (${inList(field.bricks)})`).bind(co, doctorId).first<{ id: string; lat: number | null; lng: number | null }>()
+    : await db.prepare(`SELECT id FROM customers WHERE company_id = ? AND id = ? AND brick_id IN (${inList(field.bricks)})`).bind(co, customerId).first<{ id: string }>();
+  if (!target) return invalid(c, { [doctorId ? "doctorId" : "customerId"]: "invalid_choice" });
+  const twice = await db.prepare("SELECT 1 FROM visits WHERE company_id = ? AND employee_id = ? AND date = ? AND status = 'done' AND (doctor_id = ? OR customer_id = ?)")
+    .bind(co, me.id, date, doctorId ?? "", customerId ?? "").first();
+  if (twice) return invalid(c, { doctorId: "already_visited" });
+
+  if (productIds.length) {
+    const { results } = await db.prepare(`SELECT id FROM products WHERE company_id = ? AND active = 1 AND id IN (${productIds.map(() => "?").join(",")})`).bind(co, ...productIds).all();
+    if (results.length !== productIds.length) return invalid(c, { products: "invalid_choice" });
+  }
+  if (samples.length) {
+    const bal = await sampleBalance(db, co, me.id);
+    for (const x of samples) {
+      const b = bal.get(x.productId);
+      if (!b || b.issued - b.given < x.qty) return invalid(c, { samples: "not_enough_samples" });
+    }
+  }
+  let doubleId: string | null = null;
+  if (body?.doubleEmployeeId) {
+    const ups = await managersAbove(db, co, me.id);
+    if (!ups.some((u) => u.id === body.doubleEmployeeId)) return invalid(c, { doubleEmployeeId: "invalid_choice" });
+    doubleId = body.doubleEmployeeId as string;
+  }
+
+  // Location: the first located visit sets the doctor's spot; later ones are measured from it.
+  const lat = typeof body?.lat === "number" && Math.abs(body.lat) <= 90 ? body.lat : null;
+  const lng = typeof body?.lng === "number" && Math.abs(body.lng) <= 180 ? body.lng : null;
+  const accuracy = typeof body?.accuracy === "number" ? Math.round(body.accuracy) : null;
+  let locStatus = "none";
+  let distance: number | null = null;
+  const stmts: D1PreparedStatement[] = [];
+  if (lat != null && lng != null) {
+    if (!doctorId) locStatus = "unchecked";
+    else {
+      const d = target as unknown as { lat: number | null; lng: number | null };
+      if (d.lat == null || d.lng == null) {
+        locStatus = "first";
+        stmts.push(db.prepare("UPDATE doctors SET lat = ?, lng = ? WHERE id = ? AND lat IS NULL").bind(lat, lng, doctorId));
+      } else {
+        distance = distanceM(lat, lng, d.lat, d.lng);
+        locStatus = distance <= s.radiusM ? "ok" : "far";
+      }
+    }
+  }
+
+  // Count it against the plan: an open item for this doctor, same day first, else the nearest one this month.
+  const item = await db.prepare(
+    `SELECT i.id FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id
+      WHERE i.company_id = ?1 AND p.employee_id = ?2 AND p.month = ?3
+        AND (i.doctor_id = ?4 OR i.customer_id = ?5)
+        AND NOT EXISTS (SELECT 1 FROM visits v WHERE v.plan_item_id = i.id AND v.status = 'done')
+      ORDER BY i.date = ?6 DESC, ABS(julianday(i.date) - julianday(?6)) LIMIT 1`,
+  ).bind(co, me.id, monthOf(date), doctorId ?? "", customerId ?? "", date).first<{ id: string }>();
+  const mgr = await db.prepare("SELECT manager_id FROM employees WHERE id = ?").bind(me.id).first<{ manager_id: string | null }>();
+
+  const id = crypto.randomUUID();
+  const row = {
+    id, company_id: co, employee_id: me.id, manager_employee_id: mgr?.manager_id ?? null, date, doctor_id: doctorId, customer_id: customerId,
+    plan_item_id: item?.id ?? null, lat, lng, accuracy_m: accuracy, distance_m: distance, loc_status: locStatus, late: date < t ? 1 : 0,
+    feedback, double_employee_id: doubleId, double_status: doubleId ? "pending" : null, created_by: c.get("user").id,
+  };
+  await db.batch([
+    db.prepare(`INSERT INTO visits (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?").join(", ")})`).bind(...(Object.values(row) as (string | number | null)[])),
+    ...stmts,
+    ...productIds.map((p, i) => db.prepare("INSERT INTO visit_products (company_id, visit_id, product_id, position) VALUES (?, ?, ?, ?)").bind(co, id, p, i + 1)),
+    ...samples.map((x) => db.prepare("INSERT INTO visit_samples (company_id, visit_id, product_id, qty) VALUES (?, ?, ?, ?)").bind(co, id, x.productId, x.qty)),
+  ]);
+  return c.json({ id, locStatus, distance, planned: !!item }, 201);
+});
+
+/** Undo a visit logged by mistake, while it can still be logged. */
+crm.post("/crm/visits/:id/void", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const me = await myEmployee(c);
+  const s = await crmSettings(db, co);
+  const vr = await db.prepare("SELECT id, employee_id, date, status FROM visits WHERE company_id = ? AND id = ?").bind(co, c.req.param("id"))
+    .first<{ id: string; employee_id: string; date: string; status: string }>();
+  if (!vr || !me || vr.employee_id !== me.id) return c.json({ error: "not_found" }, 404);
+  if (vr.status !== "done" || vr.date < addDays(today(), -s.lateDays)) return c.json({ error: "conflict", detail: "too_late" }, 409);
+  await db.batch([
+    db.prepare("UPDATE visits SET status = 'void', plan_item_id = NULL WHERE id = ?").bind(vr.id),
+    audit(c, "visits", vr.id, "void"),
+  ]);
+  return c.json({ ok: true });
+});
+
+/** Visits of someone I can see, for a month. */
+crm.get("/crm/visits", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const month = c.req.query("month") ?? monthOf(today());
+  const emp = await planOwner(c, c.req.query("employeeId"));
+  if (!emp || !isMonth(month)) return c.json([]);
+  const { results } = await db.prepare(`SELECT ${VISIT_COLS} FROM ${VISIT_FROM} WHERE v.company_id = ? AND v.employee_id = ? AND v.date BETWEEN ? AND ? AND v.status = 'done' ORDER BY v.date DESC, v.created_at DESC`)
+    .bind(co, emp.id, `${month}-01`, lastDay(month)).all();
+  return c.json(results);
+});
+
+// ───────────────────────── Manager: team, double visits, samples ─────────────────────────
+
+/** Field people I can see, with this month's plan and visits. */
+crm.get("/crm/team", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const month = isMonth(c.req.query("month")) ? c.req.query("month")! : monthOf(today());
+  const t = today();
+  const { results } = await db.prepare(
+    `SELECT e.id, e.full_name AS name, e.code, m.full_name AS manager, p.id AS planId, p.status AS planStatus,
+            (SELECT COUNT(*) FROM plan_items i WHERE i.plan_id = p.id) AS planned,
+            (SELECT COUNT(*) FROM visits v WHERE v.company_id = ?1 AND v.employee_id = e.id AND v.status = 'done' AND v.date BETWEEN ?2 AND ?3) AS visits,
+            (SELECT COUNT(DISTINCT v.doctor_id) FROM visits v WHERE v.company_id = ?1 AND v.employee_id = e.id AND v.status = 'done' AND v.date BETWEEN ?2 AND ?3) AS doctorsSeen,
+            (SELECT COUNT(*) FROM doctors d WHERE d.company_id = ?1 AND d.status = 'approved' AND d.brick_id IN
+               (SELECT a.brick_id FROM rep_brick_assignments a WHERE a.rep_id = r.id AND a.valid_from <= ?4 AND (a.valid_to IS NULL OR a.valid_to >= ?4))) AS doctors,
+            (SELECT COUNT(*) FROM visits v WHERE v.company_id = ?1 AND v.employee_id = e.id AND v.status = 'done' AND v.date BETWEEN ?2 AND ?3 AND v.loc_status = 'far') AS far
+       FROM employees e JOIN reps r ON r.employee_id = e.id LEFT JOIN employees m ON m.id = e.manager_id
+       LEFT JOIN visit_plans p ON p.company_id = e.company_id AND p.employee_id = e.id AND p.month = ?5
+      WHERE e.company_id = ?1 AND e.status = 'active' AND ${employeeScope(c, "e")}
+      ORDER BY m.full_name, e.full_name`,
+  ).bind(co, `${month}-01`, lastDay(month), t, month).all();
+  return c.json(results);
+});
+
+/** Double visits waiting for me to confirm. */
+crm.get("/crm/double-visits", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const me = await myEmployee(c);
+  if (!me) return c.json([]);
+  const { results } = await db.prepare(`SELECT ${VISIT_COLS} FROM ${VISIT_FROM} WHERE v.company_id = ? AND v.double_employee_id = ? AND v.double_status = 'pending' AND v.status = 'done' ORDER BY v.date DESC`)
+    .bind(co, me.id).all();
+  return c.json(results);
+});
+
+crm.post("/crm/visits/:id/coach", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const me = await myEmployee(c);
+  const vr = await db.prepare("SELECT id, double_employee_id, double_status FROM visits WHERE company_id = ? AND id = ? AND status = 'done'").bind(co, c.req.param("id"))
+    .first<{ id: string; double_employee_id: string | null; double_status: string | null }>();
+  if (!vr || !me || vr.double_employee_id !== me.id) return c.json({ error: "not_found" }, 404);
+  if (vr.double_status !== "pending") return c.json({ error: "conflict", detail: "already_decided" }, 409);
+  const body = await readJson(c);
+  const { values, errors } = readFields(body, {
+    decision: { col: "double_status", check: v.oneOf("confirmed", "denied") },
+    rating: { col: "coach_rating", check: v.optInt(1, 5) },
+    note: { col: "coach_note", check: v.optText(500) },
+  }, "create");
+  if (values.double_status === "confirmed" && values.coach_rating == null) errors.rating = "required";
+  if (Object.keys(errors).length) return invalid(c, errors);
+  await db.batch([
+    db.prepare("UPDATE visits SET double_status = ?, coach_rating = ?, coach_note = ? WHERE id = ?").bind(values.double_status, values.coach_rating, values.coach_note, vr.id),
+    audit(c, "visits", vr.id, "approve", values),
+  ]);
+  return c.json({ ok: true });
+});
+
+/** Sample balance of every field person I can see, by product. */
+crm.get("/crm/samples", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const { results: people } = await db.prepare(
+    `SELECT e.id, e.full_name AS name FROM employees e JOIN reps r ON r.employee_id = e.id WHERE e.company_id = ? AND e.status = 'active' AND ${employeeScope(c, "e")} ORDER BY e.full_name`,
+  ).bind(co).all<{ id: string; name: string }>();
+  const { results: products } = await db.prepare("SELECT id, name FROM products WHERE company_id = ?").bind(co).all<{ id: string; name: string }>();
+  const names = new Map(products.map((p) => [p.id, p.name]));
+  const out = [];
+  for (const p of people) {
+    const bal = await sampleBalance(db, co, p.id);
+    for (const [productId, x] of bal) if (x.issued || x.given) out.push({ id: `${p.id}:${productId}`, employeeId: p.id, employee: p.name, product: names.get(productId) ?? "", ...x, left: x.issued - x.given });
+  }
+  return c.json(out);
+});

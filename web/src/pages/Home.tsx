@@ -16,7 +16,7 @@ type Approval = { id: string; kind: string; summary: string; amount: number | nu
 const APPS: { key: Key; sub: Key; to: string | null; icon: string }[] = [
   { key: "appErp", sub: "appErpSub", to: "dashboard", icon: "M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8" },
   { key: "appNas", sub: "appNasSub", to: "my-requests", icon: "M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM4 21a8 8 0 0 1 16 0" },
-  { key: "appCrm", sub: "appCrmSub", to: null, icon: "M4 4v6a6 6 0 0 0 12 0V4M10 16v2a4 4 0 0 0 8 0v-3M18 15a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" },
+  { key: "appCrm", sub: "appCrmSub", to: "crm-today", icon: "M4 4v6a6 6 0 0 0 12 0V4M10 16v2a4 4 0 0 0 8 0v-3M18 15a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" },
 ];
 
 /** Landing page after login: the apps, this month's numbers in the member's reach, and what waits for them. */

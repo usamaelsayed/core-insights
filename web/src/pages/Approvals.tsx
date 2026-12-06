@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { Async, Badge, PageHead, Table } from "../components/ui";
 import { date, egp } from "../format";
@@ -7,10 +7,10 @@ import { useI18n, type Key } from "../i18n";
 import { useApi } from "../session";
 
 type Row = {
-  id: string; kind: string; summary: string; amount: number | null; status: string; note: string | null; createdAt: string;
+  id: string; kind: string; entityId: string | null; summary: string; amount: number | null; status: string; note: string | null; createdAt: string;
   decidedAt: string | null; requester: string | null; approver: string | null; decidedBy: string | null;
 };
-const KIND: Record<string, Key> = { leave: "leaveReq", allowance: "allowanceReq", advance: "advanceReq" };
+const KIND: Record<string, Key> = { leave: "leaveReq", allowance: "allowanceReq", advance: "advanceReq", doctor: "newDoctor", visit_plan: "visitPlan" };
 
 /** Requests waiting for my decision, and the ones I sent. */
 export function Approvals() {
@@ -61,7 +61,7 @@ export function Approvals() {
               { key: "createdAt", label: t("date"), render: (r) => date(r.createdAt) },
               { key: "kind", label: t("type"), render: (r) => (KIND[r.kind] ? t(KIND[r.kind]) : r.kind) },
               { key: "requester", label: t("requester"), render: (r) => r.requester ?? "—" },
-              { key: "summary", label: t("description"), className: "strong" },
+              { key: "summary", label: t("description"), className: "strong", render: (r) => (r.kind === "visit_plan" && r.entityId ? <Link to={`../crm-plan/${r.entityId}`}>{r.summary}</Link> : r.summary) },
               { key: "amount", label: `${t("amount")} (${t("egp")})`, num: true, render: (r) => (r.amount != null ? egp(r.amount) : "") },
               ...(box === "sent"
                 ? [

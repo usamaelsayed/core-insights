@@ -34,7 +34,7 @@ const CLAIM_AR: Record<string, string> = { transport: "انتقالات", phone:
 const egp = (p: number) => (p / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 /** The employee behind this login: linked directly, or through the member's rep record. */
-async function myEmployee(c: C) {
+export async function myEmployee(c: C) {
   const co = c.get("companyId");
   return c.env.DB
     .prepare(

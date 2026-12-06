@@ -1,0 +1,740 @@
+import { useMemo, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { api, ApiError, qs } from "../api";
+import { EntityForm, useFieldError, type Field } from "../components/form";
+import { Async, Badge, Card, Kpi, PageHead, Table, type Col } from "../components/ui";
+import { date as fmtDate, n } from "../format";
+import { useI18n, type Key } from "../i18n";
+import { useCompany } from "../Layout";
+import { useApi } from "../session";
+
+// ───────────────────────── shared bits ─────────────────────────
+
+type Settings = {
+  matrix: Record<"A" | "B" | "C", Record<"writer" | "trial" | "non", number>>;
+  potentialA: number; potentialB: number; specialties: string[]; lateDays: number; radiusM: number; maxProducts: number; planOpensDay: number;
+};
+const LOY: Record<string, Key> = { writer: "loyWriter", trial: "loyTrial", non: "loyNon" };
+const LOC: Record<string, Key> = { ok: "locOk", far: "locFar", first: "locFirst", none: "locNone", unchecked: "locUnchecked" };
+const LOC_TONE: Record<string, string> = { ok: "approved", first: "approved", far: "rejected", none: "pending", unchecked: "cancelled" };
+
+function ClassTag({ p, l }: { p?: string | null; l?: string | null }) {
+  const { t } = useI18n();
+  if (!p) return null;
+  return <span className={`cls cls-${p}`}>{p}{l ? ` · ${t(LOY[l])}` : ""}</span>;
+}
+function LocBadge({ s, d }: { s: string; d?: number | null }) {
+  const { t } = useI18n();
+  return <Badge value={LOC_TONE[s] ?? ""} label={`${t(LOC[s] ?? "locNone")}${d != null && s === "far" ? ` (${n(d)} m)` : ""}`} />;
+}
+const thisMonth = () => new Date().toISOString().slice(0, 7);
+const errOf = (e: unknown, errText: (c: string) => string) =>
+  e instanceof ApiError && e.body?.fields ? Object.values(e.body.fields).map((x) => errText(x as string)).join(" · ")
+    : e instanceof ApiError && e.body?.detail ? errText(e.body.detail) : String(e);
+
+/** The browser's location, or null if refused / unavailable within 12 s. */
+function locate(): Promise<{ lat: number; lng: number; accuracy: number } | null> {
+  if (!("geolocation" in navigator)) return Promise.resolve(null);
+  return new Promise((resolve) =>
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 },
+    ),
+  );
+}
+
+// ───────────────────────── Today: the daily visit log ─────────────────────────
+
+type DayItem = { id: string; doctorId: string | null; customerId: string | null; name: string; specialty: string | null; potential: string | null; loyalty: string | null; place: string | null; bestTime: string | null; visitId: string | null };
+type Visit = {
+  id: string; date: string; doctorId: string | null; customerId: string | null; name: string; specialty: string | null; potential: string | null; loyalty: string | null;
+  unplanned: number; locStatus: string; distanceM: number | null; late: number; feedback: string | null; status: string; doubleWith: string | null; doubleStatus: string | null;
+  coachRating: number | null; coachNote: string | null; employee: string; products: string | null; samples: string | null;
+};
+type Day = {
+  employee: { id: string; name: string } | null; date: string; today: string; earliest: string; planned: DayItem[]; visits: Visit[];
+  doctors: { id: string; name: string; specialty: string; potential: string; loyalty: string; brick: string }[]; pharmacies: { id: string; name: string }[];
+  products: { id: string; name: string }[]; samples: { productId: string; name: string; issued: number; given: number; left: number }[];
+  managers: { id: string; name: string }[]; maxProducts: number;
+};
+type Target = { doctorId?: string; customerId?: string; name: string };
+
+export function CrmToday() {
+  const { t } = useI18n();
+  const { companyId } = useParams();
+  const [date, setDate] = useState<string | null>(null);
+  const res = useApi<Day>(`/c/${companyId}/crm/day${qs({ date })}`);
+  const [target, setTarget] = useState<Target | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  const errText = useFieldError();
+
+  const voidVisit = async (id: string) => {
+    if (!confirm(t("confirmUndoVisit"))) return;
+    try {
+      await api(`/c/${companyId}/crm/visits/${id}/void`, { body: {} });
+      res.reload();
+    } catch (e) {
+      alert(errOf(e, errText));
+    }
+  };
+
+  return (
+    <>
+      <PageHead title={t("crmToday")}>
+        <Async q={res}>
+          {(d) => d.employee ? (
+            <label>{t("date")} <input type="date" value={d.date} min={d.earliest} max={d.today} onChange={(e) => { setDate(e.target.value); setTarget(null); }} /></label>
+          ) : null}
+        </Async>
+      </PageHead>
+      <Async q={res}>
+        {(d) => !d.employee ? <p className="state">{t("noEmployeeLink")}</p> : (
+          <>
+            {flash && <p className="notice">{flash}</p>}
+            <div className="kpis compact">
+              <Kpi label={t("plannedToday")} value={n(d.planned.length)} />
+              <Kpi label={t("visitsDone")} value={n(d.visits.filter((v) => v.status === "done").length)} />
+              <Kpi label={t("unplanned")} value={n(d.visits.filter((v) => v.status === "done" && v.unplanned).length)} />
+            </div>
+
+            {target ? (
+              <VisitForm day={d} target={target} onCancel={() => setTarget(null)} onSaved={(msg) => { setTarget(null); setFlash(msg); res.reload(); }} />
+            ) : (
+              <>
+                <Card title={t("todaysPlan")}>
+                  {!d.planned.length ? <p className="muted">{t("nothingPlanned")}</p> : (
+                    <ul className="visit-list">
+                      {d.planned.map((p) => (
+                        <li key={p.id} className={p.visitId ? "done" : ""}>
+                          <div>
+                            <div className="strong">{p.name} <ClassTag p={p.potential} l={p.loyalty} /></div>
+                            <div className="muted small">{[p.specialty ?? t("pharmacy"), p.place, p.bestTime].filter(Boolean).join(" · ")}</div>
+                          </div>
+                          {p.visitId ? <span className="badge good">✓ {t("visited")}</span>
+                            : <button className="primary" onClick={() => { setFlash(null); setTarget({ doctorId: p.doctorId ?? undefined, customerId: p.customerId ?? undefined, name: p.name }); }}>{t("logVisit")}</button>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <UnplannedPicker day={d} onPick={(x) => { setFlash(null); setTarget(x); }} />
+                </Card>
+
+                <Card title={t("visitsLogged")}>
+                  <Table<Visit>
+                    rows={d.visits}
+                    empty={t("noVisitsYet")}
+                    cols={[
+                      { key: "name", label: t("doctor"), className: "strong", render: (v) => <>{v.name} <ClassTag p={v.potential} l={v.loyalty} />{v.status === "void" && <> <Badge value="void" label={t("undone")} /></>}</> },
+                      { key: "products", label: t("productsDiscussed"), render: (v) => v.products ?? "—" },
+                      { key: "samples", label: t("samples"), render: (v) => v.samples ?? "—" },
+                      { key: "loc", label: t("location"), render: (v) => <LocBadge s={v.locStatus} d={v.distanceM} /> },
+                      { key: "x", label: "", render: (v) => v.status === "done" ? <button className="small" onClick={() => voidVisit(v.id)}>{t("undo")}</button> : null },
+                    ]}
+                  />
+                </Card>
+
+                {d.samples.length > 0 && (
+                  <Card title={t("mySamples")}>
+                    <Table rows={d.samples.map((s) => ({ ...s, id: s.productId }))} cols={[
+                      { key: "name", label: t("product"), className: "strong" },
+                      { key: "issued", label: t("samplesIssued"), num: true },
+                      { key: "given", label: t("samplesGiven"), num: true },
+                      { key: "left", label: t("samplesLeft"), num: true, render: (s) => <strong>{n(s.left)}</strong> },
+                    ]} />
+                  </Card>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </Async>
+    </>
+  );
+}
+
+function UnplannedPicker({ day, onPick }: { day: Day; onPick: (t: Target) => void }) {
+  const { t } = useI18n();
+  const [kind, setKind] = useState<"doctor" | "pharmacy">("doctor");
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(false);
+  if (!open) return <button className="unplanned-btn" onClick={() => setOpen(true)}>+ {t("unplannedVisit")}</button>;
+  const list = kind === "doctor"
+    ? day.doctors.map((d) => ({ id: d.id, name: d.name, sub: `${d.specialty} · ${d.brick}`, p: d.potential, l: d.loyalty }))
+    : day.pharmacies.map((c) => ({ id: c.id, name: c.name, sub: t("pharmacy"), p: null, l: null }));
+  const shown = list.filter((x) => !q || x.name.includes(q)).slice(0, 30);
+  return (
+    <div className="picker">
+      <div className="tabs">
+        <button className={kind === "doctor" ? "active" : ""} onClick={() => setKind("doctor")}>{t("doctor")}</button>
+        <button className={kind === "pharmacy" ? "active" : ""} onClick={() => setKind("pharmacy")}>{t("pharmacy")}</button>
+        <button onClick={() => setOpen(false)}>✕</button>
+      </div>
+      <input placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+      <ul className="visit-list compact">
+        {shown.map((x) => (
+          <li key={x.id} className="clickable" onClick={() => onPick(kind === "doctor" ? { doctorId: x.id, name: x.name } : { customerId: x.id, name: x.name })}>
+            <div><div className="strong">{x.name} <ClassTag p={x.p} l={x.l} /></div><div className="muted small">{x.sub}</div></div>
+          </li>
+        ))}
+        {!shown.length && <li className="muted">{kind === "doctor" ? t("noApprovedDoctors") : t("noData")}</li>}
+      </ul>
+    </div>
+  );
+}
+
+function VisitForm({ day, target, onCancel, onSaved }: { day: Day; target: Target; onCancel: () => void; onSaved: (msg: string) => void }) {
+  const { t } = useI18n();
+  const { companyId } = useParams();
+  const errText = useFieldError();
+  const [products, setProducts] = useState<string[]>([]);
+  const [samples, setSamples] = useState<Record<string, string>>({});
+  const [double, setDouble] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const withSamples = day.samples.filter((s) => s.left > 0);
+
+  const toggle = (id: string) =>
+    setProducts((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length >= day.maxProducts ? p : [...p, id]));
+
+  const save = async () => {
+    setErr(null);
+    setBusy(t("gettingLocation"));
+    const loc = await locate();
+    setBusy(t("saving"));
+    try {
+      const r = await api<{ locStatus: string; distance: number | null; planned: boolean }>(`/c/${companyId}/crm/visits`, {
+        body: {
+          date: day.date, doctorId: target.doctorId, customerId: target.customerId, products,
+          samples: Object.entries(samples).filter(([, q]) => q && Number(q) > 0).map(([productId, q]) => ({ productId, qty: Number(q) })),
+          doubleEmployeeId: double || null, feedback: feedback || null,
+          ...(loc ?? {}),
+        },
+      });
+      onSaved(`${t("visitSaved")}: ${target.name} · ${t(LOC[r.locStatus])}${r.distance != null && r.locStatus === "far" ? ` (${n(r.distance)} m)` : ""}${r.planned ? "" : ` · ${t("unplanned")}`}`);
+    } catch (e) {
+      setErr(errOf(e, errText));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Card title={`${t("logVisit")}: ${target.name}`} className="visit-form">
+      <h3>{t("productsDiscussed")} <span className="muted small">({t("upTo")} {day.maxProducts})</span></h3>
+      <div className="chips">
+        {day.products.map((p) => (
+          <button key={p.id} type="button" className={`chip ${products.includes(p.id) ? "on" : ""}`} onClick={() => toggle(p.id)}>
+            {products.indexOf(p.id) === 0 ? "★ " : ""}{p.name}
+          </button>
+        ))}
+      </div>
+
+      {target.doctorId && (
+        <>
+          <h3>{t("samplesGivenNow")}</h3>
+          {!withSamples.length ? <p className="muted small">{t("noSamplesHeld")}</p> : (
+            <div className="sample-rows">
+              {withSamples.map((s) => (
+                <label key={s.productId}>
+                  <span>{s.name} <span className="muted small">({t("samplesLeft")} {n(s.left)})</span></span>
+                  <input type="number" inputMode="numeric" min={0} max={s.left} dir="ltr" value={samples[s.productId] ?? ""} onChange={(e) => setSamples({ ...samples, [s.productId]: e.target.value })} />
+                </label>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {day.managers.length > 0 && (
+        <label className="field">
+          <span>{t("doubleVisitWith")}</span>
+          <select value={double} onChange={(e) => setDouble(e.target.value)}>
+            <option value="">{t("alone")}</option>
+            {day.managers.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+          </select>
+        </label>
+      )}
+      <label className="field">
+        <span>{t("visitFeedback")}</span>
+        <textarea rows={3} value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder={t("visitFeedbackHint")} />
+      </label>
+      {err && <div className="form-error">{err}</div>}
+      <div className="entry-actions">
+        <button onClick={onCancel} disabled={!!busy}>{t("cancel")}</button>
+        <button className="primary big" onClick={save} disabled={!!busy}>{busy ?? t("saveVisit")}</button>
+      </div>
+      <p className="muted small">{t("locationNote")}</p>
+    </Card>
+  );
+}
+
+// ───────────────────────── Monthly plan ─────────────────────────
+
+type PlanItem = { id: string; date: string; plannedDate: string | null; doctorId: string | null; customerId: string | null; name: string; specialty: string | null; potential: string | null; loyalty: string | null; brick: string; visitedOn: string | null };
+type PlanDoc = { id: string; name: string; specialty: string; potential: string; loyalty: string; brick: string; required: number; planned: number };
+type PlanView = {
+  employee: { id: string; name: string } | null; month: string; plan: { id: string; status: string; returnNote: string | null; submittedAt: string | null; approvedAt: string | null } | null;
+  items: PlanItem[]; doctors: PlanDoc[]; workingDays: string[]; isMine: boolean; hasArea: boolean; opensOn: string;
+};
+
+export function CrmPlan() {
+  const { t, lang } = useI18n();
+  const { companyId, planId } = useParams();
+  const [sp, setSp] = useSearchParams();
+  const month = sp.get("month") ?? thisMonth();
+  const employeeId = sp.get("employeeId");
+  const base = `/c/${companyId}/crm`;
+  const res = useApi<PlanView>(planId ? `${base}/plans/${planId}` : `${base}/plan${qs({ month, employeeId })}`);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [adding, setAdding] = useState({ doctorId: "", date: "" });
+  const errText = useFieldError();
+
+  const act = async (fn: () => Promise<unknown>, confirmText?: string) => {
+    if (confirmText && !confirm(confirmText)) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await fn();
+      res.reload();
+    } catch (e) {
+      setErr(errOf(e, errText));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const dayName = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", { weekday: "short", day: "numeric", timeZone: "UTC" });
+
+  return (
+    <Async q={res}>
+      {(p) => {
+        if (!p.employee) return <p className="state">{t("noEmployeeLink")}</p>;
+        const status = p.plan?.status ?? "none";
+        const editable = p.isMine && (status === "draft" || status === "none");
+        const movable = p.isMine && status !== "pending";
+        const byDay = new Map<string, PlanItem[]>();
+        for (const i of p.items) byDay.set(i.date, [...(byDay.get(i.date) ?? []), i]);
+        const days = [...new Set([...p.workingDays, ...byDay.keys()])].sort();
+        const short = p.doctors.filter((d) => d.planned < d.required);
+        return (
+          <>
+            <PageHead title={`${t("visitPlan")} ${p.month}${p.isMine ? "" : ` · ${p.employee.name}`}`}>
+              {!planId && <label>{t("month")} <input type="month" value={month} onChange={(e) => setSp(employeeId ? { month: e.target.value, employeeId } : { month: e.target.value })} /></label>}
+              <Badge value={status === "none" ? "cancelled" : status} label={t(status === "none" ? "noPlanYet" : status === "pending" ? "waitingApproval" : (status as Key))} />
+              {editable && <button disabled={busy} onClick={() => act(() => api(`${base}/plan/generate`, { body: { month: p.month } }), p.items.length ? t("regenerateConfirm") : undefined)}>{p.items.length ? t("regeneratePlan") : t("generatePlan")}</button>}
+              {editable && p.plan && p.items.length > 0 && <button className="primary" disabled={busy} onClick={() => act(() => api(`${base}/plan/${p.plan!.id}/submit`, { body: {} }), t("submitPlanConfirm"))}>{t("submitPlan")}</button>}
+              {!p.isMine && status === "pending" && <Link to="../approvals" className="small">{t("decideInApprovals")}</Link>}
+            </PageHead>
+            {err && <div className="form-error">{err}</div>}
+            {p.plan?.returnNote && status === "draft" && <p className="notice">{t("returnedWithNote")}: {p.plan.returnNote}</p>}
+            {p.isMine && !p.hasArea && <p className="notice">{t("noAreaYet")}</p>}
+            {p.isMine && status === "none" && p.hasArea && <p className="muted">{t("planHowTo")} ({t("planOpensOn")} {fmtDate(p.opensOn)})</p>}
+
+            <div className="kpis compact">
+              <Kpi label={t("plannedVisits")} value={n(p.items.length)} />
+              <Kpi label={t("doctorsOnList")} value={n(p.doctors.length)} />
+              <Kpi label={t("visitsNeeded")} value={n(p.doctors.reduce((s, d) => s + d.required, 0))} />
+              <Kpi label={t("doctorsShort")} value={n(short.length)} tone={short.length ? "warn" : "good"} />
+              <Kpi label={t("visitsDone")} value={n(p.items.filter((i) => i.visitedOn).length)} />
+            </div>
+
+            {editable && (
+              <Card title={t("addToPlan")}>
+                <div className="toolbar">
+                  <select value={adding.doctorId} onChange={(e) => setAdding({ ...adding, doctorId: e.target.value })}>
+                    <option value="">{t("chooseDoctor")}</option>
+                    {p.doctors.map((d) => <option key={d.id} value={d.id}>{d.name} · {d.potential}/{t(LOY[d.loyalty])} ({d.planned}/{d.required})</option>)}
+                  </select>
+                  <select value={adding.date} onChange={(e) => setAdding({ ...adding, date: e.target.value })}>
+                    <option value="">{t("chooseDay")}</option>
+                    {p.workingDays.map((d) => <option key={d} value={d}>{dayName(d)}</option>)}
+                  </select>
+                  <button disabled={busy || !adding.doctorId || !adding.date} onClick={() => act(() => api(`${base}/plan/items`, { body: adding }))}>{t("add")}</button>
+                </div>
+              </Card>
+            )}
+
+            <div className="plan-days">
+              {days.map((d) => (
+                <div key={d} className={`plan-day ${p.workingDays.includes(d) ? "" : "off"}`}>
+                  <div className="plan-day-head">{dayName(d)} <span className="muted small">{n(byDay.get(d)?.length ?? 0)}</span></div>
+                  {(byDay.get(d) ?? []).map((i) => (
+                    <div key={i.id} className={`plan-item ${i.visitedOn ? "done" : ""}`}>
+                      <span>{i.visitedOn ? "✓ " : ""}{i.name} <ClassTag p={i.potential} /></span>
+                      {movable && !i.visitedOn && (
+                        <span className="row-actions">
+                          <select className="tiny" value={i.date} onChange={(e) => act(() => api(`${base}/plan/items/${i.id}`, { method: "PATCH", body: { date: e.target.value } }))}>
+                            {p.workingDays.map((w) => <option key={w} value={w}>{w.slice(8)}</option>)}
+                          </select>
+                          {editable && <button className="tiny" onClick={() => act(() => api(`${base}/plan/items/${i.id}`, { method: "DELETE" }))}>✕</button>}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+
+            <Card title={t("coverageByDoctor")}>
+              <Table<PlanDoc>
+                rows={p.doctors}
+                initialSort={{ key: "gap", dir: -1 }}
+                cols={[
+                  { key: "name", label: t("doctor"), className: "strong" },
+                  { key: "specialty", label: t("specialty") },
+                  { key: "cls", label: t("doctorClass"), value: (d) => d.potential + d.loyalty, render: (d) => <ClassTag p={d.potential} l={d.loyalty} /> },
+                  { key: "brick", label: t("area") },
+                  { key: "required", label: t("visitsNeeded"), num: true },
+                  { key: "planned", label: t("plannedVisits"), num: true },
+                  { key: "gap", label: t("gap"), num: true, value: (d) => d.required - d.planned, render: (d) => (d.required - d.planned > 0 ? <span className="bad-text">{d.required - d.planned}</span> : "✓") },
+                ]}
+              />
+            </Card>
+          </>
+        );
+      }}
+    </Async>
+  );
+}
+
+// ───────────────────────── Doctors ─────────────────────────
+
+type Doctor = {
+  id: string; name: string; specialty: string; place: string | null; address: string | null; place2: string | null; address2: string | null; brickId: string; brick: string;
+  phone: string | null; potential: string; loyalty: string; bestTime: string | null; note: string | null; status: string; located: number; addedBy: string | null;
+  rep: string | null; visitsThisMonth: number; lastVisit: string | null; required: number;
+};
+
+function useDoctorFields(): Field[] | null {
+  const { t } = useI18n();
+  const { companyId } = useParams();
+  const s = useApi<Settings>(`/c/${companyId}/crm/settings`);
+  const bricks = useApi<{ id: string; code: string; territory: string }[]>(`/c/${companyId}/crm/bricks`);
+  return useMemo(() => {
+    if (!s.data || !bricks.data) return null;
+    const st = s.data;
+    return [
+      { key: "name", label: t("doctorName"), required: true },
+      st.specialties.length
+        ? { key: "specialty", label: t("specialty"), type: "select", required: true, options: st.specialties.map((x) => ({ value: x, label: x })) }
+        : { key: "specialty", label: t("specialty"), required: true },
+      { key: "brickId", label: t("area"), type: "select", required: true, options: bricks.data.map((b) => ({ value: b.id, label: `${b.code} · ${b.territory}` })) },
+      { key: "potential", label: t("potential"), type: "select", required: true, options: (["A", "B", "C"] as const).map((p) => ({ value: p, label: `${p} · ${p === "A" ? `${st.potentialA}+` : p === "B" ? `${st.potentialB}–${st.potentialA - 1}` : `< ${st.potentialB}`} ${t("patientsDay")}` })) },
+      { key: "loyalty", label: t("loyalty"), type: "select", required: true, options: (["writer", "trial", "non"] as const).map((l) => ({ value: l, label: t(LOY[l]) })) },
+      { key: "phone", label: t("phone"), dir: "ltr" },
+      { key: "place", label: t("clinic") },
+      { key: "address", label: t("address") },
+      { key: "place2", label: t("secondPlace") },
+      { key: "address2", label: t("address2") },
+      { key: "bestTime", label: t("bestVisitTime"), placeholder: t("bestVisitTimeHint") },
+      { key: "note", label: t("note"), type: "textarea", wide: true },
+    ];
+  }, [s.data, bricks.data, t]);
+}
+
+export function Doctors() {
+  const { t } = useI18n();
+  const { companyId } = useParams();
+  const company = useCompany();
+  const [status, setStatus] = useState<"approved" | "pending" | "all">("approved");
+  const [q, setQ] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  const res = useApi<Doctor[]>(`/c/${companyId}/crm/doctors`);
+  const fields = useDoctorFields();
+
+  if (open) return <DoctorCard id={open} onBack={() => { setOpen(null); res.reload(); }} />;
+  return (
+    <>
+      <PageHead title={t("doctors")}>
+        <input placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="primary" onClick={() => { setAdding(!adding); setFlash(null); }}>{adding ? t("cancel") : `+ ${t("addDoctor")}`}</button>
+      </PageHead>
+      {flash && <p className="notice">{flash}</p>}
+      {adding && fields && (
+        <Card title={t("addDoctor")}>
+          {company.role !== "owner" && <p className="muted small">{t("doctorNeedsApproval")}</p>}
+          <EntityForm
+            fields={fields}
+            initial={undefined}
+            submitLabel={t("save")}
+            onSubmit={async (v) => {
+              const r = await api<{ status: string }>(`/c/${companyId}/crm/doctors`, { body: v });
+              setAdding(false);
+              setFlash(r.status === "pending" ? t("doctorSentForApproval") : t("doctorAdded"));
+              res.reload();
+            }}
+          />
+        </Card>
+      )}
+      <div className="tabs">
+        {(["approved", "pending", "all"] as const).map((s) => (
+          <button key={s} className={status === s ? "active" : ""} onClick={() => setStatus(s)}>
+            {t(s === "approved" ? "onList" : s === "pending" ? "pending" : "all")}
+            {res.data ? ` (${n(res.data.filter((d) => s === "all" || d.status === s).length)})` : ""}
+          </button>
+        ))}
+      </div>
+      <Async q={res}>
+        {(rows) => (
+          <Table<Doctor>
+            rows={rows.filter((d) => (status === "all" || d.status === status) && (!q || d.name.includes(q) || d.specialty.includes(q) || d.brick.includes(q)))}
+            onRow={(d) => setOpen(d.id)}
+            cols={[
+              { key: "name", label: t("doctor"), className: "strong", render: (d) => <>{d.name}{d.status !== "approved" && <> <Badge value={d.status} /></>}</> },
+              { key: "specialty", label: t("specialty") },
+              { key: "cls", label: t("doctorClass"), value: (d) => d.potential + d.loyalty, render: (d) => <ClassTag p={d.potential} l={d.loyalty} /> },
+              { key: "brick", label: t("area") },
+              { key: "rep", label: t("rep"), render: (d) => d.rep ?? "—" },
+              { key: "visitsThisMonth", label: t("visitsThisMonth"), num: true, render: (d) => <span className={d.status === "approved" && d.visitsThisMonth < d.required ? "warn-text" : ""}>{d.visitsThisMonth} / {d.required}</span> },
+              { key: "lastVisit", label: t("lastVisit"), render: (d) => fmtDate(d.lastVisit) },
+            ]}
+          />
+        )}
+      </Async>
+    </>
+  );
+}
+
+function DoctorCard({ id, onBack }: { id: string; onBack: () => void }) {
+  const { t } = useI18n();
+  const { companyId } = useParams();
+  const company = useCompany();
+  const res = useApi<{ doctor: Record<string, any>; visits: Visit[]; classLog: { date: string; potential: string; loyalty: string }[] }>(`/c/${companyId}/crm/doctors/${id}`);
+  const fields = useDoctorFields();
+  const [saved, setSaved] = useState(false);
+  return (
+    <Async q={res}>
+      {({ doctor: d, visits, classLog }) => (
+        <>
+          <PageHead title={d.name}>
+            <Badge value={d.status} />
+            <button onClick={onBack}>{t("back")}</button>
+            {company.role !== "rep" && (d.status === "approved" || d.status === "inactive") && (
+              <button onClick={async () => { await api(`/c/${companyId}/crm/doctors/${id}`, { method: "PATCH", body: { active: d.status !== "approved" } }); res.reload(); }}>
+                {d.status === "approved" ? t("deactivate") : t("reactivate")}
+              </button>
+            )}
+          </PageHead>
+          <div className="grid-2">
+            <Card title={t("edit")}>
+              {saved && <p className="notice">{t("saved")}</p>}
+              {fields && (
+                <EntityForm
+                  key={JSON.stringify(d)}
+                  fields={fields}
+                  initial={{ name: d.name, specialty: d.specialty, brickId: d.brick_id, potential: d.potential, loyalty: d.loyalty, phone: d.phone, place: d.place, address: d.address, place2: d.place2, address2: d.address2, bestTime: d.best_time, note: d.note }}
+                  submitLabel={t("save")}
+                  onSubmit={async (v) => { await api(`/c/${companyId}/crm/doctors/${id}`, { method: "PATCH", body: v }); setSaved(true); res.reload(); }}
+                />
+              )}
+            </Card>
+            <Card title={t("classHistory")}>
+              <Table rows={classLog.map((x, i) => ({ ...x, id: String(i) }))} cols={[
+                { key: "date", label: t("date"), render: (x) => fmtDate(x.date) },
+                { key: "cls", label: t("doctorClass"), render: (x) => <ClassTag p={x.potential} l={x.loyalty} /> },
+              ]} />
+              <p className="muted small">{d.lat != null ? t("spotSet") : t("spotNotSet")}</p>
+            </Card>
+          </div>
+          <Card title={t("visitsHistory")}>
+            <VisitTable rows={visits} showEmployee />
+          </Card>
+        </>
+      )}
+    </Async>
+  );
+}
+
+function VisitTable({ rows, showEmployee, showName }: { rows: Visit[]; showEmployee?: boolean; showName?: boolean }) {
+  const { t } = useI18n();
+  const cols: Col<Visit>[] = [
+    { key: "date", label: t("date"), render: (v) => <>{fmtDate(v.date)}{v.late ? <span className="muted small"> ({t("lateLog")})</span> : null}</> },
+    ...(showEmployee ? [{ key: "employee", label: t("rep") } as Col<Visit>] : []),
+    ...(showName ? [{ key: "name", label: t("doctor"), className: "strong", render: (v: Visit) => <>{v.name} <ClassTag p={v.potential} l={v.loyalty} /></> } as Col<Visit>] : []),
+    { key: "unplanned", label: t("plan"), render: (v) => (v.unplanned ? <Badge value="pending" label={t("unplanned")} /> : t("planned")) },
+    { key: "products", label: t("productsDiscussed"), render: (v) => v.products ?? "—" },
+    { key: "samples", label: t("samples"), render: (v) => v.samples ?? "—" },
+    { key: "loc", label: t("location"), render: (v) => <LocBadge s={v.locStatus} d={v.distanceM} /> },
+    { key: "doubleWith", label: t("doubleVisit"), render: (v) => (v.doubleWith ? <>{v.doubleWith} {v.doubleStatus && <Badge value={v.doubleStatus === "confirmed" ? "approved" : v.doubleStatus === "denied" ? "rejected" : "pending"} label={t(v.doubleStatus as Key)} />}{v.coachRating ? ` ${"★".repeat(v.coachRating)}` : ""}</> : "—") },
+    { key: "feedback", label: t("visitFeedback"), render: (v) => <span className="muted">{[v.feedback, v.coachNote].filter(Boolean).join(" · ")}</span> },
+  ];
+  return <Table<Visit> rows={rows} cols={cols} empty={t("noVisitsYet")} />;
+}
+
+// ───────────────────────── Team (managers) ─────────────────────────
+
+type TeamRow = { id: string; name: string; code: string; manager: string | null; planId: string | null; planStatus: string | null; planned: number; visits: number; doctorsSeen: number; doctors: number; far: number };
+
+export function CrmTeam() {
+  const { t } = useI18n();
+  const { companyId } = useParams();
+  const navigate = useNavigate();
+  const [month, setMonth] = useState(thisMonth());
+  const [tab, setTab] = useState<"team" | "double" | "samples">("team");
+  const [who, setWho] = useState<TeamRow | null>(null);
+  const base = `/c/${companyId}/crm`;
+  const team = useApi<TeamRow[]>(`${base}/team${qs({ month })}`);
+  const doubles = useApi<Visit[]>(`${base}/double-visits`);
+  const samples = useApi<{ id: string; employee: string; product: string; issued: number; given: number; left: number }[]>(tab === "samples" ? `${base}/samples` : null);
+  const visits = useApi<Visit[]>(who ? `${base}/visits${qs({ month, employeeId: who.id })}` : null);
+
+  return (
+    <>
+      <PageHead title={t("crmTeam")}>
+        <label>{t("month")} <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
+      </PageHead>
+      <div className="tabs">
+        <button className={tab === "team" ? "active" : ""} onClick={() => setTab("team")}>{t("team")}</button>
+        <button className={tab === "double" ? "active" : ""} onClick={() => setTab("double")}>{t("doubleVisits")}{doubles.data?.length ? ` (${doubles.data.length})` : ""}</button>
+        <button className={tab === "samples" ? "active" : ""} onClick={() => setTab("samples")}>{t("samples")}</button>
+      </div>
+
+      {tab === "team" && (
+        <>
+          <Async q={team}>
+            {(rows) => (
+              <Table<TeamRow>
+                rows={rows}
+                onRow={(r) => setWho(who?.id === r.id ? null : r)}
+                cols={[
+                  { key: "name", label: t("rep"), className: "strong" },
+                  { key: "manager", label: t("manager"), render: (r) => r.manager ?? "—" },
+                  { key: "planStatus", label: t("visitPlan"), render: (r) => (r.planId
+                    ? <a href="#" onClick={(e) => { e.preventDefault(); e.stopPropagation(); navigate(`../crm-plan?${new URLSearchParams({ month, employeeId: r.id })}`); }}><Badge value={r.planStatus!} label={t(r.planStatus === "pending" ? "waitingApproval" : (r.planStatus as Key))} /></a>
+                    : <span className="muted">{t("noPlanYet")}</span>) },
+                  { key: "planned", label: t("plannedVisits"), num: true },
+                  { key: "visits", label: t("visitsDone"), num: true },
+                  { key: "cov", label: t("doctorsSeen"), num: true, value: (r) => (r.doctors ? r.doctorsSeen / r.doctors : 0), render: (r) => `${n(r.doctorsSeen)} / ${n(r.doctors)}` },
+                  { key: "far", label: t("locFar"), num: true, render: (r) => (r.far ? <span className="bad-text">{r.far}</span> : "0") },
+                ]}
+              />
+            )}
+          </Async>
+          {who && (
+            <Card title={`${t("visitsOf")} ${who.name} · ${month}`}>
+              <Async q={visits}>{(rows) => <VisitTable rows={rows} showName />}</Async>
+            </Card>
+          )}
+        </>
+      )}
+
+      {tab === "double" && <Async q={doubles}>{(rows) => !rows.length ? <p className="state">{t("nothingWaiting")}</p> : (
+        <div className="grid-2">
+          {rows.map((v) => <CoachCard key={v.id} v={v} onDone={() => doubles.reload()} />)}
+        </div>
+      )}</Async>}
+
+      {tab === "samples" && (
+        <Async q={samples}>
+          {(rows) => (
+            <Table rows={rows} cols={[
+              { key: "employee", label: t("rep"), className: "strong" },
+              { key: "product", label: t("product") },
+              { key: "issued", label: t("samplesIssued"), num: true },
+              { key: "given", label: t("samplesGiven"), num: true },
+              { key: "left", label: t("samplesLeft"), num: true, render: (s) => <strong>{n(s.left)}</strong> },
+            ]} />
+          )}
+        </Async>
+      )}
+    </>
+  );
+}
+
+function CoachCard({ v, onDone }: { v: Visit; onDone: () => void }) {
+  const { t } = useI18n();
+  const { companyId } = useParams();
+  return (
+    <Card title={`${v.employee} · ${v.name}`} extra={<span className="muted small">{fmtDate(v.date)}</span>}>
+      <p className="muted small">{[v.products, v.feedback].filter(Boolean).join(" · ")}</p>
+      <EntityForm
+        fields={[
+          { key: "rating", label: t("coachRating"), type: "select", options: [5, 4, 3, 2, 1].map((x) => ({ value: String(x), label: "★".repeat(x) })) },
+          { key: "note", label: t("coachNote"), type: "textarea", wide: true },
+        ]}
+        submitLabel={t("confirmDoubleVisit")}
+        onSubmit={async (x) => {
+          await api(`/c/${companyId}/crm/visits/${v.id}/coach`, { body: { decision: "confirmed", rating: x.rating ? Number(x.rating) : null, note: x.note ?? null } });
+          onDone();
+        }}
+        extra={<button type="button" className="wide" onClick={async () => { await api(`/c/${companyId}/crm/visits/${v.id}/coach`, { body: { decision: "denied" } }); onDone(); }}>{t("wasNotThere")}</button>}
+      />
+    </Card>
+  );
+}
+
+// ───────────────────────── Settings (owner) ─────────────────────────
+
+export function CrmSettings() {
+  const { t } = useI18n();
+  const { companyId } = useParams();
+  const res = useApi<Settings>(`/c/${companyId}/crm/settings`);
+  return <Async q={res}>{(s) => <CrmSettingsForm key={JSON.stringify(s)} s={s} onSaved={res.reload} />}</Async>;
+}
+
+function CrmSettingsForm({ s, onSaved }: { s: Settings; onSaved: () => void }) {
+    const { t } = useI18n();
+    const { companyId } = useParams();
+    const [m, setM] = useState(s.matrix);
+    const [num, setNum] = useState({ potentialA: s.potentialA, potentialB: s.potentialB, lateDays: s.lateDays, radiusM: s.radiusM, maxProducts: s.maxProducts, planOpensDay: s.planOpensDay });
+    const [sp, setSp] = useState(s.specialties.join("\n"));
+    const [msg, setMsg] = useState<string | null>(null);
+    const errText = useFieldError();
+    const save = async () => {
+      setMsg(null);
+      try {
+        await api(`/c/${companyId}/crm/settings`, { method: "PUT", body: { matrix: m, ...num, specialties: sp.split("\n").map((x) => x.trim()).filter(Boolean) } });
+        setMsg(t("saved"));
+        onSaved();
+      } catch (e) {
+        setMsg(errOf(e, errText));
+      }
+    };
+    const numField = (k: keyof typeof num, label: Key) => (
+      <label key={k}><span>{t(label)}</span><input type="number" dir="ltr" value={num[k]} onChange={(e) => setNum({ ...num, [k]: Number(e.target.value) })} /></label>
+    );
+    return (
+      <>
+        <PageHead title={t("crmSettings")}><button className="primary" onClick={save}>{t("save")}</button></PageHead>
+        {msg && <p className="notice">{msg}</p>}
+        <div className="grid-2">
+          <Card title={t("classMatrix")}>
+            <p className="muted small">{t("classMatrixHint")}</p>
+            <table className="matrix">
+              <thead><tr><th>{t("potential")} \ {t("loyalty")}</th>{(["writer", "trial", "non"] as const).map((l) => <th key={l}>{t(LOY[l])}</th>)}</tr></thead>
+              <tbody>
+                {(["A", "B", "C"] as const).map((p) => (
+                  <tr key={p}>
+                    <th>{p}</th>
+                    {(["writer", "trial", "non"] as const).map((l) => (
+                      <td key={l}><input type="number" min={0} max={12} dir="ltr" value={m[p][l]} onChange={(e) => setM({ ...m, [p]: { ...m[p], [l]: Number(e.target.value) } })} /></td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="entity-form" style={{ marginTop: 12 }}>
+              {numField("potentialA", "potentialALimit")}
+              {numField("potentialB", "potentialBLimit")}
+            </div>
+          </Card>
+          <Card title={t("fieldRules")}>
+            <div className="entity-form">
+              {numField("maxProducts", "maxProductsVisit")}
+              {numField("lateDays", "lateDaysAllowed")}
+              {numField("radiusM", "radiusMeters")}
+              {numField("planOpensDay", "planOpensDayLabel")}
+            </div>
+          </Card>
+          <Card title={t("targetSpecialties")}>
+            <p className="muted small">{t("specialtiesHint")}</p>
+            <textarea className="full" rows={12} value={sp} onChange={(e) => setSp(e.target.value)} />
+          </Card>
+        </div>
+      </>
+    );
+}
