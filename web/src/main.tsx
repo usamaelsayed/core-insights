@@ -4,6 +4,10 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { I18nProvider } from "./i18n";
 import { Layout } from "./Layout";
 import { Home } from "./pages/Home";
+import { MyRequests } from "./pages/MyRequests";
+import { Approvals } from "./pages/Approvals";
+import { HrDesk } from "./pages/HrDesk";
+import { Payroll, PayrollRun } from "./pages/Payroll";
 import { Ar } from "./pages/Ar";
 import { Companies } from "./pages/Companies";
 import { CustomerCard } from "./pages/CustomerCard";
@@ -69,6 +73,11 @@ createRoot(document.getElementById("root")!).render(
               <Route path="org-chart" element={<OrgChart />} />
               <Route path="settings" element={<Settings />} />
               <Route path="team" element={<Team />} />
+              <Route path="my-requests" element={<MyRequests />} />
+              <Route path="approvals" element={<Approvals />} />
+              <Route path="hr-desk" element={<HrDesk />} />
+              <Route path="payroll" element={<Payroll />} />
+              <Route path="payroll/:runId" element={<PayrollRun />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

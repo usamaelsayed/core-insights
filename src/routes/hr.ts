@@ -246,7 +246,7 @@ hr.get("/approvals", async (c) => {
   const isOwner = c.get("role") === "owner";
   const where =
     box === "sent"
-      ? "a.requested_by = ?2"
+      ? "a.requested_by = ?2 AND ?3 = ?3" // ?3 unused here, but D1 refuses unused bindings
       : `a.status = 'pending' AND (a.approver_employee_id = ?3 ${isOwner ? "OR a.approver_employee_id IS NULL" : ""})`;
   const { results } = await db
     .prepare(

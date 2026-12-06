@@ -1,0 +1,79 @@
+import { useState } from "react";
+import { useParams } from "react-router-dom";
+import { api, ApiError } from "../api";
+import { Async, Badge, PageHead, Table } from "../components/ui";
+import { date, egp } from "../format";
+import { useI18n, type Key } from "../i18n";
+import { useApi } from "../session";
+
+type Row = {
+  id: string; kind: string; summary: string; amount: number | null; status: string; note: string | null; createdAt: string;
+  decidedAt: string | null; requester: string | null; approver: string | null; decidedBy: string | null;
+};
+const KIND: Record<string, Key> = { leave: "leaveReq", allowance: "allowanceReq", advance: "advanceReq" };
+
+/** Requests waiting for my decision, and the ones I sent. */
+export function Approvals() {
+  const { t } = useI18n();
+  const { companyId } = useParams();
+  const [box, setBox] = useState<"inbox" | "sent">("inbox");
+  const res = useApi<Row[]>(`/c/${companyId}/approvals?box=${box}`);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function decide(r: Row, decision: "approved" | "rejected") {
+    const note = decision === "rejected" ? prompt(t("decisionNote")) : "";
+    if (note === null) return;
+    setBusy(r.id);
+    setErr(null);
+    try {
+      await api(`/c/${companyId}/approvals/${r.id}/decide`, { method: "POST", body: { decision, note } });
+      res.reload();
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <>
+      <PageHead title={t("approvalsPage")} />
+      <div className="tabs">
+        <button className={box === "inbox" ? "active" : ""} onClick={() => setBox("inbox")}>{t("inbox")}</button>
+        <button className={box === "sent" ? "active" : ""} onClick={() => setBox("sent")}>{t("sent")}</button>
+      </div>
+      {err && <div className="form-error">{err}</div>}
+      <Async q={res}>
+        {(rows) => (
+          <Table<Row>
+            rows={rows}
+            empty={box === "inbox" ? t("nothingWaiting") : undefined}
+            cols={[
+              ...(box === "inbox" ? [{
+                      key: "x", label: "", render: (r: Row) => (
+                        <span className="row-actions">
+                          <button className="small primary" disabled={busy === r.id} onClick={() => decide(r, "approved")}>{t("approve")}</button>
+                          <button className="small" disabled={busy === r.id} onClick={() => decide(r, "rejected")}>{t("reject")}</button>
+                        </span>
+                      ),
+                    }] : []),
+              { key: "createdAt", label: t("date"), render: (r) => date(r.createdAt) },
+              { key: "kind", label: t("type"), render: (r) => (KIND[r.kind] ? t(KIND[r.kind]) : r.kind) },
+              { key: "requester", label: t("requester"), render: (r) => r.requester ?? "—" },
+              { key: "summary", label: t("description"), className: "strong" },
+              { key: "amount", label: `${t("amount")} (${t("egp")})`, num: true, render: (r) => (r.amount != null ? egp(r.amount) : "") },
+              ...(box === "sent"
+                ? [
+                    { key: "status", label: t("status"), render: (r: Row) => <Badge value={r.status} /> },
+                    { key: "approver", label: t("approver"), render: (r: Row) => r.decidedBy ?? r.approver ?? "—" },
+                    { key: "note", label: t("note"), render: (r: Row) => <span className="muted">{r.note ?? ""}</span> },
+                  ]
+                : []),
+            ]}
+          />
+        )}
+      </Async>
+    </>
+  );
+}

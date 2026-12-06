@@ -45,7 +45,8 @@ export function Kpi({ label, value, sub, tone }: { label: string; value: ReactNo
 const TONES: Record<string, string> = {
   over_limit: "bad", collect_90: "bad", expired: "bad", out: "bad", void: "bad", critical: "bad", stop_credit: "bad",
   near_limit: "warn", follow_up: "warn", expiring: "warn", reorder: "warn", dormant: "muted", sold_out: "muted", inactive: "muted",
-  ok: "good", posted: "good", active: "good",
+  ok: "good", posted: "good", active: "good", approved: "good", paid: "good",
+  pending: "warn", draft: "warn", rejected: "bad", cancelled: "muted",
 };
 export function Badge({ value, label }: { value: string; label?: string }) {
   const { t } = useI18n();

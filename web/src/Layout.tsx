@@ -50,6 +50,15 @@ const NAV: { group?: Key; items: NavItem[] }[] = [
     ],
   },
   {
+    group: "navNas",
+    items: [
+      { to: "my-requests", key: "myRequests", icon: "M9 5h6M9 3h6v4H9zM5 5h2v16h10V5h2M9 12h6M9 16h4" },
+      { to: "approvals", key: "approvalsPage", icon: "M20 6L9 17l-5-5" },
+      { to: "hr-desk", key: "hrDesk", icon: "M3 7h18v13H3zM8 7V4h8v3M3 13h18", roles: ["owner", "accountant"] },
+      { to: "payroll", key: "payroll", icon: "M2 6h20v12H2zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 12h0M18 12h0", roles: ["owner", "accountant"] },
+    ],
+  },
+  {
     group: "navSetup",
     items: [
       { to: "sales-map", key: "salesMap", icon: "M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14m6-12v14" },

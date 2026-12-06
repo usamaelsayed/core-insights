@@ -402,3 +402,12 @@ img.logo { object-fit: contain; border-radius: 8px; background: #fff; }
 .inbox li { padding: 8px 0; border-top: 1px solid #edf1f0; }
 .inbox li:first-child { border-top: 0; }
 .geo-dotted { font-size: 0.75rem; color: #8a6d1f; }
+
+/* ---------- NAS ---------- */
+.notice { background: var(--brand-soft, #eef6f0); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 10px 0 0; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+.grid-2 h3 { margin: 0 0 8px; font-size: 14px; }
+table.slip { width: 100%; max-width: 420px; border-collapse: collapse; margin-top: 10px; }
+table.slip td { padding: 5px 8px; border-bottom: 1px solid var(--line); }
+table.slip tr.strong td { font-weight: 700; background: var(--bg-2, #f6f7f9); }
+.toolbar + .form-error, .tabs + .form-error { margin-bottom: 10px; }
