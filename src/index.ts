@@ -52,7 +52,8 @@ app.get("/api/manifest", async (c) => {
   c.header("cache-control", "public, max-age=3600");
   return c.body(JSON.stringify({
     name: b?.name || "Core Insights",
-    short_name: (b?.name || "Core Insights").slice(0, 12),
+    // Short brand names stay whole; long ones keep their first word.
+    short_name: (b?.name || "Core Insights").length <= 15 ? b?.name || "Core Insights" : (b?.name as string).split(" ")[0],
     start_url: "/?source=app",
     scope: "/",
     display: "standalone",
