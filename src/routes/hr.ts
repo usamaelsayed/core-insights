@@ -82,10 +82,14 @@ hr.patch("/departments/:id", hrAdmin, async (c) => {
 
 // ───────────────────────── Employees ─────────────────────────
 
+/** The job ladder, bottom up. */
+export const LEVELS = ["medical_rep", "senior_rep", "supervisor", "district_manager", "area_manager", "sales_manager", "bu_head"];
+
 const EMPLOYEE: Spec = {
   fullName: { col: "full_name", check: v.text(120) },
   code: { col: "code", check: v.optText(30) },
   jobTitle: { col: "job_title", check: v.optText(120) },
+  level: { col: "level", check: (x) => (x == null || x === "" ? { ok: true, value: null } : v.oneOf(...LEVELS)(x)) },
   departmentId: { col: "department_id", check: v.optId() },
   managerId: { col: "manager_id", check: v.optId() },
   phone: { col: "phone", check: v.optText(40) },
@@ -96,7 +100,7 @@ const EMPLOYEE: Spec = {
 
 hr.get("/employees", staff, async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT e.id, e.code, e.full_name AS fullName, e.job_title AS jobTitle, e.department_id AS departmentId,
+    `SELECT e.id, e.code, e.full_name AS fullName, e.job_title AS jobTitle, e.level, e.department_id AS departmentId,
             d.name AS department, e.manager_id AS managerId, m.full_name AS manager, e.phone, e.email,
             e.hire_date AS hireDate, e.status, e.left_date AS leftDate, e.user_id AS userId, u.full_name AS login,
             r.id AS repId, r.code AS repCode,

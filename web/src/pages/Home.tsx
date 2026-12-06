@@ -31,6 +31,7 @@ export function Home() {
   const inbox = useApi<Approval[]>(`${base}/approvals?box=inbox`);
   const scope = useApi<{ limited: boolean; areas: number | null }>(`${base}/my-scope`);
   const hour = new Date().getHours();
+  const isRep = company.role === "rep";
 
   return (
     <div className="home">
@@ -53,8 +54,9 @@ export function Home() {
               <div className="app-sub">{a.to ? t(a.sub) : t("comingSoon")}</div>
             </>
           );
-          return a.to
-            ? <Link key={a.key} to={`../${a.to}`} className="app-tile">{body}</Link>
+          const to = isRep && a.key === "appErp" ? "my-numbers" : a.to;
+          return to
+            ? <Link key={a.key} to={`../${to}`} className="app-tile">{body}</Link>
             : <div key={a.key} className="app-tile soon" aria-disabled="true">{body}</div>;
         })}
       </div>

@@ -9,10 +9,14 @@ const STAFF = ["owner", "accountant", "sales_manager", "warehouse", "viewer"];
 const FIN = ["owner", "accountant", "sales_manager", "viewer"];
 
 type NavItem = { to: string; key: Key; icon: string; roles?: string[] };
+
+/** A medical rep sees only visits, HR requests and read-only numbers for their area. */
+export const REP_PAGES = new Set(["home", "my-numbers", "crm-today", "crm-plan", "doctors", "my-requests", "approvals"]);
 const NAV: { group?: Key; items: NavItem[] }[] = [
   { items: [
     { to: "home", key: "home", icon: "M3 11l9-8 9 8M5 9v12h14V9M10 21v-6h4v6" },
     { to: "dashboard", key: "dashboard", icon: "M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z" },
+    { to: "my-numbers", key: "myNumbers", icon: "M4 20V10m6 10V4m6 16v-7m6 7V8", roles: ["rep"] },
   ] },
   {
     group: "navSales",
@@ -89,7 +93,7 @@ export const useCan = () => {
   const role = useCompany()?.role ?? "";
   return {
     invoice: ["owner", "accountant", "sales_manager"].includes(role),
-    receive: ["owner", "accountant", "sales_manager", "rep"].includes(role),
+    receive: ["owner", "accountant", "sales_manager"].includes(role),
     void: ["owner", "accountant"].includes(role),
   };
 };
@@ -127,6 +131,9 @@ export function Layout() {
   if (me === null) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname)}`} replace />;
   const company = me.companies.find((c) => c.id === companyId);
   if (!company) return <Navigate to="/" replace />;
+  // A rep who opens another page by its address goes back home.
+  const page = loc.pathname.split("/")[3] ?? "home";
+  if (company.role === "rep" && !REP_PAGES.has(page)) return <Navigate to={`/c/${company.id}/home`} replace />;
   const name = lang === "ar" ? company.nameAr : company.nameEn;
   const appName = company.brandName || t("appName");
   // White label: the company colour replaces the default theme colour.
@@ -153,7 +160,7 @@ export function Layout() {
         <nav onClickCapture={onNavClickCapture}>
           {NAV.map((g, i) => {
             // A manager who sees only part of the company does not get company-wide money.
-            const items = g.items.filter((n) => (!n.roles || n.roles.includes(company.role)) && !(n.roles === FIN && scope.data?.limited));
+            const items = g.items.filter((n) => (!n.roles || n.roles.includes(company.role)) && !(n.roles === FIN && scope.data?.limited) && (company.role !== "rep" || REP_PAGES.has(n.to)));
             if (!items.length) return null;
             return (
               <div key={i} className="nav-group">

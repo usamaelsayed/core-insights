@@ -44,6 +44,31 @@ app.get("/api/health", async (c) => {
 // The brand for the domain the browser is on (white label), shown before sign-in.
 app.get("/api/brand", async (c) => c.json((await brandForHost(c.env.DB, c.req.header("host"))) ?? {}));
 
+// The installable app's manifest, named after the brand of the domain it is installed from.
+app.get("/api/manifest", async (c) => {
+  const b = (await brandForHost(c.env.DB, c.req.header("host"))) as { name?: string; color?: string | null } | null;
+  const color = b?.color || "#0f5f5c";
+  c.header("content-type", "application/manifest+json");
+  c.header("cache-control", "public, max-age=3600");
+  return c.body(JSON.stringify({
+    name: b?.name || "Core Insights",
+    short_name: (b?.name || "Core Insights").slice(0, 12),
+    start_url: "/?source=app",
+    scope: "/",
+    display: "standalone",
+    orientation: "portrait",
+    dir: "rtl",
+    lang: "ar",
+    background_color: "#f4f6f7",
+    theme_color: color,
+    icons: [
+      { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
+      { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
+      { src: "/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+    ],
+  }));
+});
+
 app.route("/api/auth", auth);
 
 // Every company-scoped route goes under /api/c/:companyId.

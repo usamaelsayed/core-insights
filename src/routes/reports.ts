@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { loadAging } from "../lib/aging";
 import { canSeeCost, customerScope, isoDate } from "../lib/scope";
 import type { AppEnv } from "../types";
+import { myEmployee } from "./nas";
 
 // Read-only reports, mounted under /api/c/:companyId. Every member may read;
 // reps are limited to their bricks and never see cost or profit.
@@ -178,3 +179,70 @@ reports.get("/inventory", async (c) => {
     })),
   });
 });
+
+/**
+ * Read-only numbers for the member's own area (what a medical rep sees):
+ * sales and collections by month against their collection target, each
+ * customer's sales, collections and balance, and sales by product.
+ */
+reports.get("/area-numbers", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const to = isoDate(c.req.query("to"), today());
+  const from = isoDate(c.req.query("from"), `${to.slice(0, 7)}-01`);
+  const scope = customerScope(c);
+  const me = await myEmployee(c);
+  const [target, monthly, customers, products] = await db.batch([
+    db.prepare("SELECT collection_target AS target FROM employees WHERE company_id = ? AND id = ?").bind(co, me?.id ?? ""),
+    db.prepare(
+      `SELECT m, SUM(s) AS sales, SUM(col) AS collected FROM (
+         SELECT substr(i.date,1,7) AS m, i.total AS s, 0 AS col FROM sales_invoices i JOIN customers cu ON cu.id = i.customer_id
+          WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${scope.sql}
+         UNION ALL SELECT substr(n.date,1,7), -n.total, 0 FROM credit_notes n JOIN customers cu ON cu.id = n.customer_id
+          WHERE n.company_id = ?1 AND n.status = 'posted' AND n.date BETWEEN ?2 AND ?3 AND ${scope.sql}
+         UNION ALL SELECT substr(r.date,1,7), 0, r.amount FROM receipts r JOIN customers cu ON cu.id = r.customer_id
+          WHERE r.company_id = ?1 AND r.status = 'posted' AND r.date BETWEEN ?2 AND ?3 AND ${scope.sql}
+       ) GROUP BY m ORDER BY m`,
+    ).bind(co, `${addMonthsIso(to, -11)}-01`, to),
+    db.prepare(
+      `SELECT cu.id, SUM(s) AS sales, SUM(col) AS collected FROM (
+         SELECT i.customer_id AS id, i.total AS s, 0 AS col FROM sales_invoices i WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3
+         UNION ALL SELECT n.customer_id, -n.total, 0 FROM credit_notes n WHERE n.company_id = ?1 AND n.status = 'posted' AND n.date BETWEEN ?2 AND ?3
+         UNION ALL SELECT r.customer_id, 0, r.amount FROM receipts r WHERE r.company_id = ?1 AND r.status = 'posted' AND r.date BETWEEN ?2 AND ?3
+       ) x JOIN customers cu ON cu.id = x.id WHERE ${scope.sql} GROUP BY cu.id`,
+    ).bind(co, from, to),
+    db.prepare(
+      `SELECT p.name, SUM(l.qty) AS units, SUM(l.net_amount) AS sales FROM sales_invoice_lines l
+         JOIN sales_invoices i ON i.id = l.invoice_id JOIN customers cu ON cu.id = i.customer_id JOIN products p ON p.id = l.product_id
+        WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${scope.sql}
+        GROUP BY p.id ORDER BY sales DESC`,
+    ).bind(co, from, to),
+  ]);
+  const aging = await loadAging(db, co, to, scope);
+  const flow = new Map((customers.results as { id: string; sales: number; collected: number }[]).map((r) => [r.id, r]));
+  const rows = aging
+    .map((a) => ({
+      id: a.id, name: a.name, brick: a.brick, sales: flow.get(a.id)?.sales ?? 0, collected: flow.get(a.id)?.collected ?? 0,
+      balance: a.balance, b0_30: a.b0_30, b31_60: a.b31_60, b61_90: a.b61_90, b90: a.b90, lastOrder: a.lastOrder, lastPayment: a.lastPayment,
+    }))
+    .filter((r) => r.sales || r.collected || r.balance);
+  const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((s, r) => s + f(r), 0);
+  const months = monthsBetween(from, to);
+  const t = (target.results[0] as { target: number | null } | undefined)?.target ?? null;
+  return c.json({
+    from, to,
+    kpis: {
+      sales: sum((r) => r.sales), collected: sum((r) => r.collected), balance: sum((r) => r.balance), over90: sum((r) => r.b90),
+      target: t != null ? t * months : null, monthlyTarget: t,
+    },
+    monthly: monthly.results, customers: rows, products: products.results,
+  });
+});
+
+function addMonthsIso(date: string, k: number) {
+  const d = new Date(`${date.slice(0, 7)}-01T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + k);
+  return d.toISOString().slice(0, 7);
+}
+const monthsBetween = (from: string, to: string) =>
+  (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5, 7)) - Number(from.slice(5, 7)) + 1;

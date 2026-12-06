@@ -10,7 +10,8 @@ import type { AppEnv } from "../types";
 export const posting = new Hono<AppEnv>();
 
 const canInvoice = requireRole("owner", "accountant", "sales_manager");
-const canReceive = requireRole("owner", "accountant", "sales_manager", "rep");
+// Medical reps only see numbers for their area; they do not post anything.
+const canReceive = requireRole("owner", "accountant", "sales_manager");
 const canVoid = requireRole("owner", "accountant");
 const canOverrideCredit = (role: string) => role === "owner" || role === "sales_manager";
 

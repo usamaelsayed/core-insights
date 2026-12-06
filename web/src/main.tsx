@@ -7,6 +7,7 @@ import { Home } from "./pages/Home";
 import { MyRequests } from "./pages/MyRequests";
 import { Approvals } from "./pages/Approvals";
 import { HrDesk } from "./pages/HrDesk";
+import { MyNumbers } from "./pages/MyNumbers";
 import { CrmPlan, CrmSettings, CrmTeam, CrmToday, Doctors } from "./pages/Crm";
 import { Payroll, PayrollRun } from "./pages/Payroll";
 import { Ar } from "./pages/Ar";
@@ -80,6 +81,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="payroll" element={<Payroll />} />
               <Route path="payroll/:runId" element={<PayrollRun />} />
               <Route path="crm-today" element={<CrmToday />} />
+              <Route path="my-numbers" element={<MyNumbers />} />
               <Route path="crm-plan" element={<CrmPlan />} />
               <Route path="crm-plan/:planId" element={<CrmPlan />} />
               <Route path="doctors" element={<Doctors />} />
@@ -93,3 +95,8 @@ createRoot(document.getElementById("root")!).render(
     </I18nProvider>
   </StrictMode>,
 );
+
+// Installable app: cache the app shell so it opens without signal.
+if ("serviceWorker" in navigator && location.hostname !== "localhost") {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+}

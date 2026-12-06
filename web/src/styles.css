@@ -455,3 +455,4 @@ button.big { min-height: 48px; padding: 0 24px; font-size: 16px; }
 table.matrix { border-collapse: collapse; width: 100%; }
 table.matrix th, table.matrix td { border: 1px solid var(--line); padding: 6px; text-align: center; }
 table.matrix input { width: 64px; text-align: center; }
+.notice.warn { background: var(--warn-bg); color: var(--warn); }

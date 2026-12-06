@@ -4,12 +4,14 @@ import { ApiError } from "../api";
 import { EntityForm, send, useFieldError, type Field } from "../components/form";
 import { Async, Badge, Card, PageHead, Table } from "../components/ui";
 import { date as fmtDate, n, today } from "../format";
-import { useI18n } from "../i18n";
+import { useI18n, type Key } from "../i18n";
+
+const LEVELS = ["medical_rep", "senior_rep", "supervisor", "district_manager", "area_manager", "sales_manager", "bu_head"];
 import { useCompany } from "../Layout";
 import { useApi } from "../session";
 
 export type Employee = {
-  id: string; code: string; fullName: string; jobTitle: string | null; departmentId: string | null; department: string | null;
+  id: string; code: string; fullName: string; jobTitle: string | null; level: string | null; departmentId: string | null; department: string | null;
   managerId: string | null; manager: string | null; phone: string | null; email: string | null; hireDate: string | null;
   status: "active" | "left"; leftDate: string | null; userId: string | null; login: string | null; repId: string | null; repCode: string | null; reports: number;
 };
@@ -47,6 +49,7 @@ export function Employees() {
 
   const fields: Field[] = [
     { key: "fullName", label: t("name"), required: true, wide: true },
+    { key: "level", label: t("jobLevel"), type: "select", options: LEVELS.map((l) => ({ value: l, label: t(`lvl_${l}` as Key) })) },
     { key: "jobTitle", label: t("jobTitle") },
     { key: "code", label: t("code"), hint: form === "new" ? t("codeAuto") : undefined },
     { key: "departmentId", label: t("department"), type: "select", options: deptOpts },
@@ -121,6 +124,7 @@ export function Employees() {
             <Table rows={rows} onRow={canEdit ? (e) => { setLeaving(null); setForm(e); } : undefined} cols={[
               { key: "code", label: t("code"), className: "muted" },
               { key: "fullName", label: t("name"), className: "strong", render: (e) => <>{e.fullName}{e.repCode && <span className="tag">{t("repRecord")} {e.repCode}</span>}</> },
+              { key: "level", label: t("jobLevel"), value: (e) => (e.level ? LEVELS.indexOf(e.level) : -1), render: (e) => (e.level ? t(`lvl_${e.level}` as Key) : "") },
               { key: "jobTitle", label: t("jobTitle"), render: (e) => e.jobTitle ?? "" },
               { key: "department", label: t("department"), render: (e) => e.department ?? "" },
               { key: "manager", label: t("manager"), render: (e) => e.manager ?? <span className="muted">—</span> },
@@ -207,7 +211,7 @@ function PersonBox({ e }: { e: Node }) {
   return (
     <div className="org-box">
       <div className="org-name">{e.fullName}</div>
-      <div className="org-sub">{[e.jobTitle, e.department].filter(Boolean).join(" · ") || (e.repCode ? `${t("repRecord")} ${e.repCode}` : "")}</div>
+      <div className="org-sub">{[e.level ? t(`lvl_${e.level}` as Key) : null, e.jobTitle, e.department].filter(Boolean).join(" · ") || (e.repCode ? `${t("repRecord")} ${e.repCode}` : "")}</div>
       {e.children.length > 0 && <div className="org-count">{n(e.children.length)} {t("directReports")}</div>}
     </div>
   );

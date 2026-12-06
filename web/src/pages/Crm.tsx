@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, qs } from "../api";
 import { EntityForm, useFieldError, type Field } from "../components/form";
@@ -7,6 +7,7 @@ import { date as fmtDate, n } from "../format";
 import { useI18n, type Key } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi } from "../session";
+import { cacheGet, cachePut, dropQueued, enqueue, flush, isNetworkError, queued, type QueuedVisit } from "../offline";
 
 // ───────────────────────── shared bits ─────────────────────────
 
@@ -64,16 +65,37 @@ export function CrmToday() {
   const { t } = useI18n();
   const { companyId } = useParams();
   const [date, setDate] = useState<string | null>(null);
-  const res = useApi<Day>(`/c/${companyId}/crm/day${qs({ date })}`);
+  const live = useApi<Day>(`/c/${companyId}/crm/day${qs({ date })}`);
+  const cacheKey = `day:${companyId}:${date ?? "today"}`;
+  useEffect(() => { if (live.data) cachePut(cacheKey, live.data); }, [live.data, cacheKey]);
+  // No signal: show the last copy of the day saved on the phone.
+  const cached = live.error && isNetworkError(live.error) ? cacheGet<Day>(cacheKey) : undefined;
+  const offline = !!cached;
+  const res = { ...live, data: live.data ?? cached, error: cached ? undefined : live.error };
   const [target, setTarget] = useState<Target | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const errText = useFieldError();
+  const [queue, setQueue] = useState<QueuedVisit[]>(() => queued(companyId!));
+
+  // Send visits saved on the phone whenever the connection is back (and every 30 s while open).
+  useEffect(() => {
+    const refresh = () => setQueue(queued(companyId!));
+    const tryFlush = async () => { if (await flush(companyId!)) live.reload(); refresh(); };
+    tryFlush();
+    const timer = setInterval(tryFlush, 30000);
+    window.addEventListener("online", tryFlush);
+    window.addEventListener("ci:queue", refresh);
+    return () => { clearInterval(timer); window.removeEventListener("online", tryFlush); window.removeEventListener("ci:queue", refresh); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId]);
+  const waiting = (p: { doctorId: string | null; customerId: string | null }, day: string) =>
+    queue.some((q) => q.body.date === day && !q.error && (p.doctorId ? q.body.doctorId === p.doctorId : q.body.customerId === p.customerId));
 
   const voidVisit = async (id: string) => {
     if (!confirm(t("confirmUndoVisit"))) return;
     try {
       await api(`/c/${companyId}/crm/visits/${id}/void`, { body: {} });
-      res.reload();
+      live.reload();
     } catch (e) {
       alert(errOf(e, errText));
     }
@@ -91,7 +113,20 @@ export function CrmToday() {
       <Async q={res}>
         {(d) => !d.employee ? <p className="state">{t("noEmployeeLink")}</p> : (
           <>
+            {offline && <p className="notice warn">{t("offlineNotice")}</p>}
             {flash && <p className="notice">{flash}</p>}
+            {queue.length > 0 && (
+              <Card title={`${t("waitingToSend")} (${queue.length})`}>
+                <ul className="visit-list compact">
+                  {queue.map((q) => (
+                    <li key={q.id}>
+                      <div><div className="strong">{q.name}</div><div className="muted small">{String(q.body.date)}{q.error ? ` · ${errText(q.error)}` : ` · ${t("willSendWhenOnline")}`}</div></div>
+                      {q.error && <button className="small" onClick={() => dropQueued(q.id)}>{t("remove")}</button>}
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            )}
             <div className="kpis compact">
               <Kpi label={t("plannedToday")} value={n(d.planned.length)} />
               <Kpi label={t("visitsDone")} value={n(d.visits.filter((v) => v.status === "done").length)} />
@@ -99,7 +134,7 @@ export function CrmToday() {
             </div>
 
             {target ? (
-              <VisitForm day={d} target={target} onCancel={() => setTarget(null)} onSaved={(msg) => { setTarget(null); setFlash(msg); res.reload(); }} />
+              <VisitForm day={d} target={target} onCancel={() => setTarget(null)} onSaved={(msg) => { setTarget(null); setFlash(msg); live.reload(); }} />
             ) : (
               <>
                 <Card title={t("todaysPlan")}>
@@ -112,6 +147,7 @@ export function CrmToday() {
                             <div className="muted small">{[p.specialty ?? t("pharmacy"), p.place, p.bestTime].filter(Boolean).join(" · ")}</div>
                           </div>
                           {p.visitId ? <span className="badge good">✓ {t("visited")}</span>
+                            : waiting(p, d.date) ? <span className="badge warn">⏳ {t("savedOnPhone")}</span>
                             : <button className="primary" onClick={() => { setFlash(null); setTarget({ doctorId: p.doctorId ?? undefined, customerId: p.customerId ?? undefined, name: p.name }); }}>{t("logVisit")}</button>}
                         </li>
                       ))}
@@ -203,18 +239,21 @@ function VisitForm({ day, target, onCancel, onSaved }: { day: Day; target: Targe
     setBusy(t("gettingLocation"));
     const loc = await locate();
     setBusy(t("saving"));
-    try {
-      const r = await api<{ locStatus: string; distance: number | null; planned: boolean }>(`/c/${companyId}/crm/visits`, {
-        body: {
+    const body = {
           date: day.date, doctorId: target.doctorId, customerId: target.customerId, products,
           samples: Object.entries(samples).filter(([, q]) => q && Number(q) > 0).map(([productId, q]) => ({ productId, qty: Number(q) })),
           doubleEmployeeId: double || null, feedback: feedback || null,
           ...(loc ?? {}),
-        },
-      });
+        };
+    try {
+      const r = await api<{ locStatus: string; distance: number | null; planned: boolean }>(`/c/${companyId}/crm/visits`, { body });
       onSaved(`${t("visitSaved")}: ${target.name} · ${t(LOC[r.locStatus])}${r.distance != null && r.locStatus === "far" ? ` (${n(r.distance)} m)` : ""}${r.planned ? "" : ` · ${t("unplanned")}`}`);
     } catch (e) {
-      setErr(errOf(e, errText));
+      if (isNetworkError(e)) {
+        // No signal: keep it on the phone; it is sent as soon as the connection is back.
+        enqueue(companyId!, target.name, body);
+        onSaved(`${t("savedOnPhone")}: ${target.name} · ${t("willSendWhenOnline")}`);
+      } else setErr(errOf(e, errText));
     } finally {
       setBusy(null);
     }
