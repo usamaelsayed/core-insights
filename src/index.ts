@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import { readSession } from "./auth/session";
 import { auth } from "./routes/auth";
-import { brand, brandForHost } from "./routes/brand";
+import { brand, brandForHost, normalHost } from "./routes/brand";
+import { androidAppForHost, assetLinks } from "./lib/android";
 import { hr } from "./routes/hr";
 import { importRoute } from "./routes/import";
 import { masters } from "./routes/masters";
@@ -41,8 +42,20 @@ app.get("/api/health", async (c) => {
   return c.json({ ok: true, tables: row?.tables ?? 0 });
 });
 
-// The brand for the domain the browser is on (white label), shown before sign-in.
-app.get("/api/brand", async (c) => c.json((await brandForHost(c.env.DB, c.req.header("host"))) ?? {}));
+// The brand for the domain the browser is on (white label), shown before sign-in,
+// with the Android app's download link when that domain has one.
+app.get("/api/brand", async (c) => {
+  const b = (await brandForHost(c.env.DB, c.req.header("host"))) ?? {};
+  const android = androidAppForHost(normalHost(c.req.header("host") ?? ""));
+  return c.json(android?.apk ? { ...b, apk: android.apk } : b);
+});
+
+// Tells Android that this domain's app may open it full-screen (no browser bar).
+app.get("/.well-known/assetlinks.json", (c) => {
+  const android = androidAppForHost(normalHost(c.req.header("host") ?? ""));
+  c.header("cache-control", "public, max-age=3600");
+  return c.json(android ? assetLinks(android) : []);
+});
 
 // The installable app's manifest, named after the brand of the domain it is installed from.
 app.get("/api/manifest", async (c) => {
@@ -54,6 +67,8 @@ app.get("/api/manifest", async (c) => {
     name: b?.name || "Core Insights",
     // Short brand names stay whole; long ones keep their first word.
     short_name: (b?.name || "Core Insights").length <= 15 ? b?.name || "Core Insights" : (b?.name as string).split(" ")[0],
+    // Fixed identity (same as the start URL phones already installed with).
+    id: "/?source=app",
     start_url: "/?source=app",
     scope: "/",
     display: "standalone",

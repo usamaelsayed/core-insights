@@ -9,6 +9,7 @@ const dict = {
   loginField: ["البريد الإلكتروني أو رقم الموبايل", "Email or mobile number"],
   password: ["كلمة المرور", "Password"],
   signIn: ["دخول", "Sign in"],
+  getAndroidApp: ["تحميل تطبيق أندرويد", "Get the Android app"],
   signOut: ["تسجيل الخروج", "Sign out"],
   badLogin: ["بيانات الدخول غير صحيحة", "Wrong login or password"],
   locked: ["تم إيقاف الدخول مؤقتاً بسبب محاولات كثيرة. حاول بعد ١٥ دقيقة.", "Too many attempts. Try again in 15 minutes."],

@@ -5,7 +5,11 @@ import { useI18n } from "../i18n";
 import { Logo } from "../Layout";
 import { useSession } from "../session";
 
-type Brand = { name?: string; nameAr?: string; color?: string | null; logo?: string | null };
+type Brand = { name?: string; nameAr?: string; color?: string | null; logo?: string | null; apk?: string };
+
+// Offer the Android app only on an Android phone that is not already inside the app.
+const offerAndroidApp = () =>
+  /android/i.test(navigator.userAgent) && !window.matchMedia("(display-mode: standalone)").matches && !document.referrer.startsWith("android-app://");
 
 export function AuthFrame({ children }: { children: React.ReactNode }) {
   const { t, lang, setLang } = useI18n();
@@ -24,6 +28,9 @@ export function AuthFrame({ children }: { children: React.ReactNode }) {
       <div className="auth-card">
         <div className="auth-brand">{brand.logo ? <img className="logo" src={brand.logo} alt="" /> : <Logo />}<span>{name}</span></div>
         {children}
+        {brand.apk && offerAndroidApp() && (
+          <a className="button apk-link" href={brand.apk} download>{t("getAndroidApp")}</a>
+        )}
       </div>
     </div>
   );
