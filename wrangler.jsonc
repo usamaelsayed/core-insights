@@ -4,6 +4,10 @@
   "main": "src/index.ts",
   "compatibility_date": "2025-11-01",
   "observability": { "enabled": true },
+  // Customer addresses (each also needs a row in company_domains for its brand).
+  // The workers.dev address stays on as a fallback.
+  "workers_dev": true,
+  "routes": [{ "pattern": "sys.horizonpharma-eg.com", "custom_domain": true }],
   // The React app (web/dist) is served as static files; /api/* always reaches the Worker.
   "assets": {
     "directory": "./web/dist",
