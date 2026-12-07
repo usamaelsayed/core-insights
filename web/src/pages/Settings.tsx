@@ -1,11 +1,19 @@
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { EntityForm, send, type Field } from "../components/form";
 import { Async, Badge, Card, PageHead, Table } from "../components/ui";
 import { useI18n, type Key } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi, useSession } from "../session";
 import { Branding } from "./Branding";
+import { CrmSettings } from "./Crm";
+import { PaySettings } from "./HrDesk";
+import { Organization } from "./Organization";
+import { ServiceTypes } from "./Activities";
+import { Team } from "./Team";
+
+const TABS = ["company", "users", "organization", "salesTab", "hrTab", "crmTab"] as const;
+type Tab = (typeof TABS)[number];
 
 type Category = { id: string; name: string; flow: string; pnlTreatment: string; active: number };
 
@@ -18,6 +26,9 @@ export function Settings() {
   const q = useApi<Record<string, unknown>>(`${base}/settings`);
   const [saved, setSaved] = useState(false);
   const owner = role === "owner";
+  const [params, setParams] = useSearchParams();
+  const tabs = TABS.filter((k) => k !== "users" || owner);
+  const tab: Tab = (tabs as readonly string[]).includes(params.get("tab") ?? "") ? (params.get("tab") as Tab) : "company";
 
   const company: Field[] = [
     { key: "nameAr", label: t("nameAr"), required: true },
@@ -51,21 +62,35 @@ export function Settings() {
   return (
     <>
       <PageHead title={t("settings")}>{saved && <Badge value="ok" label={t("settingsSaved")} />}</PageHead>
-      <Async q={q}>
-        {(s) => (
-          <fieldset disabled={!owner} className="plain">
-            <Card title={t("companyInfo")}>
-              <EntityForm key={`c${JSON.stringify(s)}`} fields={company} initial={s} submitLabel={t("saveChanges")} onSubmit={save} />
-            </Card>
-            <Card title={t("rules")}>
-              <EntityForm key={`r${JSON.stringify(s)}`} fields={rules} initial={s} submitLabel={t("saveChanges")} onSubmit={save} />
-            </Card>
-          </fieldset>
-        )}
-      </Async>
-      <CashCategories base={base} canEdit={role === "owner" || role === "accountant"} />
-      {owner && <Branding base={base} />}
-      {owner && <DangerZone base={base} />}
+      <div className="tabs">
+        {tabs.map((k) => (
+          <button key={k} className={tab === k ? "active" : ""} onClick={() => { setSaved(false); setParams({ tab: k }, { replace: true }); }}>{t(k)}</button>
+        ))}
+      </div>
+      {(tab === "company" || tab === "salesTab") && (
+        <Async q={q}>
+          {(s) => (
+            <fieldset disabled={!owner} className="plain">
+              {tab === "company" ? (
+                <Card title={t("companyInfo")}>
+                  <EntityForm key={`c${JSON.stringify(s)}`} fields={company} initial={s} submitLabel={t("saveChanges")} onSubmit={save} />
+                </Card>
+              ) : (
+                <Card title={t("rules")}>
+                  <EntityForm key={`r${JSON.stringify(s)}`} fields={rules} initial={s} submitLabel={t("saveChanges")} onSubmit={save} />
+                </Card>
+              )}
+            </fieldset>
+          )}
+        </Async>
+      )}
+      {tab === "company" && owner && <Branding base={base} />}
+      {tab === "company" && owner && <DangerZone base={base} />}
+      {tab === "users" && owner && <Team />}
+      {tab === "organization" && <Organization canEdit={owner || role === "accountant"} />}
+      {tab === "salesTab" && <CashCategories base={base} canEdit={role === "owner" || role === "accountant"} />}
+      {tab === "hrTab" && <PaySettings canEdit={owner} />}
+      {tab === "crmTab" && (owner ? <><CrmSettings /><ServiceTypes /></> : <ServiceTypes />)}
     </>
   );
 }

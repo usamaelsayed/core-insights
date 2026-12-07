@@ -18,6 +18,7 @@ type Me = {
   employee: { id: string; name: string; code: string } | null;
   balance?: { year: number; due: number; used: number; left: number; pending: number };
   leaves?: Leave[]; claims?: Claim[]; advances?: Advance[]; payslips?: Slip[]; allowancePayDay?: number;
+  leaveRules?: { annualNoticeDays: number; emergencyMaxRequest: number; emergencyPerYear: number; emergencyBackDays: number };
 };
 
 /** One payslip, line by line. Shared with the payroll screen. */
@@ -62,11 +63,13 @@ export function MyRequests() {
     key: "x", label: "", render: (r) => (r.status === "pending" ? <button className="small" onClick={() => withdraw(kind, r.id)}>{t("withdraw")}</button> : null),
   });
 
+  const r = me.data?.leaveRules;
+  const leaveHint = r ? t("leaveRulesHint").replace("{n}", String(r.annualNoticeDays)).replace("{m}", String(r.emergencyMaxRequest)).replace("{y}", String(r.emergencyPerYear)) : undefined;
   const forms: Record<typeof tab, { fields: Field[]; path: string }> = {
     leave: {
       path: "leave",
       fields: [
-        { key: "type", label: t("type"), type: "select", required: true, options: ["annual", "sick", "unpaid", "other_paid"].map((v) => ({ value: v, label: t(v as Key) })) },
+        { key: "type", label: t("type"), type: "select", required: true, options: ["annual", "emergency", "sick", "unpaid", "other_paid"].map((v) => ({ value: v, label: t(v as Key) })), hint: leaveHint },
         { key: "fromDate", label: t("fromDate"), type: "date", required: true },
         { key: "toDate", label: t("toDate"), type: "date", required: true },
         { key: "note", label: t("note"), type: "textarea", wide: true },

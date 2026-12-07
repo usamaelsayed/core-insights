@@ -8,7 +8,8 @@ import { MyRequests } from "./pages/MyRequests";
 import { Approvals } from "./pages/Approvals";
 import { HrDesk } from "./pages/HrDesk";
 import { MyNumbers } from "./pages/MyNumbers";
-import { CrmPlan, CrmSettings, CrmTeam, CrmToday, Doctors } from "./pages/Crm";
+import { CrmPlan, CrmTeam, CrmToday, Doctors } from "./pages/Crm";
+import { Activities } from "./pages/Activities";
 import { Payroll, PayrollRun } from "./pages/Payroll";
 import { Ar } from "./pages/Ar";
 import { Companies } from "./pages/Companies";
@@ -23,7 +24,6 @@ import { Login } from "./pages/Login";
 import { NewInvoice } from "./pages/NewInvoice";
 import { NewReceipt } from "./pages/NewReceipt";
 import { Receipts } from "./pages/Receipts";
-import { Team } from "./pages/Team";
 import { CustomerForm } from "./pages/CustomerForm";
 import { CashBook, Cheques, Suppliers } from "./pages/Money";
 import { Finance } from "./pages/Finance";
@@ -74,7 +74,6 @@ createRoot(document.getElementById("root")!).render(
               <Route path="employees" element={<Employees />} />
               <Route path="org-chart" element={<OrgChart />} />
               <Route path="settings" element={<Settings />} />
-              <Route path="team" element={<Team />} />
               <Route path="my-requests" element={<MyRequests />} />
               <Route path="approvals" element={<Approvals />} />
               <Route path="hr-desk" element={<HrDesk />} />
@@ -86,7 +85,10 @@ createRoot(document.getElementById("root")!).render(
               <Route path="crm-plan/:planId" element={<CrmPlan />} />
               <Route path="doctors" element={<Doctors />} />
               <Route path="crm-team" element={<CrmTeam />} />
-              <Route path="crm-settings" element={<CrmSettings />} />
+              <Route path="crm-settings" element={<Navigate to="../settings?tab=crmTab" replace />} />
+              <Route path="team" element={<Navigate to="../settings?tab=users" replace />} />
+              <Route path="crm-activities" element={<Activities />} />
+              <Route path="crm-activities/:activityId" element={<Activities />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

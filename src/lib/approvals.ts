@@ -13,7 +13,9 @@ export type ApprovalRow = {
   approver_employee_id: string | null;
 };
 
-type Handler = (db: D1Database, req: ApprovalRow, decision: "approved" | "rejected") => D1PreparedStatement[];
+export type DecideContext = { note: string | null; userId: string; at: string };
+/** May look things up first (a multi-step chain opens its next step), then returns statements for the decision batch. */
+type Handler = (db: D1Database, req: ApprovalRow, decision: "approved" | "rejected", ctx: DecideContext) => D1PreparedStatement[] | Promise<D1PreparedStatement[]>;
 
 /** What each kind does when decided, run in the same batch as the decision. Filled by the NAS modules. */
 export const HANDLERS: Record<string, Handler> = {};

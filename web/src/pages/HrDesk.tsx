@@ -35,19 +35,18 @@ const thisMonth = () => today().slice(0, 7);
 export function HrDesk() {
   const { t } = useI18n();
   const company = useCompany();
-  const [tab, setTab] = useState<"requests" | "penalties" | "payData" | "paySettings">("requests");
+  const [tab, setTab] = useState<"requests" | "penalties" | "payData">("requests");
   return (
     <>
       <PageHead title={t("hrDesk")} />
       <div className="tabs">
-        {(["requests", "penalties", "payData", "paySettings"] as const).map((k) => (
+        {(["requests", "penalties", "payData"] as const).map((k) => (
           <button key={k} className={tab === k ? "active" : ""} onClick={() => setTab(k)}>{t(k)}</button>
         ))}
       </div>
       {tab === "requests" && <Requests />}
       {tab === "penalties" && <Penalties />}
       {tab === "payData" && <PayData />}
-      {tab === "paySettings" && <PaySettings canEdit={company.role === "owner"} />}
     </>
   );
 }
@@ -254,7 +253,7 @@ function PayData() {
   );
 }
 
-function PaySettings({ canEdit }: { canEdit: boolean }) {
+export function PaySettings({ canEdit }: { canEdit: boolean }) {
   const { t } = useI18n();
   const { companyId } = useParams();
   const res = useApi<Settings>(`/c/${companyId}/nas/settings`);
@@ -268,6 +267,7 @@ function PaySettings({ canEdit }: { canEdit: boolean }) {
           ...c,
           validFrom: today().slice(0, 8) + "01",
           alFirstYear: c.annualLeave.firstYear, alNormal: c.annualLeave.normal, alSenior: c.annualLeave.senior,
+          ...Object.fromEntries(Object.entries(c.leaveRules ?? {}).map(([k, x]) => [`lr_${k}`, x])),
           taxBrackets: (c.taxBrackets as [number | null, number][]).map(([lim, bp]) => `${lim == null ? "*" : lim / 100} ${bp / 100}`).join("\n"),
           holidays: (c.holidays as string[]).join("\n"),
           ...Object.fromEntries(DAYS.map((k, i) => [`wd_${k}`, (c.weekend as number[]).includes(i)])),
@@ -288,6 +288,10 @@ function PaySettings({ canEdit }: { canEdit: boolean }) {
           { key: "alFirstYear", label: t("alFirstYear"), type: "int", required: true },
           { key: "alNormal", label: t("alNormal"), type: "int", required: true },
           { key: "alSenior", label: t("alSenior"), type: "int", required: true },
+          { key: "lr_annualNoticeDays", label: t("lrAnnualNoticeDays"), type: "int", required: true },
+          { key: "lr_emergencyMaxRequest", label: t("lrEmergencyMaxRequest"), type: "int", required: true },
+          { key: "lr_emergencyPerYear", label: t("lrEmergencyPerYear"), type: "int", required: true },
+          { key: "lr_emergencyBackDays", label: t("lrEmergencyBackDays"), type: "int", required: true },
           { key: "penaltyMaxDaysMonth", label: t("penaltyMaxDaysMonth"), type: "int", required: true },
           { key: "incentiveRateBp", label: `${t("incentiveRateBp")} %`, type: "pct", required: true },
           { key: "incentiveMinAchievementBp", label: `${t("incentiveMinAchievementBp")} %`, type: "pct", required: true },
@@ -325,6 +329,7 @@ function PaySettings({ canEdit }: { canEdit: boolean }) {
                       weekend: DAYS.map((k, i) => (all[`wd_${k}`] ? i : -1)).filter((i) => i >= 0),
                       holidays: String(all.holidays ?? "").split(/\s+/).filter(Boolean),
                       annualLeave: { firstYear: all.alFirstYear, normal: all.alNormal, senior: all.alSenior, seniorYears: c.annualLeave.seniorYears, seniorAge: c.annualLeave.seniorAge },
+                      leaveRules: { annualNoticeDays: all.lr_annualNoticeDays, emergencyMaxRequest: all.lr_emergencyMaxRequest, emergencyPerYear: all.lr_emergencyPerYear, emergencyBackDays: all.lr_emergencyBackDays },
                       categories: { salaries: all.cat_salaries, fieldSalaries: all.cat_fieldSalaries, allowances: all.cat_allowances, advances: all.cat_advances },
                     };
                     await api(`/c/${companyId}/nas/settings`, { method: "POST", body });

@@ -4,18 +4,17 @@ import { ApiError } from "../api";
 import { EntityForm, send, useFieldError, type Field } from "../components/form";
 import { Async, Badge, Card, PageHead, Table } from "../components/ui";
 import { date as fmtDate, n, today } from "../format";
-import { useI18n, type Key } from "../i18n";
-
-const LEVELS = ["medical_rep", "senior_rep", "supervisor", "district_manager", "area_manager", "sales_manager", "bu_head"];
+import { useI18n } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi } from "../session";
 
 export type Employee = {
-  id: string; code: string; fullName: string; jobTitle: string | null; level: string | null; departmentId: string | null; department: string | null;
+  id: string; code: string; fullName: string; jobTitle: string | null; positionId: string | null; position: string | null; positionRank: number | null; departmentId: string | null; department: string | null;
   managerId: string | null; manager: string | null; phone: string | null; email: string | null; hireDate: string | null;
   status: "active" | "left"; leftDate: string | null; userId: string | null; login: string | null; repId: string | null; repCode: string | null; reports: number;
 };
-type Department = { id: string; name: string; parentId: string | null; active: number; headcount: number };
+export type Department = { id: string; name: string; parentId: string | null; active: number; headcount: number };
+export type Position = { id: string; name: string; rank: number; active: number; departmentId: string; department: string; headcount: number };
 type Member = { userId: string; fullName: string; active: number };
 
 const useCanManage = () => {
@@ -33,15 +32,16 @@ export function Employees() {
   const canEdit = useCanManage();
   const emps = useApi<Employee[]>(`${base}/employees`);
   const depts = useApi<Department[]>(`${base}/departments`);
+  const positions = useApi<Position[]>(`${base}/positions`);
   const members = useApi<Member[]>(role === "owner" ? `${base}/members` : null);
   const [form, setForm] = useState<"new" | Employee | null>(null);
-  const [deptForm, setDeptForm] = useState<"new" | Department | null>(null);
   const [leaving, setLeaving] = useState<{ emp: Employee; date: string; err: string } | null>(null);
   const [showLeft, setShowLeft] = useState(false);
-  const reload = () => { emps.reload(); depts.reload(); setForm(null); setDeptForm(null); setLeaving(null); };
+  const reload = () => { emps.reload(); setForm(null); setLeaving(null); };
 
   const all = emps.data ?? [];
   const editing = form && typeof form === "object" ? form : null;
+  const posOpts = (positions.data ?? []).filter((x) => x.active || x.id === editing?.positionId).map((x) => ({ value: x.id, label: `${x.department} · ${x.name}` }));
   const deptOpts = (depts.data ?? []).filter((d) => d.active || d.id === editing?.departmentId).map((d) => ({ value: d.id, label: d.name }));
   const managerOpts = all.filter((e) => e.status === "active" && e.id !== editing?.id).map((e) => ({ value: e.id, label: e.jobTitle ? `${e.fullName} · ${e.jobTitle}` : e.fullName }));
   const linkedUsers = new Set(all.filter((e) => e.userId && e.id !== editing?.id).map((e) => e.userId));
@@ -49,20 +49,15 @@ export function Employees() {
 
   const fields: Field[] = [
     { key: "fullName", label: t("name"), required: true, wide: true },
-    { key: "level", label: t("jobLevel"), type: "select", options: LEVELS.map((l) => ({ value: l, label: t(`lvl_${l}` as Key) })) },
+    { key: "positionId", label: t("position"), type: "select", options: posOpts, hint: t("positionHint") },
     { key: "jobTitle", label: t("jobTitle") },
     { key: "code", label: t("code"), hint: form === "new" ? t("codeAuto") : undefined },
-    { key: "departmentId", label: t("department"), type: "select", options: deptOpts },
+    { key: "departmentId", label: t("department"), type: "select", options: deptOpts, hint: t("departmentFromPosition") },
     { key: "managerId", label: t("manager"), type: "select", options: managerOpts },
     { key: "phone", label: t("phone"), dir: "ltr" },
     { key: "email", label: t("email"), dir: "ltr" },
     { key: "hireDate", label: t("hiringDate"), type: "date" },
     ...(role === "owner" ? [{ key: "userId", label: t("linkedLogin"), type: "select" as const, options: loginOpts }] : []),
-  ];
-  const deptFields: Field[] = [
-    { key: "name", label: t("name"), required: true, wide: true },
-    { key: "parentId", label: t("parentDepartment"), type: "select", options: (depts.data ?? []).filter((d) => d.active && (typeof deptForm !== "object" || d.id !== deptForm?.id)).map((d) => ({ value: d.id, label: d.name })) },
-    ...(deptForm && typeof deptForm === "object" ? [{ key: "active", label: t("active"), type: "checkbox" as const }] : []),
   ];
 
   async function markLeft() {
@@ -81,7 +76,6 @@ export function Employees() {
     <>
       <PageHead title={t("employees")}>
         <label className="check"><input type="checkbox" checked={showLeft} onChange={(e) => setShowLeft(e.target.checked)} /> {t("left")}</label>
-        {canEdit && !form && <button onClick={() => setDeptForm("new")}>{t("newDepartment")}</button>}
         {canEdit && !form && <button className="primary" onClick={() => setForm("new")}>{t("newEmployee")}</button>}
       </PageHead>
 
@@ -110,21 +104,13 @@ export function Employees() {
         </Card>
       )}
 
-      {deptForm && (
-        <Card title={typeof deptForm === "object" ? `${t("edit")}: ${deptForm.name}` : t("newDepartment")}>
-          <EntityForm key={typeof deptForm === "object" ? deptForm.id : "new"} fields={deptFields} initial={typeof deptForm === "object" ? deptForm : undefined}
-            submitLabel={typeof deptForm === "object" ? t("saveChanges") : t("create")} onCancel={() => setDeptForm(null)}
-            onSubmit={async (v) => { if (typeof deptForm === "object") await send(`${base}/departments/${deptForm.id}`, "PATCH", v); else await send(`${base}/departments`, "POST", v); reload(); }} />
-        </Card>
-      )}
-
       <Card>
         <Async q={emps}>
           {() => (
             <Table rows={rows} onRow={canEdit ? (e) => { setLeaving(null); setForm(e); } : undefined} cols={[
               { key: "code", label: t("code"), className: "muted" },
               { key: "fullName", label: t("name"), className: "strong", render: (e) => <>{e.fullName}{e.repCode && <span className="tag">{t("repRecord")} {e.repCode}</span>}</> },
-              { key: "level", label: t("jobLevel"), value: (e) => (e.level ? LEVELS.indexOf(e.level) : -1), render: (e) => (e.level ? t(`lvl_${e.level}` as Key) : "") },
+              { key: "position", label: t("position"), value: (e) => e.positionRank ?? -1, render: (e) => e.position ?? "" },
               { key: "jobTitle", label: t("jobTitle"), render: (e) => e.jobTitle ?? "" },
               { key: "department", label: t("department"), render: (e) => e.department ?? "" },
               { key: "manager", label: t("manager"), render: (e) => e.manager ?? <span className="muted">—</span> },
@@ -137,18 +123,6 @@ export function Employees() {
         </Async>
       </Card>
 
-      <Card title={t("departments")}>
-        <Async q={depts}>
-          {(ds) => (
-            <Table rows={ds} onRow={canEdit ? (d) => { setForm(null); setDeptForm(d); } : undefined} cols={[
-              { key: "name", label: t("name"), className: "strong" },
-              { key: "parent", label: t("parentDepartment"), render: (d) => ds.find((x) => x.id === d.parentId)?.name ?? "" },
-              { key: "headcount", label: t("headcount"), num: true, render: (d) => n(d.headcount) },
-              { key: "active", label: t("status"), render: (d) => <Badge value={d.active ? "active" : "inactive"} /> },
-            ]} />
-          )}
-        </Async>
-      </Card>
     </>
   );
 }
@@ -211,7 +185,7 @@ function PersonBox({ e }: { e: Node }) {
   return (
     <div className="org-box">
       <div className="org-name">{e.fullName}</div>
-      <div className="org-sub">{[e.level ? t(`lvl_${e.level}` as Key) : null, e.jobTitle, e.department].filter(Boolean).join(" · ") || (e.repCode ? `${t("repRecord")} ${e.repCode}` : "")}</div>
+      <div className="org-sub">{[e.position, e.jobTitle, e.department].filter(Boolean).join(" · ") || (e.repCode ? `${t("repRecord")} ${e.repCode}` : "")}</div>
       {e.children.length > 0 && <div className="org-count">{n(e.children.length)} {t("directReports")}</div>}
     </div>
   );

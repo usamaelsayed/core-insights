@@ -7,6 +7,7 @@ import { date as fmtDate, n } from "../format";
 import { useI18n, type Key } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi } from "../session";
+import { DoctorActivities } from "./Activities";
 import { cacheGet, cachePut, dropQueued, enqueue, flush, isNetworkError, queued, type QueuedVisit } from "../offline";
 
 // ───────────────────────── shared bits ─────────────────────────
@@ -582,6 +583,7 @@ function DoctorCard({ id, onBack }: { id: string; onBack: () => void }) {
           <Card title={t("visitsHistory")}>
             <VisitTable rows={visits} showEmployee />
           </Card>
+          <DoctorActivities doctorId={id} />
         </>
       )}
     </Async>

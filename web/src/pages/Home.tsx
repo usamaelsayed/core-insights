@@ -2,8 +2,8 @@ import { Link, useParams } from "react-router-dom";
 import { qs } from "../api";
 import { Async, Card, Kpi } from "../components/ui";
 import { date as fmtDate, egp, n, today } from "../format";
-import { roleKey, useI18n, type Key } from "../i18n";
-import { useCompany } from "../Layout";
+import { roleKey, useI18n } from "../i18n";
+import { useCompany, visibleApps } from "../Layout";
 import { useApi, useSession } from "../session";
 
 type Dash = {
@@ -11,13 +11,6 @@ type Dash = {
   alerts: { expiring: unknown[]; lowStock: unknown[] };
 };
 type Approval = { id: string; kind: string; summary: string; amount: number | null; createdAt: string; requester: string | null };
-
-/** The apps of the platform. Only finished ones open; the rest show as coming. */
-const APPS: { key: Key; sub: Key; to: string | null; icon: string }[] = [
-  { key: "appErp", sub: "appErpSub", to: "dashboard", icon: "M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8" },
-  { key: "appNas", sub: "appNasSub", to: "my-requests", icon: "M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM4 21a8 8 0 0 1 16 0" },
-  { key: "appCrm", sub: "appCrmSub", to: "crm-today", icon: "M4 4v6a6 6 0 0 0 12 0V4M10 16v2a4 4 0 0 0 8 0v-3M18 15a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" },
-];
 
 /** Landing page after login: the apps, this month's numbers in the member's reach, and what waits for them. */
 export function Home() {
@@ -45,20 +38,14 @@ export function Home() {
         </div>
       </div>
 
-      <div className="app-tiles">
-        {APPS.map((a) => {
-          const body = (
-            <>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d={a.icon} /></svg>
-              <div className="app-name">{t(a.key)}</div>
-              <div className="app-sub">{a.to ? t(a.sub) : t("comingSoon")}</div>
-            </>
-          );
-          const to = isRep && a.key === "appErp" ? "my-numbers" : a.to;
-          return to
-            ? <Link key={a.key} to={`../${to}`} className="app-tile">{body}</Link>
-            : <div key={a.key} className="app-tile soon" aria-disabled="true">{body}</div>;
-        })}
+      <div className="app-tiles big">
+        {visibleApps(company.role, !!scope.data?.limited).map(({ app: a, first }) => (
+          <Link key={a.id} to={`../${first}`} className="app-tile">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={a.icon} /></svg>
+            <div className="app-name">{t(a.key)}</div>
+            <div className="app-sub">{t(a.sub)}</div>
+          </Link>
+        ))}
       </div>
 
       <div className="home-grid">

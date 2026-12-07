@@ -15,6 +15,8 @@ export type PaySettings = {
   weekend: number[];         // 0 = Sunday … 6 = Saturday
   holidays: string[];        // official holidays (YYYY-MM-DD), not counted as leave days
   annualLeave: { firstYear: number; normal: number; senior: number; seniorYears: number; seniorAge: number };
+  // Notice for annual leave; emergency (casual) leave: per request, per year, how far back it may be recorded.
+  leaveRules: { annualNoticeDays: number; emergencyMaxRequest: number; emergencyPerYear: number; emergencyBackDays: number };
   penaltyMaxDaysMonth: number;
   incentiveRateBp: number;   // share of the rep's monthly collections
   incentiveMinAchievementBp: number; // with a target set: nothing below this achievement
@@ -43,6 +45,8 @@ export const DEFAULTS: PaySettings = {
   weekend: [4, 5],
   holidays: [],
   annualLeave: { firstYear: 15, normal: 21, senior: 30, seniorYears: 10, seniorAge: 50 },
+  // Egyptian Labour Law: casual leave up to 6 days a year, 2 at a time, out of the annual balance.
+  leaveRules: { annualNoticeDays: 2, emergencyMaxRequest: 2, emergencyPerYear: 6, emergencyBackDays: 7 },
   penaltyMaxDaysMonth: 5,
   incentiveRateBp: 100,
   incentiveMinAchievementBp: 0,
@@ -62,6 +66,7 @@ export async function settingsOn(db: D1Database, co: string, date: string): Prom
     ...DEFAULTS,
     ...stored,
     annualLeave: { ...DEFAULTS.annualLeave, ...(stored.annualLeave ?? {}) },
+    leaveRules: { ...DEFAULTS.leaveRules, ...(stored.leaveRules ?? {}) },
     categories: { ...DEFAULTS.categories, ...(stored.categories ?? {}) },
     validFrom: row?.valid_from ?? null,
   };
@@ -116,6 +121,9 @@ export function cleanSettings(b: any): { value?: PaySettings; errors: Record<str
   const al = b?.annualLeave ?? {};
   const alInt = (k: string) => (Number.isInteger(al[k]) && al[k] >= 0 && al[k] <= 100 ? al[k] : ((e[`annualLeave.${k}`] = "invalid_number"), 0));
   v.annualLeave = { firstYear: alInt("firstYear"), normal: alInt("normal"), senior: alInt("senior"), seniorYears: alInt("seniorYears"), seniorAge: alInt("seniorAge") };
+  const lr = b?.leaveRules ?? DEFAULTS.leaveRules;
+  const lrInt = (k: string, max: number) => (Number.isInteger(lr[k]) && lr[k] >= 0 && lr[k] <= max ? lr[k] : ((e[`leaveRules.${k}`] = "invalid_number"), 0));
+  v.leaveRules = { annualNoticeDays: lrInt("annualNoticeDays", 60), emergencyMaxRequest: lrInt("emergencyMaxRequest", 30), emergencyPerYear: lrInt("emergencyPerYear", 60), emergencyBackDays: lrInt("emergencyBackDays", 60) };
   const cat = b?.categories ?? {};
   const catId = (k: string) => (cat[k] == null || cat[k] === "" ? null : typeof cat[k] === "string" && /^[0-9a-f-]{36}$/.test(cat[k]) ? cat[k] : ((e[`categories.${k}`] = "invalid"), null));
   v.categories = { salaries: catId("salaries"), fieldSalaries: catId("fieldSalaries"), allowances: catId("allowances"), advances: catId("advances") };
@@ -165,6 +173,9 @@ export function annualEntitlement(emp: { hire_date: string | null; birth_date: s
   return service >= 1 ? r.normal : r.firstYear;
 }
 
+/** Leave types taken out of the annual balance (emergency = casual leave, by law part of it). */
+export const FROM_BALANCE = new Set(["annual", "emergency"]);
+
 export type LeaveRow = { id: string; type: string; from_date: string; to_date: string; days: number; status: string };
 
 /**
@@ -179,14 +190,14 @@ export function leaveBalance(
 ) {
   const due = annualEntitlement(emp, year, s) + (emp.leave_adjust ?? 0);
   const days = leaves
-    .filter((l) => l.type === "annual" && l.status === "approved")
+    .filter((l) => FROM_BALANCE.has(l.type) && l.status === "approved")
     .flatMap((l) => workingDays(l.from_date, l.to_date, s))
     .filter((d) => d.startsWith(`${year}-`))
     .sort();
   const paid = days.slice(0, Math.max(0, Math.floor(due)));
   const over = days.slice(paid.length);
   const pending = leaves
-    .filter((l) => l.type === "annual" && l.status === "pending" && l.from_date.startsWith(`${year}-`))
+    .filter((l) => FROM_BALANCE.has(l.type) && l.status === "pending" && l.from_date.startsWith(`${year}-`))
     .reduce((a, l) => a + l.days, 0);
   return { due, used: days.length, left: due - days.length, pending, overDays: over };
 }

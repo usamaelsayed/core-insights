@@ -22,13 +22,15 @@ const owner = requireRole("owner");
 const invalid = (c: C, fields: Record<string, string>) => c.json({ error: "invalid", fields }, 400);
 /** The value of a check already known to pass. */
 const val = (r: { ok: boolean }) => (r as unknown as { value: unknown }).value;
-const today = () => new Date().toISOString().slice(0, 10);
+/** Today in Cairo (the leave rules count from the local date, not UTC). */
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
+const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const isAdmin = (c: C) => c.get("role") === "owner" || c.get("role") === "accountant";
 const audit = (c: C, entity: string, entityId: string, action: string, after?: unknown, before?: unknown) =>
   auditStmt(c.env.DB, { companyId: c.get("companyId"), userId: c.get("user").id, entity, entityId, action, after, before });
 
-const LEAVE_TYPES = ["annual", "sick", "unpaid", "other_paid"] as const;
-const LEAVE_AR: Record<string, string> = { annual: "إجازة اعتيادية", sick: "إجازة مرضية", unpaid: "إجازة بدون أجر", other_paid: "إجازة بأجر" };
+const LEAVE_TYPES = ["annual", "emergency", "sick", "unpaid", "other_paid"] as const;
+const LEAVE_AR: Record<string, string> = { annual: "إجازة اعتيادية", emergency: "إجازة عارضة", sick: "إجازة مرضية", unpaid: "إجازة بدون أجر", other_paid: "إجازة بأجر" };
 const CLAIM_KINDS = ["transport", "phone", "car", "meals", "other"] as const;
 const CLAIM_AR: Record<string, string> = { transport: "انتقالات", phone: "تليفون", car: "سيارة", meals: "وجبات", other: "أخرى" };
 const egp = (p: number) => (p / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
@@ -111,6 +113,7 @@ nas.get("/nas/me", async (c) => {
     advances: advances.results,
     payslips: slips.results,
     allowancePayDay: s.allowancePayDay,
+    leaveRules: s.leaveRules,
   });
 });
 
@@ -149,14 +152,28 @@ nas.post("/nas/leave", async (c) => {
   if (!days) return invalid(c, { toDate: "no_working_days" });
   const leaves = await leavesOf(db, co, emp.id);
   if (leaves.some((l) => (l.status === "pending" || l.status === "approved") && l.from_date <= t && l.to_date >= f)) return invalid(c, { fromDate: "overlaps" });
+  // Notice and emergency limits. HR recording a leave after the fact is not held to them.
+  const r = s.leaveRules;
+  if (!isAdmin(c)) {
+    if (ty === "annual" && f < addDays(today(), r.annualNoticeDays)) return invalid(c, { fromDate: "leave_notice" });
+    if (ty === "emergency" && f < addDays(today(), -r.emergencyBackDays)) return invalid(c, { fromDate: "too_far_back" });
+  }
+  if (ty === "emergency") {
+    if (days > r.emergencyMaxRequest) return invalid(c, { toDate: "emergency_max_request" });
+    const usedThisYear = leaves
+      .filter((l) => l.type === "emergency" && (l.status === "pending" || l.status === "approved") && l.from_date.startsWith(f.slice(0, 4)))
+      .reduce((a, l) => a + l.days, 0);
+    if (usedThisYear + days > r.emergencyPerYear) return invalid(c, { toDate: "emergency_per_year" });
+  }
   const note = str(body?.note, 300);
   const facts = await empLeaveFacts(db, co, emp.id);
   const bal = leaveBalance(facts!, leaves, Number(f.slice(0, 4)), s);
-  const overBalance = ty === "annual" ? Math.max(0, days - Math.max(0, bal.left - bal.pending)) : 0;
+  const fromBalance = ty === "annual" || ty === "emergency";
+  const overBalance = fromBalance ? Math.max(0, days - Math.max(0, bal.left - bal.pending)) : 0;
 
   const id = crypto.randomUUID();
   const summary = `${LEAVE_AR[ty as string]} · ${days} يوم · ${f} → ${t}` +
-    (ty === "annual" ? ` · الرصيد ${bal.left - bal.pending}${overBalance ? ` · ${overBalance} يوم بخصم` : ""}` : "");
+    (fromBalance ? ` · الرصيد ${bal.left - bal.pending}${overBalance ? ` · ${overBalance} يوم بخصم` : ""}` : "");
   const ap = await openApproval(db, { companyId: co, kind: "leave", entityId: id, summary, requesterEmployeeId: emp.id, requestedBy: c.get("user").id });
   const row = { id, company_id: co, employee_id: emp.id, type: ty, from_date: f, to_date: t, days, note, created_by: c.get("user").id };
   await db.batch([

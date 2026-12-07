@@ -9,78 +9,108 @@ const STAFF = ["owner", "accountant", "sales_manager", "warehouse", "viewer"];
 const FIN = ["owner", "accountant", "sales_manager", "viewer"];
 
 type NavItem = { to: string; key: Key; icon: string; roles?: string[] };
+type NavGroup = { group?: Key; items: NavItem[] };
+export type AppId = "erp" | "hr" | "crm" | "settings";
+export type AppDef = { id: AppId; key: Key; sub: Key; icon: string; roles?: string[]; groups: NavGroup[] };
 
 /** A medical rep sees only visits, HR requests and read-only numbers for their area. */
-export const REP_PAGES = new Set(["home", "my-numbers", "crm-today", "crm-plan", "doctors", "my-requests", "approvals"]);
-const NAV: { group?: Key; items: NavItem[] }[] = [
-  { items: [
-    { to: "home", key: "home", icon: "M3 11l9-8 9 8M5 9v12h14V9M10 21v-6h4v6" },
-    { to: "dashboard", key: "dashboard", icon: "M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z" },
-    { to: "my-numbers", key: "myNumbers", icon: "M4 20V10m6 10V4m6 16v-7m6 7V8", roles: ["rep"] },
-  ] },
+export const REP_PAGES = new Set(["home", "my-numbers", "crm-today", "crm-plan", "doctors", "crm-activities", "my-requests", "approvals"]);
+
+const ICON = {
+  home: "M3 11l9-8 9 8M5 9v12h14V9M10 21v-6h4v6",
+  approvals: "M20 6L9 17l-5-5",
+  apps: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+};
+
+/** The platform's apps. Each has its own menu; approvals are shared by all of them. */
+export const APPS: AppDef[] = [
   {
-    group: "navSales",
-    items: [
-      { to: "customers", key: "customers", icon: "M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM4 21a8 8 0 0 1 16 0" },
-      { to: "invoices", key: "invoices", icon: "M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8" },
-      { to: "receipts", key: "receipts", icon: "M3 6h18v12H3zM3 10h18M7 15h4" },
-      { to: "returns", key: "returns", icon: "M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3" },
-      { to: "ar", key: "ar", icon: "M4 20V10m6 10V4m6 16v-7m6 7V8" },
+    id: "erp", key: "appErp", sub: "appErpSub", icon: "M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8",
+    groups: [
+      { items: [
+        { to: "dashboard", key: "dashboard", icon: "M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z" },
+        { to: "my-numbers", key: "myNumbers", icon: "M4 20V10m6 10V4m6 16v-7m6 7V8", roles: ["rep"] },
+      ] },
+      { group: "navSales", items: [
+        { to: "customers", key: "customers", icon: "M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM4 21a8 8 0 0 1 16 0" },
+        { to: "invoices", key: "invoices", icon: "M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8" },
+        { to: "receipts", key: "receipts", icon: "M3 6h18v12H3zM3 10h18M7 15h4" },
+        { to: "returns", key: "returns", icon: "M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3" },
+        { to: "ar", key: "ar", icon: "M4 20V10m6 10V4m6 16v-7m6 7V8" },
+        { to: "sales-map", key: "salesMap", icon: "M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14m6-12v14", roles: STAFF },
+      ] },
+      { group: "navStock", items: [
+        { to: "inventory", key: "inventory", icon: "M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8" },
+        { to: "products", key: "products", icon: "M4 7h16M4 12h16M4 17h10" },
+        { to: "stock-in", key: "stockIn", icon: "M12 3v12m-5-5l5 5 5-5M4 21h16", roles: STAFF },
+        { to: "adjustments", key: "adjustments", icon: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4", roles: STAFF },
+      ] },
+      { group: "navMoney", items: [
+        { to: "cash-book", key: "cashBook", icon: "M2 7h20v12H2zM16 13h2M2 11h20", roles: FIN },
+        { to: "cheques", key: "cheques", icon: "M3 7h18v10H3zM6 13h6M15 13h3", roles: FIN },
+        { to: "suppliers", key: "suppliers", icon: "M3 21V8l6-4v17M9 21h12V10l-6-3", roles: FIN },
+        { to: "pnl", key: "incomeExpenses", icon: "M3 3v18h18M7 15l4-4 3 3 6-7", roles: FIN },
+      ] },
     ],
   },
   {
-    group: "navStock",
-    items: [
-      { to: "inventory", key: "inventory", icon: "M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8" },
-      { to: "products", key: "products", icon: "M4 7h16M4 12h16M4 17h10" },
-      { to: "stock-in", key: "stockIn", icon: "M12 3v12m-5-5l5 5 5-5M4 21h16", roles: STAFF },
-      { to: "adjustments", key: "adjustments", icon: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4", roles: STAFF },
+    id: "hr", key: "appNas", sub: "appNasSub", icon: "M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM4 21a8 8 0 0 1 16 0",
+    groups: [
+      { items: [
+        { to: "my-requests", key: "myRequests", icon: "M9 5h6M9 3h6v4H9zM5 5h2v16h10V5h2M9 12h6M9 16h4" },
+        { to: "hr-desk", key: "hrDesk", icon: "M3 7h18v13H3zM8 7V4h8v3M3 13h18", roles: ["owner", "accountant"] },
+        { to: "payroll", key: "payroll", icon: "M2 6h20v12H2zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 12h0M18 12h0", roles: ["owner", "accountant"] },
+      ] },
+      { group: "navPeople", items: [
+        { to: "employees", key: "employees", icon: "M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM4 21a8 8 0 0 1 16 0M19 8v6M22 11h-6", roles: STAFF },
+        { to: "org-chart", key: "orgChart", icon: "M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4M6 16v-4h12v4", roles: STAFF },
+      ] },
     ],
   },
   {
-    group: "navMoney",
-    items: [
-      { to: "cash-book", key: "cashBook", icon: "M2 7h20v12H2zM16 13h2M2 11h20", roles: FIN },
-      { to: "cheques", key: "cheques", icon: "M3 7h18v10H3zM6 13h6M15 13h3", roles: FIN },
-      { to: "suppliers", key: "suppliers", icon: "M3 21V8l6-4v17M9 21h12V10l-6-3", roles: FIN },
-      { to: "pnl", key: "incomeExpenses", icon: "M3 3v18h18M7 15l4-4 3 3 6-7", roles: FIN },
+    id: "crm", key: "appCrm", sub: "appCrmSub", icon: "M4 4v6a6 6 0 0 0 12 0V4M10 16v2a4 4 0 0 0 8 0v-3M18 15a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
+    groups: [
+      { items: [
+        { to: "crm-today", key: "crmToday", icon: "M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12zM12 11a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" },
+        { to: "crm-plan", key: "crmPlan", icon: "M4 5h16v16H4zM4 10h16M9 3v4M15 3v4" },
+        { to: "doctors", key: "doctors", icon: "M4 4v6a6 6 0 0 0 12 0V4M10 16v2a4 4 0 0 0 8 0v-3M18 15a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" },
+        { to: "crm-activities", key: "activities", icon: "M20 12V8H4v4M2 12h20v8H2zM12 8v12M12 8c-2-4-6-4-6-1s6 1 6 1zm0 0c2-4 6-4 6-1s-6 1-6 1z" },
+        { to: "crm-team", key: "crmTeam", icon: "M3 3v18h18M7 15l4-4 3 3 6-7", roles: ["owner", "sales_manager", "accountant", "viewer"] },
+      ] },
     ],
   },
   {
-    group: "navPeople",
-    items: [
-      { to: "employees", key: "employees", icon: "M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM4 21a8 8 0 0 1 16 0M19 8v6M22 11h-6", roles: STAFF },
-      { to: "org-chart", key: "orgChart", icon: "M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4M6 16v-4h12v4", roles: STAFF },
-    ],
-  },
-  {
-    group: "navNas",
-    items: [
-      { to: "my-requests", key: "myRequests", icon: "M9 5h6M9 3h6v4H9zM5 5h2v16h10V5h2M9 12h6M9 16h4" },
-      { to: "approvals", key: "approvalsPage", icon: "M20 6L9 17l-5-5" },
-      { to: "hr-desk", key: "hrDesk", icon: "M3 7h18v13H3zM8 7V4h8v3M3 13h18", roles: ["owner", "accountant"] },
-      { to: "payroll", key: "payroll", icon: "M2 6h20v12H2zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 12h0M18 12h0", roles: ["owner", "accountant"] },
-    ],
-  },
-  {
-    group: "navCrm",
-    items: [
-      { to: "crm-today", key: "crmToday", icon: "M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12zM12 11a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" },
-      { to: "crm-plan", key: "crmPlan", icon: "M4 5h16v16H4zM4 10h16M9 3v4M15 3v4" },
-      { to: "doctors", key: "doctors", icon: "M4 4v6a6 6 0 0 0 12 0V4M10 16v2a4 4 0 0 0 8 0v-3M18 15a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" },
-      { to: "crm-team", key: "crmTeam", icon: "M3 3v18h18M7 15l4-4 3 3 6-7", roles: ["owner", "sales_manager", "accountant", "viewer"] },
-      { to: "crm-settings", key: "crmSettings", icon: "M4 6h16M4 12h16M4 18h16M8 4v4M16 10v4M10 16v4", roles: ["owner"] },
-    ],
-  },
-  {
-    group: "navSetup",
-    items: [
-      { to: "sales-map", key: "salesMap", icon: "M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14m6-12v14" },
-      { to: "team", key: "team", icon: "M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm14 10v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8", roles: ["owner"] },
-      { to: "settings", key: "settings", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12h2M3 12h2M12 3v2M12 19v2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4", roles: STAFF },
+    id: "settings", key: "settings", sub: "settingsSub", roles: ["owner", "accountant"],
+    icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12h2M3 12h2M12 3v2M12 19v2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4",
+    groups: [
+      { items: [
+        { to: "settings", key: "settings", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12h2M3 12h2M12 3v2M12 19v2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4" },
+      ] },
     ],
   },
 ];
+
+/** Which app a page belongs to (approvals and home belong to none). */
+const PAGE_APP = new Map<string, AppId>();
+for (const a of APPS) for (const g of a.groups) for (const i of g.items) PAGE_APP.set(i.to, a.id);
+PAGE_APP.set("team", "settings");
+PAGE_APP.set("crm-settings", "settings");
+PAGE_APP.set("receipts", "erp");
+PAGE_APP.set("payroll", "hr");
+export const appOfPage = (page: string) => PAGE_APP.get(page) ?? null;
+
+/** The menu of an app as this member sees it. */
+export function visibleGroups(app: AppDef, role: string, limited: boolean) {
+  return app.groups
+    .map((g) => ({ ...g, items: g.items.filter((n) => (!n.roles || n.roles.includes(role)) && !(n.roles === FIN && limited) && (role !== "rep" || REP_PAGES.has(n.to))) }))
+    .filter((g) => g.items.length);
+}
+/** The apps this member can open, each with the page it opens on. */
+export function visibleApps(role: string, limited: boolean) {
+  return APPS.filter((a) => !a.roles || a.roles.includes(role))
+    .map((a) => ({ app: a, first: visibleGroups(a, role, limited)[0]?.items[0]?.to }))
+    .filter((x): x is { app: AppDef; first: string } => !!x.first);
+}
 
 export const useCompany = () => {
   const { companyId } = useParams();
@@ -135,6 +165,9 @@ export function Layout() {
   const page = loc.pathname.split("/")[3] ?? "home";
   if (company.role === "rep" && !REP_PAGES.has(page)) return <Navigate to={`/c/${company.id}/home`} replace />;
   const name = lang === "ar" ? company.nameAr : company.nameEn;
+  const limited = !!scope.data?.limited;
+  const appId = appOfPage(page);
+  const app = appId ? APPS.find((a) => a.id === appId) ?? null : null;
   const appName = company.brandName || t("appName");
   // White label: the company colour replaces the default theme colour.
   const theme = company.brandColor
@@ -158,22 +191,35 @@ export function Layout() {
           </div>
         </div>
         <nav onClickCapture={onNavClickCapture}>
-          {NAV.map((g, i) => {
-            // A manager who sees only part of the company does not get company-wide money.
-            const items = g.items.filter((n) => (!n.roles || n.roles.includes(company.role)) && !(n.roles === FIN && scope.data?.limited) && (company.role !== "rep" || REP_PAGES.has(n.to)));
-            if (!items.length) return null;
-            return (
-              <div key={i} className="nav-group">
-                {g.group && <div className="nav-head">{t(g.group)}</div>}
-                {items.map((n) => (
-                  <NavLink key={n.to} to={n.to}>
-                    <svg viewBox="0 0 24 24" aria-hidden><path d={n.icon} /></svg>
-                    {t(n.key)}
-                  </NavLink>
-                ))}
+          {app ? (
+            <>
+              <div className="nav-group">
+                <NavLink to="home" end><svg viewBox="0 0 24 24" aria-hidden><path d={ICON.apps} /></svg>{t("allApps")}</NavLink>
               </div>
-            );
-          })}
+              <div className="nav-app">{t(app.key)}</div>
+              {visibleGroups(app, company.role, limited).map((g, i) => (
+                <div key={i} className="nav-group">
+                  {g.group && <div className="nav-head">{t(g.group)}</div>}
+                  {g.items.map((n) => (
+                    <NavLink key={n.to} to={n.to}>
+                      <svg viewBox="0 0 24 24" aria-hidden><path d={n.icon} /></svg>
+                      {t(n.key)}
+                    </NavLink>
+                  ))}
+                </div>
+              ))}
+            </>
+          ) : (
+            <div className="nav-group">
+              <NavLink to="home"><svg viewBox="0 0 24 24" aria-hidden><path d={ICON.home} /></svg>{t("home")}</NavLink>
+              {visibleApps(company.role, limited).map(({ app: a, first }) => (
+                <NavLink key={a.id} to={first}><svg viewBox="0 0 24 24" aria-hidden><path d={a.icon} /></svg>{t(a.key)}</NavLink>
+              ))}
+            </div>
+          )}
+          <div className="nav-group">
+            <NavLink to="approvals"><svg viewBox="0 0 24 24" aria-hidden><path d={ICON.approvals} /></svg>{t("approvalsPage")}</NavLink>
+          </div>
         </nav>
         <div className="side-foot">
           <div className="who">
@@ -187,7 +233,8 @@ export function Layout() {
       <div className="main">
         <div className="topbar">
           <button className="menu-btn" aria-label="menu" onClick={() => setOpen((o) => !o)}>☰</button>
-          <div className="topbar-co">{name}</div>
+          <Link to="home" className="apps-btn" aria-label={t("allApps")} title={t("allApps")}><svg viewBox="0 0 24 24" aria-hidden><path d={ICON.apps} /></svg></Link>
+          <div className="topbar-co">{app ? <><b>{t(app.key)}</b> · {name}</> : name}</div>
           <button className="lang" onClick={() => setLang(lang === "ar" ? "en" : "ar")}>{t("language")}</button>
         </div>
         <main className="content">

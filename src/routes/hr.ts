@@ -80,16 +80,65 @@ hr.patch("/departments/:id", hrAdmin, async (c) => {
   return fail ?? c.json({ ok: true });
 });
 
-// ───────────────────────── Employees ─────────────────────────
+// ───────────────────────── Positions (job titles per department, ranked) ─────────────────────────
 
-/** The job ladder, bottom up. */
-export const LEVELS = ["medical_rep", "senior_rep", "supervisor", "district_manager", "area_manager", "sales_manager", "bu_head"];
+const POSITION: Spec = {
+  name: { col: "name", check: v.text(100) },
+  departmentId: { col: "department_id", check: v.id() },
+  rank: { col: "rank", check: v.int(1, 99) },
+};
+
+hr.get("/positions", staff, async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT p.id, p.name, p.rank, p.active, p.department_id AS departmentId, d.name AS department,
+            (SELECT COUNT(*) FROM employees e WHERE e.position_id = p.id AND e.status = 'active') AS headcount
+       FROM positions p JOIN departments d ON d.id = p.department_id
+      WHERE p.company_id = ? ORDER BY d.name, p.rank DESC, p.name`,
+  )
+    .bind(c.get("companyId"))
+    .all();
+  return c.json(results);
+});
+
+async function departmentExists(db: D1Database, co: string, id: unknown) {
+  return !!(await db.prepare("SELECT 1 FROM departments WHERE company_id = ? AND id = ?").bind(co, id as string).first());
+}
+
+hr.post("/positions", hrAdmin, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const { values, errors } = readFields(await readJson(c), POSITION, "create");
+  if (!errors.departmentId && !(await departmentExists(db, co, values.department_id))) errors.departmentId = "not_found";
+  if (Object.keys(errors).length) return invalid(c, errors);
+  const id = crypto.randomUUID();
+  const fail = await save(c, [insertStmt(db, "positions", { id, company_id: co, ...values })], { companyId: co, userId: c.get("user").id, entity: "positions", entityId: id, action: "create", after: values }, { name: "name" });
+  return fail ?? c.json({ id }, 201);
+});
+
+hr.patch("/positions/:id", hrAdmin, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const id = c.req.param("id");
+  const { values, errors, empty } = readFields(await readJson(c), { ...POSITION, active: { col: "active", check: v.bool() } }, "update");
+  if (!errors.departmentId && "department_id" in values && !(await departmentExists(db, co, values.department_id))) errors.departmentId = "not_found";
+  if (Object.keys(errors).length) return invalid(c, errors);
+  if (empty) return c.json({ ok: true });
+  const before = await db.prepare("SELECT * FROM positions WHERE company_id = ? AND id = ?").bind(co, id).first();
+  if (!before) return c.json({ error: "not_found" }, 404);
+  const stmts = [updateStmt(db, "positions", values, co, id)];
+  // Moving a position to another department moves the people in it too.
+  if ("department_id" in values) stmts.push(db.prepare("UPDATE employees SET department_id = ? WHERE company_id = ? AND position_id = ?").bind(values.department_id as string, co, id));
+  const fail = await save(c, stmts, { companyId: co, userId: c.get("user").id, entity: "positions", entityId: id, action: "update", before, after: values }, { name: "name" });
+  return fail ?? c.json({ ok: true });
+});
+
+// ───────────────────────── Employees ─────────────────────────
 
 const EMPLOYEE: Spec = {
   fullName: { col: "full_name", check: v.text(120) },
   code: { col: "code", check: v.optText(30) },
   jobTitle: { col: "job_title", check: v.optText(120) },
-  level: { col: "level", check: (x) => (x == null || x === "" ? { ok: true, value: null } : v.oneOf(...LEVELS)(x)) },
+  positionId: { col: "position_id", check: v.optId() },
   departmentId: { col: "department_id", check: v.optId() },
   managerId: { col: "manager_id", check: v.optId() },
   phone: { col: "phone", check: v.optText(40) },
@@ -100,13 +149,14 @@ const EMPLOYEE: Spec = {
 
 hr.get("/employees", staff, async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT e.id, e.code, e.full_name AS fullName, e.job_title AS jobTitle, e.level, e.department_id AS departmentId,
+    `SELECT e.id, e.code, e.full_name AS fullName, e.job_title AS jobTitle, e.position_id AS positionId, p.name AS position, p.rank AS positionRank, e.department_id AS departmentId,
             d.name AS department, e.manager_id AS managerId, m.full_name AS manager, e.phone, e.email,
             e.hire_date AS hireDate, e.status, e.left_date AS leftDate, e.user_id AS userId, u.full_name AS login,
             r.id AS repId, r.code AS repCode,
             (SELECT COUNT(*) FROM employees x WHERE x.manager_id = e.id AND x.status = 'active') AS reports
        FROM employees e
        LEFT JOIN departments d ON d.id = e.department_id
+       LEFT JOIN positions p ON p.id = e.position_id
        LEFT JOIN employees m ON m.id = e.manager_id
        LEFT JOIN users u ON u.id = e.user_id
        LEFT JOIN reps r ON r.company_id = e.company_id AND r.employee_id = e.id
@@ -118,8 +168,13 @@ hr.get("/employees", staff, async (c) => {
   return c.json(results);
 });
 
-/** Checks the department, manager (no loops) and login a form points at. */
+/** Checks the department, position, manager (no loops) and login a form points at. A position sets the department. */
 async function checkLinks(db: D1Database, co: string, id: string | null, values: Record<string, unknown>, errors: Record<string, string>) {
+  if (!errors.positionId && values.position_id) {
+    const pos = await db.prepare("SELECT department_id FROM positions WHERE company_id = ? AND id = ?").bind(co, values.position_id).first<{ department_id: string }>();
+    if (!pos) errors.positionId = "not_found";
+    else values.department_id = pos.department_id;
+  }
   if (!errors.departmentId && values.department_id && !(await db.prepare("SELECT 1 FROM departments WHERE company_id = ? AND id = ?").bind(co, values.department_id).first())) {
     errors.departmentId = "not_found";
   }
@@ -283,11 +338,12 @@ hr.post("/approvals/:id/decide", async (c) => {
   // The approver decides; the owner may decide any request.
   const allowed = c.get("role") === "owner" || (me !== null && req.approver_employee_id === me);
   if (!allowed) return c.json({ error: "forbidden" }, 403);
+  const at = new Date().toISOString();
   const stmts = [
     db
       .prepare("UPDATE approval_requests SET status = ?, decided_by = ?, decided_at = ?, note = ? WHERE id = ? AND status = 'pending'")
-      .bind(decision, c.get("user").id, new Date().toISOString(), note, req.id),
-    ...(HANDLERS[req.kind]?.(db, req, decision) ?? []),
+      .bind(decision, c.get("user").id, at, note, req.id),
+    ...((await HANDLERS[req.kind]?.(db, req, decision, { note, userId: c.get("user").id, at })) ?? []),
   ];
   const fail = await save(c, stmts, { companyId: co, userId: c.get("user").id, entity: "approval_requests", entityId: req.id, action: "approve", after: { decision, note } });
   return fail ?? c.json({ ok: true });

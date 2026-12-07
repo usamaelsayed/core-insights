@@ -457,3 +457,33 @@ table.matrix { border-collapse: collapse; width: 100%; }
 table.matrix th, table.matrix td { border: 1px solid var(--line); padding: 6px; text-align: center; }
 table.matrix input { width: 64px; text-align: center; }
 .notice.warn { background: var(--warn-bg); color: var(--warn); }
+
+/* Per-app menus */
+.nav-app { margin: 14px 12px 4px; font-weight: 700; font-size: 15px; color: #fff; }
+.apps-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 8px; color: var(--brand); }
+.apps-btn:hover { background: var(--brand-soft, #e6f0ef); }
+.apps-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.app-tiles.big .app-tile { padding: 22px 18px; justify-items: start; }
+.app-tiles.big .app-tile svg { width: 36px; height: 36px; }
+.app-tiles.big .app-name { font-size: 17px; font-weight: 700; }
+
+/* Approval chains */
+.chain { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.chain li { padding: 6px 10px; border: 1px solid #dfe5e4; border-radius: 8px; background: #fff; }
+.chain li.done { border-color: #9ccfc0; background: #eef8f4; }
+.chain li.current { border-color: var(--brand, #0f5f5c); box-shadow: 0 0 0 2px var(--brand-soft, #e6f0ef); }
+.chain.edit { flex-direction: column; align-items: stretch; margin: 6px 0; }
+.chain.edit li { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.type-editor { display: grid; gap: 8px; margin-bottom: 14px; padding: 12px; border: 1px dashed #cfd8d6; border-radius: 10px; }
+.timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.timeline li { border-inline-start: 3px solid var(--brand-soft, #e6f0ef); padding-inline-start: 10px; }
+label.block { display: grid; gap: 4px; margin-bottom: 8px; }
+.section-title { margin: 18px 0 8px; font-size: 1rem; }
+.type-editor > button.small, .type-editor > label.check { justify-self: start; }
+@media (max-width: 600px) {
+  .app-tiles.big { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
+  .app-tiles.big .app-tile { padding: 14px 8px; justify-items: center; text-align: center; }
+  .app-tiles.big .app-tile svg { width: 30px; height: 30px; }
+  .app-tiles.big .app-name { font-size: 14px; }
+  .app-tiles.big .app-sub { display: none; }
+}
