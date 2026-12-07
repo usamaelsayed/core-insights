@@ -9,6 +9,7 @@ import { masters } from "./routes/masters";
 import { members } from "./routes/members";
 import { money } from "./routes/money";
 import { activities } from "./routes/activities";
+import { crmReports } from "./routes/crmReports";
 import { crm } from "./routes/crm";
 import { nas } from "./routes/nas";
 import { posting } from "./routes/posting";
@@ -130,6 +131,7 @@ scoped.route("/", hr);
 scoped.route("/", nas);
 scoped.route("/", crm);
 scoped.route("/", activities);
+scoped.route("/", crmReports);
 scoped.route("/", brand);
 
 app.route("/api/c/:companyId", scoped);

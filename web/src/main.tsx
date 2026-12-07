@@ -10,6 +10,7 @@ import { HrDesk } from "./pages/HrDesk";
 import { MyNumbers } from "./pages/MyNumbers";
 import { CrmPlan, CrmTeam, CrmToday, Doctors } from "./pages/Crm";
 import { Activities } from "./pages/Activities";
+import { CrmReports } from "./pages/CrmReports";
 import { Payroll, PayrollRun } from "./pages/Payroll";
 import { Ar } from "./pages/Ar";
 import { Companies } from "./pages/Companies";
@@ -85,6 +86,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="crm-plan/:planId" element={<CrmPlan />} />
               <Route path="doctors" element={<Doctors />} />
               <Route path="crm-team" element={<CrmTeam />} />
+              <Route path="crm-reports" element={<CrmReports />} />
               <Route path="crm-settings" element={<Navigate to="../settings?tab=crmTab" replace />} />
               <Route path="team" element={<Navigate to="../settings?tab=users" replace />} />
               <Route path="crm-activities" element={<Activities />} />

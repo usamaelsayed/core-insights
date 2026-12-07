@@ -487,3 +487,8 @@ label.block { display: grid; gap: 4px; margin-bottom: 8px; }
   .app-tiles.big .app-name { font-size: 14px; }
   .app-tiles.big .app-sub { display: none; }
 }
+
+/* CRM reports: nine tabs scroll sideways on phones. */
+.tabs.scroll { overflow-x: auto; scrollbar-width: none; }
+.tabs.scroll button { white-space: nowrap; flex: none; }
+.tabs.scroll + .muted { margin-top: -6px; margin-bottom: 12px; }

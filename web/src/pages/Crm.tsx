@@ -20,7 +20,7 @@ const LOY: Record<string, Key> = { writer: "loyWriter", trial: "loyTrial", non: 
 const LOC: Record<string, Key> = { ok: "locOk", far: "locFar", first: "locFirst", none: "locNone", unchecked: "locUnchecked" };
 const LOC_TONE: Record<string, string> = { ok: "approved", first: "approved", far: "rejected", none: "pending", unchecked: "cancelled" };
 
-function ClassTag({ p, l }: { p?: string | null; l?: string | null }) {
+export function ClassTag({ p, l }: { p?: string | null; l?: string | null }) {
   const { t } = useI18n();
   if (!p) return null;
   return <span className={`cls cls-${p}`}>{p}{l ? ` · ${t(LOY[l])}` : ""}</span>;
