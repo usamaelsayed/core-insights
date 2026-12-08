@@ -17,7 +17,7 @@
     "hono": "^4.6.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.30.6"
+    "react-router-dom": "^7.18.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261201.1",

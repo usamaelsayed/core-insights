@@ -24,6 +24,19 @@ export type { Env } from "./types";
 
 const app = new Hono<AppEnv>();
 
+// Browser security headers on everything the Worker answers (the screens get
+// the same from web/public/_headers). API answers are never cached.
+app.use("*", async (c, next) => {
+  await next();
+  const h = c.res.headers;
+  h.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  h.set("X-Content-Type-Options", "nosniff");
+  h.set("X-Frame-Options", "DENY");
+  h.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  h.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+  if (c.req.path.startsWith("/api/") && !h.has("cache-control")) h.set("Cache-Control", "no-store");
+});
+
 // CSRF protection: every state-changing API call must send JSON. A browser on
 // another site cannot send application/json cross-origin without a CORS
 // preflight, which this API never approves. Combined with SameSite=Lax cookies.
@@ -114,6 +127,19 @@ scoped.use("*", async (c, next) => {
   await next();
 });
 scoped.use("*", loadScope);
+
+// Medical reps get only what their screens use: visits (CRM), their own HR
+// requests, approvals, their area's numbers and the home page. Everything
+// else (cash, stock, invoices, prices, settings, people) is closed to them on
+// the server, not just hidden in the menu.
+const REP_API = [/^\/crm\//, /^\/nas\/(me|leave|allowances|advances|requests\/[^/]+\/[^/]+\/cancel)/, /^\/approvals/, /^\/my-scope$/, /^\/area-numbers$/, /^\/dashboard$/];
+scoped.use("*", async (c, next) => {
+  if (c.get("role") === "rep") {
+    const rest = c.req.path.replace(/^\/api\/c\/[^/]+/, "");
+    if (!REP_API.some((r) => r.test(rest))) return c.json({ error: "forbidden" }, 403);
+  }
+  await next();
+});
 
 /** What part of the company the current member sees (the screens hide what is out of reach). */
 scoped.get("/my-scope", (c) => c.json({ limited: isLimited(c), areas: c.get("scope").bricks?.length ?? null }));

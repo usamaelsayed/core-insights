@@ -46,7 +46,8 @@ export function Login() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const next = params.get("next");
-  const safeNext = next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
+  // Only same-site paths: no "//host", no backslashes or control characters (browsers read "/\host" as another site).
+  const safeNext = next && /^\/(?![/\\])[^\\\s]*$/.test(next) ? next : "/";
 
   if (me) return <Navigate to={safeNext} replace />;
 

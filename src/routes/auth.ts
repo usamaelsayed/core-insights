@@ -7,6 +7,7 @@ import { identifier, readJson, str } from "../lib/validate";
 import type { AppEnv } from "../types";
 
 const MAX_FAILURES = 10;
+const MAX_IP_FAILURES = 30;
 const WINDOW_MS = 15 * 60_000;
 
 type OpenInvite = {
@@ -127,7 +128,9 @@ auth.post("/accept-invite", async (c) => {
 });
 
 // Create a user, a company, and make the user its owner — all in one D1 batch.
+// Self-serve sign-up stays closed until the SaaS launch: new companies are set up by us.
 auth.post("/signup", async (c) => {
+  if (c.env.SIGNUP_OPEN !== "true") return c.json({ error: "signup_closed" }, 403);
   const body = await readJson(c);
   const id = identifier(body?.login);
   const fullName = str(body?.fullName);
@@ -222,15 +225,19 @@ auth.post("/login", async (c) => {
 
   const db = c.env.DB;
   const key = id.email ?? id.phone!;
+  // Also count wrong passwords per network address, so one password tried
+  // against many accounts (password spraying) is stopped too. Generous,
+  // because a whole office may share one address.
+  const ipKey = `ip:${c.req.header("cf-connecting-ip") ?? "unknown"}`;
   const now = Date.now();
 
-  const attempt = await db
-    .prepare("SELECT failures, window_start, locked_until FROM login_attempts WHERE identifier = ?")
-    .bind(key)
-    .first<{ failures: number; window_start: string; locked_until: string | null }>();
-  if (attempt?.locked_until && Date.parse(attempt.locked_until) > now) {
-    return c.json({ error: "locked", retryAfter: attempt.locked_until }, 429);
-  }
+  type Attempt = { identifier: string; failures: number; window_start: string; locked_until: string | null };
+  const { results: attempts } = await db
+    .prepare("SELECT identifier, failures, window_start, locked_until FROM login_attempts WHERE identifier IN (?, ?)")
+    .bind(key, ipKey)
+    .all<Attempt>();
+  const lock = attempts.find((a) => a.locked_until && Date.parse(a.locked_until) > now);
+  if (lock) return c.json({ error: "locked", retryAfter: lock.locked_until }, 429);
 
   const user = await db
     .prepare("SELECT id, password_hash FROM users WHERE email = ? OR phone = ?")
@@ -239,17 +246,20 @@ auth.post("/login", async (c) => {
   const ok = await verifyPassword(password, user?.password_hash ?? (await dummyHash()));
 
   if (!user || !ok) {
-    const fresh = !attempt || now - Date.parse(attempt.window_start) > WINDOW_MS;
-    const failures = fresh ? 1 : attempt!.failures + 1;
-    const lockedUntil = failures >= MAX_FAILURES ? new Date(now + WINDOW_MS).toISOString() : null;
-    await db
-      .prepare(
-        `INSERT INTO login_attempts (identifier, failures, window_start, locked_until) VALUES (?, ?, ?, ?)
-         ON CONFLICT(identifier) DO UPDATE SET failures = excluded.failures,
-           window_start = excluded.window_start, locked_until = excluded.locked_until`,
-      )
-      .bind(key, failures, fresh ? new Date(now).toISOString() : attempt!.window_start, lockedUntil)
-      .run();
+    const fail = (k: string, max: number) => {
+      const attempt = attempts.find((a) => a.identifier === k);
+      const fresh = !attempt || now - Date.parse(attempt.window_start) > WINDOW_MS;
+      const failures = fresh ? 1 : attempt!.failures + 1;
+      const lockedUntil = failures >= max ? new Date(now + WINDOW_MS).toISOString() : null;
+      return db
+        .prepare(
+          `INSERT INTO login_attempts (identifier, failures, window_start, locked_until) VALUES (?, ?, ?, ?)
+           ON CONFLICT(identifier) DO UPDATE SET failures = excluded.failures,
+             window_start = excluded.window_start, locked_until = excluded.locked_until`,
+        )
+        .bind(k, failures, fresh ? new Date(now).toISOString() : attempt!.window_start, lockedUntil);
+    };
+    await db.batch([fail(key, MAX_FAILURES), fail(ipKey, MAX_IP_FAILURES)]);
     return c.json({ error: "invalid_credentials" }, 401);
   }
 
