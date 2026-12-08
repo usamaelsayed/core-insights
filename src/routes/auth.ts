@@ -171,6 +171,49 @@ auth.post("/signup", async (c) => {
   return c.json({ user: { id: userId, fullName }, company: { id: companyId, nameAr, nameEn, role: "owner" } }, 201);
 });
 
+/** The account behind a password reset link, if the link is still open. */
+async function findReset(db: D1Database, token: unknown) {
+  if (typeof token !== "string" || !/^[0-9a-f]{64}$/.test(token)) return null;
+  return db
+    .prepare(
+      `SELECT r.id, r.user_id, r.company_id, u.full_name, u.email, u.phone
+         FROM password_resets r JOIN users u ON u.id = r.user_id
+        WHERE r.token_hash = ? AND r.used_at IS NULL AND r.revoked_at IS NULL AND r.expires_at > ?`,
+    )
+    .bind(await sha256Hex(token), new Date().toISOString())
+    .first<{ id: string; user_id: string; company_id: string; full_name: string; email: string | null; phone: string | null }>();
+}
+
+// Who a reset link is for, so the page can say "New password for Yousef (010…)".
+auth.get("/reset/:token", async (c) => {
+  const r = await findReset(c.env.DB, c.req.param("token"));
+  if (!r) return c.json({ error: "invalid_or_expired" }, 404);
+  return c.json({ fullName: r.full_name, login: r.email ?? r.phone });
+});
+
+// Choose a new password with a reset link. Every other session of the account
+// is signed out, the lock from wrong passwords is lifted, and the person is
+// signed in here.
+auth.post("/reset", async (c) => {
+  const db = c.env.DB;
+  const body = await readJson(c);
+  const r = await findReset(db, body?.token);
+  if (!r) return c.json({ error: "invalid_or_expired" }, 404);
+  const password = typeof body?.password === "string" ? body.password : "";
+  if (password.length < 10 || password.length > 200) return c.json({ error: "invalid", fields: { password: "Use 10 to 200 characters" } }, 400);
+  const now = new Date().toISOString();
+  const done = await db.batch([
+    db.prepare("UPDATE password_resets SET used_at = ? WHERE id = ? AND used_at IS NULL").bind(now, r.id),
+    db.prepare("UPDATE users SET password_hash = ? WHERE id = ? AND changes() = 1").bind(await hashPassword(password), r.user_id),
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(r.user_id),
+    db.prepare("DELETE FROM login_attempts WHERE identifier IN (?, ?)").bind(r.email ?? "", r.phone ?? ""),
+    auditStmt(db, { companyId: r.company_id, userId: r.user_id, entity: "users", entityId: r.user_id, action: "update", after: { passwordReset: true } }),
+  ]);
+  if (!done[0].meta.changes) return c.json({ error: "invalid_or_expired" }, 404);
+  await startSession(c, db, r.user_id);
+  return c.json({ ok: true, companyId: r.company_id });
+});
+
 auth.post("/login", async (c) => {
   const body = await readJson(c);
   const id = identifier(body?.login);

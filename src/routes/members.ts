@@ -143,6 +143,44 @@ members.delete("/invitations/:id", owner, async (c) => {
   return c.json({ ok: true });
 });
 
+const RESET_HOURS = 24;
+
+// A one-time link that lets a member who forgot their password choose a new
+// one. The owner sends it to them; there is no email or SMS service yet.
+members.post("/members/:userId/reset-link", owner, async (c) => {
+  const db = c.env.DB;
+  const companyId = c.get("companyId");
+  const targetId = c.req.param("userId");
+  const m = await db
+    .prepare("SELECT active FROM memberships WHERE company_id = ? AND user_id = ?")
+    .bind(companyId, targetId)
+    .first<{ active: number }>();
+  if (!m) return c.json({ error: "not_found" }, 404);
+  if (!m.active) return c.json({ error: "conflict", detail: "inactive_member" }, 409);
+  // An owner controls only their own company: someone who also belongs to
+  // another company must not have their account taken over from here.
+  const elsewhere = await db
+    .prepare("SELECT 1 FROM memberships WHERE user_id = ? AND company_id <> ? AND active = 1")
+    .bind(targetId, companyId)
+    .first();
+  if (elsewhere) return c.json({ error: "conflict", detail: "other_company" }, 409);
+
+  const now = new Date();
+  const token = randomToken();
+  const id = crypto.randomUUID();
+  const expiresAt = new Date(now.getTime() + RESET_HOURS * 3_600_000).toISOString();
+  await db.batch([
+    // Only the newest link works.
+    db.prepare("UPDATE password_resets SET revoked_at = ? WHERE user_id = ? AND used_at IS NULL AND revoked_at IS NULL")
+      .bind(now.toISOString(), targetId),
+    db.prepare("INSERT INTO password_resets (id, user_id, company_id, token_hash, created_by, expires_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(id, targetId, companyId, await sha256Hex(token), c.get("user").id, expiresAt),
+    auditStmt(db, { companyId, userId: c.get("user").id, entity: "users", entityId: targetId, action: "update", after: { passwordResetLink: expiresAt } }),
+  ]);
+  // The token goes in the URL fragment, so it never reaches server logs or Referer headers.
+  return c.json({ resetUrl: `${new URL(c.req.url).origin}/reset#${token}`, expiresAt }, 201);
+});
+
 // Change a member's role, rep link, or deactivate them.
 members.patch("/members/:userId", owner, async (c) => {
   const db = c.env.DB;

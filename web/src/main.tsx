@@ -19,6 +19,7 @@ import { Customers } from "./pages/Customers";
 import { Dashboard } from "./pages/Dashboard";
 import { Inventory } from "./pages/Inventory";
 import { Invite } from "./pages/Invite";
+import { Reset } from "./pages/Reset";
 import { InvoiceView } from "./pages/InvoiceView";
 import { Invoices } from "./pages/Invoices";
 import { Login } from "./pages/Login";
@@ -45,6 +46,7 @@ createRoot(document.getElementById("root")!).render(
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route path="/invite" element={<Invite />} />
+            <Route path="/reset" element={<Reset />} />
             <Route path="/" element={<Companies />} />
             <Route path="/c/:companyId" element={<Layout />}>
               <Route index element={<Navigate to="home" replace />} />

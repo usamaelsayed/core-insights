@@ -36,6 +36,18 @@ export function Team() {
       setErr(errText(e, t("genericError")));
     }
   }
+  const [reset, setReset] = useState<{ name: string; url: string; copied?: boolean } | null>(null);
+  async function resetLink(m: Member) {
+    setErr("");
+    setReset(null);
+    try {
+      const res = await api<{ resetUrl: string }>(`${base}/members/${m.userId}/reset-link`, { body: {} });
+      setReset({ name: m.fullName, url: res.resetUrl });
+    } catch (e) {
+      const d = e instanceof ApiError ? e.body?.detail : null;
+      setErr(d === "other_company" ? t("resetOtherCompany") : errText(e, t("genericError")));
+    }
+  }
   async function revoke(id: string) {
     await api(`${base}/invitations/${id}`, { method: "DELETE", body: {} }).catch((e) => setErr(errText(e, t("genericError"))));
     invites.reload();
@@ -55,12 +67,27 @@ export function Team() {
               { key: "role", label: t("role"), render: (m) => <MemberRole m={m} reps={reps.data ?? []} onSave={(c) => update(m, c)} /> },
               { key: "joinedAt", label: t("date"), render: (m) => date(m.joinedAt) },
               { key: "active", label: t("status"), render: (m) => <Badge value={m.active ? "active" : "inactive"} /> },
-              { key: "x", label: "", render: (m) => m.userId === me?.user.id ? null : (
-                <button className="small" onClick={() => update(m, { active: !m.active })}>{m.active ? t("deactivate") : t("activate")}</button>
+              { key: "x", label: "", render: (m) => (
+                <span className="row-actions">
+                  {m.active ? <button className="small" onClick={() => resetLink(m)}>{t("resetPassword")}</button> : null}
+                  {m.userId === me?.user.id ? null : (
+                    <button className="small" onClick={() => update(m, { active: !m.active })}>{m.active ? t("deactivate") : t("activate")}</button>
+                  )}
+                </span>
               ) },
             ]} />
           )}
         </Async>
+        {reset && (
+          <div className="invite-link">
+            <div className="muted">{t("resetLinkFor")} <b>{reset.name}</b> · {t("resetLinkHint")}</div>
+            <div className="copyrow">
+              <input readOnly value={reset.url} dir="ltr" onFocus={(e) => e.target.select()} />
+              <button onClick={() => navigator.clipboard.writeText(reset.url).then(() => setReset({ ...reset, copied: true }))}>{reset.copied ? t("copied") : t("copy")}</button>
+              <a className="button" href={`https://wa.me/?text=${encodeURIComponent(`${t("resetWhatsapp")}\n${reset.url}`)}`} target="_blank" rel="noreferrer">{t("sendWhatsapp")}</a>
+            </div>
+          </div>
+        )}
       </Card>
       <Card title={t("pendingInvites")}>
         <Async q={invites}>
