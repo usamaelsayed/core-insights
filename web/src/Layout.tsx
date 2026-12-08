@@ -14,7 +14,7 @@ export type AppId = "erp" | "hr" | "crm" | "settings";
 export type AppDef = { id: AppId; key: Key; sub: Key; icon: string; roles?: string[]; groups: NavGroup[] };
 
 /** A medical rep sees only visits, HR requests and read-only numbers for their area. */
-export const REP_PAGES = new Set(["home", "my-numbers", "crm-today", "crm-plan", "doctors", "crm-activities", "crm-reports", "my-requests", "approvals"]);
+export const REP_PAGES = new Set(["home", "my-numbers", "crm-today", "crm-plan", "doctors", "crm-activities", "crm-reports", "my-requests", "approvals", "account"]);
 
 const ICON = {
   home: "M3 11l9-8 9 8M5 9v12h14V9M10 21v-6h4v6",
@@ -227,6 +227,7 @@ export function Layout() {
             <div className="who-name">{me.user.fullName}</div>
             <div className="who-role">{t(roleKey(company.role))}</div>
           </div>
+          <Link to="account">{t("changePassword")}</Link>
           {me.companies.length > 1 && <Link to="/">{t("switchCompany")}</Link>}
           <button className="link" onClick={logout}>{t("signOut")}</button>
         </div>

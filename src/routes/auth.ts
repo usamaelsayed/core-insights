@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import { createCompanyStatements } from "../db/defaults";
 import { dummyHash, hashPassword, verifyPassword } from "../auth/password";
-import { endSession, readSession, sha256Hex, startSession } from "../auth/session";
+import { getCookie } from "hono/cookie";
+import { endSession, readSession, SESSION_COOKIE, sha256Hex, startSession } from "../auth/session";
 import { auditStmt } from "../lib/guard";
 import { identifier, readJson, str } from "../lib/validate";
 import type { AppEnv } from "../types";
@@ -265,6 +266,58 @@ auth.post("/login", async (c) => {
 
   await db.prepare("DELETE FROM login_attempts WHERE identifier = ?").bind(key).run();
   await startSession(c, db, user.id);
+  return c.json({ ok: true });
+});
+
+// A signed-in person changes their own password. The current password is
+// required and wrong guesses count toward the same lock as sign-in. Every
+// other device of the account is signed out; this one stays signed in.
+auth.post("/password", async (c) => {
+  const db = c.env.DB;
+  const user = await readSession(c, db);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const body = await readJson(c);
+  const current = typeof body?.current === "string" ? body.current : "";
+  const password = typeof body?.password === "string" ? body.password : "";
+  if (password.length < 10 || password.length > 200) return c.json({ error: "invalid", fields: { password: "Use 10 to 200 characters" } }, 400);
+
+  const key = user.email ?? user.phone!;
+  const now = Date.now();
+  const attempt = await db
+    .prepare("SELECT failures, window_start, locked_until FROM login_attempts WHERE identifier = ?")
+    .bind(key)
+    .first<{ failures: number; window_start: string; locked_until: string | null }>();
+  if (attempt?.locked_until && Date.parse(attempt.locked_until) > now) return c.json({ error: "locked", retryAfter: attempt.locked_until }, 429);
+
+  const row = await db.prepare("SELECT password_hash FROM users WHERE id = ?").bind(user.id).first<{ password_hash: string }>();
+  if (!row || !(await verifyPassword(current, row.password_hash))) {
+    const fresh = !attempt || now - Date.parse(attempt.window_start) > WINDOW_MS;
+    const failures = fresh ? 1 : attempt!.failures + 1;
+    await db
+      .prepare(
+        `INSERT INTO login_attempts (identifier, failures, window_start, locked_until) VALUES (?, ?, ?, ?)
+         ON CONFLICT(identifier) DO UPDATE SET failures = excluded.failures,
+           window_start = excluded.window_start, locked_until = excluded.locked_until`,
+      )
+      .bind(key, failures, fresh ? new Date(now).toISOString() : attempt!.window_start, failures >= MAX_FAILURES ? new Date(now + WINDOW_MS).toISOString() : null)
+      .run();
+    return c.json({ error: "wrong_password" }, 403);
+  }
+  if (current === password) return c.json({ error: "invalid", fields: { password: "Same as the current password" } }, 400);
+
+  const token = getCookie(c, SESSION_COOKIE)!;
+  const { results: companies } = await db
+    .prepare("SELECT company_id FROM memberships WHERE user_id = ? AND active = 1")
+    .bind(user.id)
+    .all<{ company_id: string }>();
+  await db.batch([
+    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(await hashPassword(password), user.id),
+    db.prepare("DELETE FROM sessions WHERE user_id = ? AND id <> ?").bind(user.id, await sha256Hex(token)),
+    db.prepare("DELETE FROM login_attempts WHERE identifier = ?").bind(key),
+    ...companies.map((m) =>
+      auditStmt(db, { companyId: m.company_id, userId: user.id, entity: "users", entityId: user.id, action: "update", after: { passwordChanged: true } }),
+    ),
+  ]);
   return c.json({ ok: true });
 });
 

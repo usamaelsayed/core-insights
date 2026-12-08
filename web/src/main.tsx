@@ -20,6 +20,7 @@ import { Dashboard } from "./pages/Dashboard";
 import { Inventory } from "./pages/Inventory";
 import { Invite } from "./pages/Invite";
 import { Reset } from "./pages/Reset";
+import { Account } from "./pages/Account";
 import { InvoiceView } from "./pages/InvoiceView";
 import { Invoices } from "./pages/Invoices";
 import { Login } from "./pages/Login";
@@ -89,6 +90,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="doctors" element={<Doctors />} />
               <Route path="crm-team" element={<CrmTeam />} />
               <Route path="crm-reports" element={<CrmReports />} />
+              <Route path="account" element={<Account />} />
               <Route path="crm-settings" element={<Navigate to="../settings?tab=crmTab" replace />} />
               <Route path="team" element={<Navigate to="../settings?tab=users" replace />} />
               <Route path="crm-activities" element={<Activities />} />
