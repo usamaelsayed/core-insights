@@ -141,14 +141,20 @@ reports.get("/inventory", async (c) => {
     .bind(co)
     .first<{ expiry_warn_days: number; expiry_critical_days: number; default_reorder_level: number }>();
   const t = today();
+  // One store only (?storeId=…), or the whole company (every store, goods in transit included).
+  const storeId = c.req.query("storeId") || null;
+  const source = storeId
+    ? `(SELECT b.company_id, b.id AS batch_id, b.product_id, b.batch_no, b.expiry_date, b.unit_cost, b.sale_price, ss.on_hand, ss.on_hand * b.unit_cost AS stock_value
+         FROM v_store_stock ss JOIN batches b ON b.id = ss.batch_id WHERE ss.company_id = ?1 AND ss.store_id = ?9 AND ss.on_hand <> 0)`
+    : "v_batch_stock";
   const batches = await db
     .prepare(
       `SELECT s.batch_id AS id, p.name AS product, s.batch_no AS batchNo, s.expiry_date AS expiryDate, s.on_hand AS onHand,
               s.unit_cost AS unitCost, s.sale_price AS salePrice, s.stock_value AS value,
               CAST(julianday(s.expiry_date) - julianday(?2) AS INTEGER) AS daysToExpiry
-         FROM v_batch_stock s JOIN products p ON p.id = s.product_id WHERE s.company_id = ?1 ORDER BY p.name, s.expiry_date`,
+         FROM ${source} s JOIN products p ON p.id = s.product_id WHERE s.company_id = ?1 ORDER BY p.name, s.expiry_date`,
     )
-    .bind(co, t)
+    .bind(...(storeId ? [co, t, null, null, null, null, null, null, storeId] : [co, t]))
     .all<{ daysToExpiry: number; onHand: number; unitCost: number | null; value: number | null }>();
   const warn = settings?.expiry_warn_days ?? 180, crit = settings?.expiry_critical_days ?? 90;
   const cost = canSeeCost(c);
@@ -163,12 +169,12 @@ reports.get("/inventory", async (c) => {
   const products = await db
     .prepare(
       `SELECT p.id, p.name, COALESCE(p.reorder_level, ?3) AS reorderLevel,
-              COALESCE((SELECT SUM(on_hand) FROM v_batch_stock s WHERE s.product_id = p.id), 0) AS onHand,
+              COALESCE((SELECT SUM(on_hand) FROM ${source} s WHERE s.product_id = p.id), 0) AS onHand,
               COALESCE((SELECT SUM(l.qty) FROM sales_invoice_lines l JOIN sales_invoices i ON i.id = l.invoice_id
                          WHERE l.product_id = p.id AND i.status = 'posted' AND i.date >= ?2), 0) / 3.0 AS avgMonthly
          FROM products p WHERE p.company_id = ?1 AND p.active = 1 ORDER BY p.name`,
     )
-    .bind(co, since, settings?.default_reorder_level ?? 200)
+    .bind(...(storeId ? [co, since, settings?.default_reorder_level ?? 200, null, null, null, null, null, storeId] : [co, since, settings?.default_reorder_level ?? 200]))
     .all<{ onHand: number; reorderLevel: number; avgMonthly: number }>();
   return c.json({
     batches: rows,

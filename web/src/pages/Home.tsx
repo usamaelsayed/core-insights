@@ -25,6 +25,9 @@ export function Home() {
   const scope = useApi<{ limited: boolean; areas: number | null }>(`${base}/my-scope`);
   const hour = new Date().getHours();
   const isRep = company.role === "rep";
+  // A rep with goods sent to them that they have not accepted yet.
+  const myStock = useApi<{ pending: unknown[] }>(isRep ? `${base}/my-stock` : null);
+  const waiting = myStock.data?.pending.length ?? 0;
 
   return (
     <div className="home">
@@ -37,6 +40,10 @@ export function Home() {
           </div>
         </div>
       </div>
+
+      {waiting > 0 && (
+        <Link to="../my-stock" className="notice warn">{t("goodsWaiting")} ({n(waiting)}) ←</Link>
+      )}
 
       <div className="app-tiles big">
         {visibleApps(company.role, !!scope.data?.limited).map(({ app: a, first }) => (

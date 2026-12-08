@@ -55,6 +55,9 @@ export function createCompanyStatements(db: D1Database, companyId: string, nameA
     ...NUMBER_SERIES.map((s) =>
       db.prepare("INSERT INTO number_series (company_id, series, prefix) VALUES (?, ?, ?)").bind(companyId, s, SERIES_PREFIX[s]),
     ),
+    // Every company starts with its main store and the in-transit store (fixed ids, see lib/stores.ts).
+    db.prepare("INSERT INTO stores (id, company_id, name, kind) VALUES (?, ?, 'المخزن الرئيسي', 'main')").bind(`main-${companyId}`, companyId),
+    db.prepare("INSERT INTO stores (id, company_id, name, kind) VALUES (?, ?, 'في الطريق', 'transit')").bind(`transit-${companyId}`, companyId),
     ...DEFAULT_CASH_CATEGORIES.map((c) =>
       db
         .prepare("INSERT INTO cash_categories (id, company_id, name, flow, pnl_treatment) VALUES (?, ?, ?, ?, ?)")

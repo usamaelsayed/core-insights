@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { CustomerPicker, toPiastres, type EntryCustomer } from "../components/entry";
+import { mainStoreId, StorePicker, useStores } from "../components/stores";
 import { Badge, Card, PageHead } from "../components/ui";
 import { date as fmtDate, egp, n, today } from "../format";
 import { useI18n, useProblems } from "../i18n";
@@ -26,7 +27,10 @@ export function NewInvoice() {
   const [params] = useSearchParams();
   const nav = useNavigate();
   const base = `/c/${companyId}`;
-  const products = useApi<Product[]>(`${base}/entry/products`);
+  // Which store the goods leave from: the main store, a branch or a rep's stock.
+  const stores = useStores(base);
+  const [storeId, setStoreId] = useState(mainStoreId(companyId!));
+  const products = useApi<Product[]>(`${base}/entry/products?storeId=${encodeURIComponent(storeId)}`);
   const [customer, setCustomer] = useState<EntryCustomer | null>(null);
   const [date, setDate] = useState(today());
   const [lines, setLines] = useState<Line[]>([blank()]);
@@ -44,6 +48,7 @@ export function NewInvoice() {
 
   const payload = useMemo(() => ({
     customerId: customer?.id,
+    storeId,
     date,
     notes: notes || undefined,
     creditOverrideReason: creditReason || undefined,
@@ -57,7 +62,7 @@ export function NewInvoice() {
         batchId: l.batchId || undefined,
         overrideReason: l.overrideReason || undefined,
       })),
-  }), [customer, date, lines, notes, creditReason]);
+  }), [customer, storeId, date, lines, notes, creditReason]);
 
   // Live preview: the server splits batches (FEFO), prices and checks credit.
   useEffect(() => {
@@ -103,6 +108,7 @@ export function NewInvoice() {
   return (
     <>
       <PageHead title={t("newInvoice")}>
+        <StorePicker stores={stores.data} kinds={["main", "branch", "rep"]} value={storeId} onChange={(id) => { setStoreId(id); setLines([blank()]); }} />
         <label>{t("date")} <input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
       </PageHead>
 

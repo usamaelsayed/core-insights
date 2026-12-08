@@ -21,6 +21,8 @@ import { Inventory } from "./pages/Inventory";
 import { Invite } from "./pages/Invite";
 import { Reset } from "./pages/Reset";
 import { Account } from "./pages/Account";
+import { Transfers } from "./pages/Transfers";
+import { MyStock } from "./pages/MyStock";
 import { InvoiceView } from "./pages/InvoiceView";
 import { Invoices } from "./pages/Invoices";
 import { Login } from "./pages/Login";
@@ -70,6 +72,8 @@ createRoot(document.getElementById("root")!).render(
               <Route path="products" element={<Products />} />
               <Route path="stock-in" element={<StockIn />} />
               <Route path="adjustments" element={<Adjustments />} />
+              <Route path="stock-transfers" element={<Transfers />} />
+              <Route path="my-stock" element={<MyStock />} />
               <Route path="cash-book" element={<CashBook />} />
               <Route path="cheques" element={<Cheques />} />
               <Route path="suppliers" element={<Suppliers />} />

@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { useParams } from "react-router-dom";
+import { StorePicker, StoresSummary, useStores } from "../components/stores";
 import { Async, Badge, Card, Kpi, PageHead, sum, Table } from "../components/ui";
 import { date, egp, n } from "../format";
 import { useI18n } from "../i18n";
@@ -10,11 +12,17 @@ type Product = { id: string; name: string; reorderLevel: number; onHand: number;
 export function Inventory() {
   const { t } = useI18n();
   const { companyId } = useParams();
-  const q = useApi<{ batches: Batch[]; products: Product[] }>(`/c/${companyId}/inventory`);
+  const stores = useStores(`/c/${companyId}`);
+  const [storeId, setStoreId] = useState("");
+  const q = useApi<{ batches: Batch[]; products: Product[] }>(`/c/${companyId}/inventory${storeId ? `?storeId=${encodeURIComponent(storeId)}` : ""}`);
+  const multi = (stores.data ?? []).filter((s) => s.kind !== "transit").length > 1 || (stores.data ?? []).some((s) => s.kind === "transit");
 
   return (
     <>
-      <PageHead title={t("inventory")} />
+      <PageHead title={t("inventory")}>
+        {multi && <StorePicker stores={stores.data} kinds={["main", "branch", "rep", "transit"]} value={storeId} onChange={setStoreId} allLabel={t("allStores")} />}
+      </PageHead>
+      {multi && !storeId && stores.data && <StoresSummary stores={stores.data} />}
       <Async q={q}>
         {(d) => {
           const showCost = d.batches.some((b) => b.unitCost != null);

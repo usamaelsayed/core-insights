@@ -17,6 +17,7 @@ import { reports } from "./routes/reports";
 import { reset } from "./routes/reset";
 import { sales } from "./routes/sales";
 import { stock } from "./routes/stock";
+import { stores } from "./routes/stores";
 import type { AppEnv, Role } from "./types";
 import { isLimited, loadScope } from "./lib/scope";
 
@@ -129,10 +130,10 @@ scoped.use("*", async (c, next) => {
 scoped.use("*", loadScope);
 
 // Medical reps get only what their screens use: visits (CRM), their own HR
-// requests, approvals, their area's numbers and the home page. Everything
+// requests, approvals, the goods they hold (my-stock), their area's numbers and the home page. Everything
 // else (cash, stock, invoices, prices, settings, people) is closed to them on
 // the server, not just hidden in the menu.
-const REP_API = [/^\/crm\//, /^\/nas\/(me|leave|allowances|advances|requests\/[^/]+\/[^/]+\/cancel)/, /^\/approvals/, /^\/my-scope$/, /^\/area-numbers$/, /^\/dashboard$/];
+const REP_API = [/^\/crm\//, /^\/nas\/(me|leave|allowances|advances|requests\/[^/]+\/[^/]+\/cancel)/, /^\/approvals/, /^\/my-scope$/, /^\/area-numbers$/, /^\/dashboard$/, /^\/my-stock(\/|$)/];
 scoped.use("*", async (c, next) => {
   if (c.get("role") === "rep") {
     const rest = c.req.path.replace(/^\/api\/c\/[^/]+/, "");
@@ -148,6 +149,7 @@ scoped.route("/", sales);
 scoped.route("/", posting);
 scoped.route("/", masters);
 scoped.route("/", stock);
+scoped.route("/", stores);
 scoped.route("/", money);
 scoped.route("/", reports);
 scoped.route("/", members);

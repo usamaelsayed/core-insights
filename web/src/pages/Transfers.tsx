@@ -1,0 +1,144 @@
+import { useState } from "react";
+import { useParams } from "react-router-dom";
+import { api, ApiError } from "../api";
+import { mainStoreId, useStoreLabel, useStores } from "../components/stores";
+import { Async, Badge, Card, PageHead, Table } from "../components/ui";
+import { date as fmtDate, n, today } from "../format";
+import { useI18n, useProblems } from "../i18n";
+import { useCompany } from "../Layout";
+import { useApi } from "../session";
+
+export type Transfer = {
+  id: string; number: string; date: string; status: "sent" | "received" | "cancelled"; short: number; notes: string | null; receiveNote: string | null;
+  fromId: string; fromName: string; fromKind: string; toId: string; toName: string; toKind: string;
+  createdBy: string | null; receivedBy: string | null; receivedAt: string | null; sent: number; received: number | null; detail: string;
+};
+type StockRow = { batchId: string; product: string; batchNo: string; expiryDate: string; onHand: number };
+
+/** Status of a transfer as a badge: waiting for the rep, received (short or in full), or cancelled. */
+export function TransferStatus({ t: tr }: { t: Pick<Transfer, "status" | "short"> }) {
+  const { t } = useI18n();
+  if (tr.status === "sent") return <Badge value="pending" label={t("trAwaiting")} />;
+  if (tr.status === "cancelled") return <Badge value="cancelled" />;
+  return tr.short ? <Badge value="critical" label={t("trShort")} /> : <Badge value="posted" label={t("trReceived")} />;
+}
+
+/** Moving stock between the main store, branches and the reps. */
+export function Transfers() {
+  const { t } = useI18n();
+  const { companyId } = useParams();
+  const role = useCompany()?.role ?? "";
+  const base = `/c/${companyId}`;
+  const list = useApi<Transfer[]>(`${base}/transfers`);
+  const stores = useStores(base);
+  const label = useStoreLabel();
+  const [open, setOpen] = useState(false);
+  const canSend = role === "owner" || role === "sales_manager";
+  const name = (x: Transfer, side: "from" | "to") => label({ name: side === "from" ? x.fromName : x.toName, kind: (side === "from" ? x.fromKind : x.toKind) as never });
+
+  async function cancel(x: Transfer) {
+    if (!confirm(t("trCancelConfirm"))) return;
+    await api(`${base}/transfers/${x.id}/cancel`, { body: {} }).catch(() => alert(t("genericError")));
+    list.reload();
+    stores.reload();
+  }
+
+  return (
+    <>
+      <PageHead title={t("transfers")}>
+        {canSend && !open && <button className="primary" onClick={() => setOpen(true)}>{t("newTransfer")}</button>}
+      </PageHead>
+      <p className="muted small">{t("transfersHint")}</p>
+      {open && <TransferForm base={base} companyId={companyId!} onDone={() => { setOpen(false); list.reload(); stores.reload(); }} onCancel={() => setOpen(false)} />}
+      <Async q={list}>
+        {(rows) => (
+          <Table rows={rows} cols={[
+            { key: "number", label: t("number"), className: "strong" },
+            { key: "date", label: t("date"), render: (x) => fmtDate(x.date) },
+            { key: "fromName", label: t("trFrom"), render: (x) => name(x, "from") },
+            { key: "toName", label: t("trTo"), render: (x) => name(x, "to") },
+            { key: "detail", label: t("lines"), render: (x) => <span className="small">{x.detail}</span> },
+            { key: "sent", label: t("trSentQty"), num: true, render: (x) => n(x.sent) },
+            { key: "received", label: t("trReceivedQty"), num: true, render: (x) => (x.received == null ? "—" : n(x.received)) },
+            { key: "status", label: t("status"), render: (x) => <TransferStatus t={x} /> },
+            { key: "receiveNote", label: t("notes"), render: (x) => <span className="muted small">{[x.notes, x.receiveNote].filter(Boolean).join(" · ")}</span> },
+            ...(canSend ? [{ key: "x", label: "", render: (x: Transfer) => (x.status === "sent" ? <button className="small" onClick={() => cancel(x)}>{t("trCancel")}</button> : null) }] : []),
+          ]} />
+        )}
+      </Async>
+    </>
+  );
+}
+
+let k = 1;
+
+function TransferForm({ base, companyId, onDone, onCancel }: { base: string; companyId: string; onDone: () => void; onCancel: () => void }) {
+  const { t } = useI18n();
+  const problemText = useProblems();
+  const stores = useStores(base);
+  const label = useStoreLabel();
+  const [from, setFrom] = useState(mainStoreId(companyId));
+  const [to, setTo] = useState("");
+  const [date, setDate] = useState(today());
+  const [notes, setNotes] = useState("");
+  const [lines, setLines] = useState<{ key: number; batchId: string; qty: string }[]>([{ key: k++, batchId: "", qty: "" }]);
+  const [problems, setProblems] = useState<{ code: string }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const stock = useApi<StockRow[]>(from ? `${base}/stores/${from}/stock` : null);
+  const usable = (stores.data ?? []).filter((s) => s.active && s.inReach && s.kind !== "transit");
+  const toStore = usable.find((s) => s.id === to);
+  const set = (key: number, p: Partial<{ batchId: string; qty: string }>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...p } : l)));
+
+  async function submit() {
+    setBusy(true);
+    setProblems([]);
+    try {
+      await api(`${base}/transfers`, {
+        body: { date, fromStore: from, toStore: to, notes: notes || undefined, lines: lines.filter((l) => l.batchId).map((l) => ({ batchId: l.batchId, qty: Number(l.qty) })) },
+      });
+      onDone();
+    } catch (e) {
+      if (e instanceof ApiError) setProblems(e.body?.problems ?? [{ code: e.message }]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card title={t("newTransfer")}>
+      <div className="entity-form">
+        <label><span>{t("date")}</span><input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
+        <label><span>{t("trFrom")}</span>
+          <select value={from} onChange={(e) => { setFrom(e.target.value); setLines([{ key: k++, batchId: "", qty: "" }]); }}>
+            {usable.map((s) => <option key={s.id} value={s.id}>{label(s)} ({n(s.units)})</option>)}
+          </select>
+        </label>
+        <label><span>{t("trTo")}</span>
+          <select value={to} onChange={(e) => setTo(e.target.value)}>
+            <option value="">{t("choose")}</option>
+            {usable.filter((s) => s.id !== from).map((s) => <option key={s.id} value={s.id}>{label(s)}</option>)}
+          </select>
+        </label>
+        <label className="wide"><span>{t("notes")}</span><input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500} /></label>
+      </div>
+      {toStore && <p className="muted small">{toStore.kind === "rep" ? t("trToRepHint") : t("trDirectHint")}</p>}
+      {lines.map((l) => (
+        <div className="adj-row" key={l.key}>
+          <select value={l.batchId} onChange={(e) => set(l.key, { batchId: e.target.value })}>
+            <option value="">{t("batch")}…</option>
+            {stock.data?.map((b) => <option key={b.batchId} value={b.batchId}>{b.product} · {b.batchNo} · {fmtDate(b.expiryDate)} · {n(b.onHand)}</option>)}
+          </select>
+          <input inputMode="numeric" placeholder={t("qty")} value={l.qty} dir="ltr" onChange={(e) => set(l.key, { qty: e.target.value })} />
+          <button type="button" className="small" onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((x) => x.key !== l.key) : ls))}>{t("remove")}</button>
+        </div>
+      ))}
+      <button type="button" className="link add-line" onClick={() => setLines((ls) => [...ls, { key: k++, batchId: "", qty: "" }])}>{t("addLine")}</button>
+      {problems.length > 0 && <ul className="problems">{problemText(problems).map((p) => <li key={p}>{p}</li>)}</ul>}
+      <div className="entry-actions">
+        <button type="button" onClick={onCancel}>{t("cancel")}</button>
+        <button className="primary" disabled={busy || !to || !lines.some((l) => l.batchId && Number(l.qty) > 0)} onClick={submit}>{busy ? t("posting") : t("sendTransfer")}</button>
+      </div>
+    </Card>
+  );
+}
+

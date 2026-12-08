@@ -3,6 +3,7 @@ import { auditStmt, requireRole } from "../lib/guard";
 import { customerScope } from "../lib/scope";
 import { readJson, str } from "../lib/validate";
 import type { AppEnv } from "../types";
+import { postingStore } from "../lib/stores";
 
 // Stock in (goods receipts → batches), stock adjustments (write-offs, samples,
 // counts) and customer returns (credit notes). Each posting is one D1 batch.
@@ -92,6 +93,9 @@ stock.post("/goods-receipts", stockAdmin, async (c) => {
   const problems: Problem[] = [];
   const date = checkDate(body, problems);
   const supplierId = typeof body?.supplierId === "string" && body.supplierId ? body.supplierId : null;
+  // New stock arrives in the main store or a branch.
+  const store = await postingStore(c, body?.storeId, ["main", "branch"]);
+  if (!store) problems.push({ code: "store_not_found" });
   const supplier = supplierId
     ? await db.prepare("SELECT id, terms_days FROM suppliers WHERE company_id = ? AND id = ?").bind(co, supplierId).first<{ id: string; terms_days: number | null }>()
     : null;
@@ -148,16 +152,16 @@ stock.post("/goods-receipts", stockAdmin, async (c) => {
   const billId = crypto.randomUUID();
   const dueDate = new Date(Date.parse(date) + (supplier?.terms_days ?? 0) * 86_400_000).toISOString().slice(0, 10);
   const stmts: D1PreparedStatement[] = [
-    db.prepare(`INSERT INTO goods_receipts (id, company_id, number, date, supplier_id, is_opening, status, notes, created_by) VALUES (?1, ?2, ${nextNo("goods_receipt")}, ?3, ?4, ?5, 'posted', ?6, ?7)`)
-      .bind(id, co, date, supplier?.id ?? null, supplier ? 0 : 1, notes, user.id),
+    db.prepare(`INSERT INTO goods_receipts (id, company_id, number, date, supplier_id, is_opening, status, notes, created_by, store_id) VALUES (?1, ?2, ${nextNo("goods_receipt")}, ?3, ?4, ?5, 'posted', ?6, ?7, ?8)`)
+      .bind(id, co, date, supplier?.id ?? null, supplier ? 0 : 1, notes, user.id, store!.id),
     bump(db, co, "goods_receipt"),
     ...lines.flatMap((l) => [
       l.isNew
         ? db.prepare("INSERT INTO batches (id, company_id, product_id, batch_no, expiry_date, unit_cost, sale_price, goods_receipt_id, qty_received) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(l.batchId, co, l.productId, l.batchNo, l.expiry, l.unitCost, l.salePrice, id, l.qty)
         : db.prepare("UPDATE batches SET qty_received = qty_received + ? WHERE id = ?").bind(l.qty, l.batchId),
-      db.prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id) VALUES (?, ?, ?, ?, ?, 'receipt', 'goods_receipt', ?)")
-        .bind(crypto.randomUUID(), co, l.batchId, date, l.qty, id),
+      db.prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id, store_id) VALUES (?, ?, ?, ?, ?, 'receipt', 'goods_receipt', ?, ?)")
+        .bind(crypto.randomUUID(), co, l.batchId, date, l.qty, id, store!.id),
     ]),
     ...(wantBill
       ? [
@@ -187,14 +191,14 @@ stock.post("/goods-receipts/:id/void", voider, async (c) => {
     .first();
   if (paid) return c.json({ error: "invalid", problems: [{ code: "bill_paid" }] }, 409);
   const { results: moves } = await db
-    .prepare("SELECT batch_id, qty FROM stock_movements WHERE company_id = ? AND source_type = 'goods_receipt' AND source_id = ?")
+    .prepare("SELECT batch_id, qty, store_id FROM stock_movements WHERE company_id = ? AND source_type = 'goods_receipt' AND source_id = ?")
     .bind(co, g.id)
-    .all<{ batch_id: string; qty: number }>();
+    .all<{ batch_id: string; qty: number; store_id: string }>();
   // Reversing fails (stock_never_negative) if the stock has already been sold.
   const fail = await runBatch(c, [
     db.prepare("UPDATE goods_receipts SET status = 'void', notes = COALESCE(notes || ' | ', '') || ? WHERE id = ?").bind(`Void: ${reason}`, g.id),
     db.prepare("UPDATE supplier_bills SET status = 'void' WHERE goods_receipt_id = ? AND status = 'posted'").bind(g.id),
-    ...moves.map((m) => db.prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id) VALUES (?, ?, ?, ?, ?, 'void', 'goods_receipt', ?)").bind(crypto.randomUUID(), co, m.batch_id, todayStr(), -m.qty, g.id)),
+    ...moves.map((m) => db.prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id, store_id) VALUES (?, ?, ?, ?, ?, 'void', 'goods_receipt', ?, ?)").bind(crypto.randomUUID(), co, m.batch_id, todayStr(), -m.qty, g.id, m.store_id)),
     auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "goods_receipts", entityId: g.id, action: "void", after: { reason } }),
   ]);
   if (fail) return c.json({ error: "invalid", problems: [{ code: "stock_already_used" }] }, 409);
@@ -234,12 +238,16 @@ stock.post("/adjustments", stockAdmin, async (c) => {
   if (repId && !(await db.prepare("SELECT 1 FROM reps WHERE company_id = ? AND id = ?").bind(co, repId).first())) problems.push({ code: "rep_not_found" });
   const notes = str(body?.notes, 500);
   if (reason === "other" && !notes) problems.push({ code: "notes_required" });
+  // Samples leave the main store; other adjustments can be in any store (e.g. a rep's stock count).
+  const store = await postingStore(c, body?.storeId, reason === "sample" ? ["main"] : ["main", "branch", "rep"]);
+  if (!store) problems.push({ code: "store_not_found" });
   const raw = Array.isArray(body?.lines) ? (body!.lines as Record<string, unknown>[]).slice(0, 50) : [];
   if (!raw.length) problems.push({ code: "no_lines" });
 
   const batchIds = [...new Set(raw.map((l) => l?.batchId).filter((x): x is string => typeof x === "string"))];
   const stockRows = batchIds.length
-    ? (await db.prepare(`SELECT s.batch_id, s.batch_no, s.on_hand, p.name FROM v_batch_stock s JOIN products p ON p.id = s.product_id WHERE s.company_id = ? AND s.batch_id IN (${batchIds.map(() => "?").join(",")})`).bind(co, ...batchIds).all<{ batch_id: string; batch_no: string; on_hand: number; name: string }>()).results
+    ? (await db.prepare(`SELECT b.id AS batch_id, b.batch_no, COALESCE((SELECT SUM(m.qty) FROM stock_movements m WHERE m.company_id = b.company_id AND m.store_id = ?2 AND m.batch_id = b.id), 0) AS on_hand, p.name
+                            FROM batches b JOIN products p ON p.id = b.product_id WHERE b.company_id = ?1 AND b.id IN (${batchIds.map((_, i) => `?${i + 3}`).join(",")})`).bind(co, store?.id ?? "", ...batchIds).all<{ batch_id: string; batch_no: string; on_hand: number; name: string }>()).results
     : [];
   const lines: { batchId: string; qty: number }[] = [];
   raw.forEach((l, i) => {
@@ -257,15 +265,15 @@ stock.post("/adjustments", stockAdmin, async (c) => {
   const id = crypto.randomUUID();
   const moveType = reason === "sample" ? "sample" : reason === "count" ? "count" : "adjustment";
   const fail = await runBatch(c, [
-    db.prepare(`INSERT INTO stock_adjustments (id, company_id, number, date, reason, rep_id, status, notes, created_by) VALUES (?1, ?2, ${nextNo("adjustment")}, ?3, ?4, ?5, 'posted', ?6, ?7)`)
-      .bind(id, co, date, reason, repId, notes, user.id),
+    db.prepare(`INSERT INTO stock_adjustments (id, company_id, number, date, reason, rep_id, status, notes, created_by, store_id) VALUES (?1, ?2, ${nextNo("adjustment")}, ?3, ?4, ?5, 'posted', ?6, ?7, ?8)`)
+      .bind(id, co, date, reason, repId, notes, user.id, store!.id),
     bump(db, co, "adjustment"),
     ...lines.flatMap((l) => [
       db.prepare("INSERT INTO stock_adjustment_lines (id, company_id, adjustment_id, batch_id, qty) VALUES (?, ?, ?, ?, ?)").bind(crypto.randomUUID(), co, id, l.batchId, l.qty),
-      db.prepare(`INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id) VALUES (?, ?, ?, ?, ?, '${moveType}', 'stock_adjustment', ?)`)
-        .bind(crypto.randomUUID(), co, l.batchId, date, l.qty, id),
+      db.prepare(`INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id, store_id) VALUES (?, ?, ?, ?, ?, '${moveType}', 'stock_adjustment', ?, ?)`)
+        .bind(crypto.randomUUID(), co, l.batchId, date, l.qty, id, store!.id),
     ]),
-    auditStmt(db, { companyId: co, userId: user.id, entity: "stock_adjustments", entityId: id, action: "post", after: { reason, lines } }),
+    auditStmt(db, { companyId: co, userId: user.id, entity: "stock_adjustments", entityId: id, action: "post", after: { reason, lines, store: store!.id } }),
   ]);
   return fail ?? c.json({ id }, 201);
 });
@@ -278,10 +286,10 @@ stock.post("/adjustments/:id/void", voider, async (c) => {
   const a = await db.prepare("SELECT id, status FROM stock_adjustments WHERE company_id = ? AND id = ?").bind(co, c.req.param("id")).first<{ id: string; status: string }>();
   if (!a) return c.json({ error: "not_found" }, 404);
   if (a.status !== "posted") return c.json({ error: "invalid", problems: [{ code: "not_posted" }] }, 409);
-  const { results: moves } = await db.prepare("SELECT batch_id, qty FROM stock_movements WHERE company_id = ? AND source_type = 'stock_adjustment' AND source_id = ?").bind(co, a.id).all<{ batch_id: string; qty: number }>();
+  const { results: moves } = await db.prepare("SELECT batch_id, qty, store_id FROM stock_movements WHERE company_id = ? AND source_type = 'stock_adjustment' AND source_id = ?").bind(co, a.id).all<{ batch_id: string; qty: number; store_id: string }>();
   const fail = await runBatch(c, [
     db.prepare("UPDATE stock_adjustments SET status = 'void', notes = COALESCE(notes || ' | ', '') || ? WHERE id = ?").bind(`Void: ${reason}`, a.id),
-    ...moves.map((m) => db.prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id) VALUES (?, ?, ?, ?, ?, 'void', 'stock_adjustment', ?)").bind(crypto.randomUUID(), co, m.batch_id, todayStr(), -m.qty, a.id)),
+    ...moves.map((m) => db.prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id, store_id) VALUES (?, ?, ?, ?, ?, 'void', 'stock_adjustment', ?, ?)").bind(crypto.randomUUID(), co, m.batch_id, todayStr(), -m.qty, a.id, m.store_id)),
     auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "stock_adjustments", entityId: a.id, action: "void", after: { reason } }),
   ]);
   if (fail) return c.json({ error: "invalid", problems: [{ code: "stock_already_used" }] }, 409);
@@ -338,11 +346,13 @@ stock.post("/credit-notes", returnsAdmin, async (c) => {
   let customerId: string | null = null;
   let repId: string | null = null;
   let invoiceId: string | null = null;
+  let invoiceStore: string | null = null;
 
   if (typeof body?.invoiceId === "string" && body.invoiceId) {
-    const inv = await db.prepare("SELECT id, customer_id, rep_id, status FROM sales_invoices WHERE company_id = ? AND id = ?").bind(co, body.invoiceId).first<{ id: string; customer_id: string; rep_id: string | null; status: string }>();
+    const inv = await db.prepare("SELECT id, customer_id, rep_id, status, store_id FROM sales_invoices WHERE company_id = ? AND id = ?").bind(co, body.invoiceId).first<{ id: string; customer_id: string; rep_id: string | null; status: string; store_id: string | null }>();
     if (!inv || inv.status !== "posted") return c.json({ error: "invalid", problems: [{ code: "invoice_not_found" }] }, 422);
     invoiceId = inv.id;
+    invoiceStore = inv.store_id;
     customerId = inv.customer_id;
     repId = inv.rep_id;
     const { results: il } = await db
@@ -394,20 +404,22 @@ stock.post("/credit-notes", returnsAdmin, async (c) => {
       lines.push({ invoiceLineId: null, productId: b.product_id, batchId: b.id, qty, unitPrice: price, discountBp, vatBp: b.vat_bp, unitCost: b.unit_cost, restock: l.restock === false ? 0 : 1, net, vat: Math.round((net * b.vat_bp) / 10_000) });
     });
   }
+  const store = await postingStore(c, body?.storeId || invoiceStore, ["main", "branch", "rep"]);
+  if (!store) problems.push({ code: "store_not_found" });
   if (problems.length) return c.json({ error: "invalid", problems }, 422);
 
   const subtotal = lines.reduce((s, l) => s + l.net, 0);
   const vatTotal = lines.reduce((s, l) => s + l.vat, 0);
   const id = crypto.randomUUID();
   await db.batch([
-    db.prepare(`INSERT INTO credit_notes (id, company_id, number, date, invoice_id, customer_id, rep_id, reason, status, subtotal, vat_total, total, created_by) VALUES (?1, ?2, ${nextNo("credit_note")}, ?3, ?4, ?5, ?6, ?7, 'posted', ?8, ?9, ?10, ?11)`)
-      .bind(id, co, date, invoiceId, customerId, repId, reason, subtotal, vatTotal, subtotal + vatTotal, user.id),
+    db.prepare(`INSERT INTO credit_notes (id, company_id, number, date, invoice_id, customer_id, rep_id, reason, status, subtotal, vat_total, total, created_by, store_id) VALUES (?1, ?2, ${nextNo("credit_note")}, ?3, ?4, ?5, ?6, ?7, 'posted', ?8, ?9, ?10, ?11, ?12)`)
+      .bind(id, co, date, invoiceId, customerId, repId, reason, subtotal, vatTotal, subtotal + vatTotal, user.id, store!.id),
     bump(db, co, "credit_note"),
     ...lines.flatMap((l) => [
       db.prepare("INSERT INTO credit_note_lines (id, company_id, credit_note_id, invoice_line_id, product_id, batch_id, qty, unit_price, discount_bp, unit_cost, restock, net_amount, vat_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(crypto.randomUUID(), co, id, l.invoiceLineId, l.productId, l.batchId, l.qty, l.unitPrice, l.discountBp, l.unitCost, l.restock, l.net, l.vat),
       ...(l.restock
-        ? [db.prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id) VALUES (?, ?, ?, ?, ?, 'return', 'credit_note', ?)").bind(crypto.randomUUID(), co, l.batchId, date, l.qty, id)]
+        ? [db.prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id, store_id) VALUES (?, ?, ?, ?, ?, 'return', 'credit_note', ?, ?)").bind(crypto.randomUUID(), co, l.batchId, date, l.qty, id, store!.id)]
         : []),
     ]),
     auditStmt(db, { companyId: co, userId: user.id, entity: "credit_notes", entityId: id, action: "post", after: { total: subtotal + vatTotal, invoiceId, lines: lines.length } }),
@@ -424,10 +436,10 @@ stock.post("/credit-notes/:id/void", voider, async (c) => {
   const n = await db.prepare("SELECT id, status, reason FROM credit_notes WHERE company_id = ? AND id = ?").bind(co, c.req.param("id")).first<{ id: string; status: string; reason: string }>();
   if (!n) return c.json({ error: "not_found" }, 404);
   if (n.status !== "posted") return c.json({ error: "invalid", problems: [{ code: "not_posted" }] }, 409);
-  const { results: moves } = await db.prepare("SELECT batch_id, qty FROM stock_movements WHERE company_id = ? AND source_type = 'credit_note' AND source_id = ?").bind(co, n.id).all<{ batch_id: string; qty: number }>();
+  const { results: moves } = await db.prepare("SELECT batch_id, qty, store_id FROM stock_movements WHERE company_id = ? AND source_type = 'credit_note' AND source_id = ?").bind(co, n.id).all<{ batch_id: string; qty: number; store_id: string }>();
   const fail = await runBatch(c, [
     db.prepare("UPDATE credit_notes SET status = 'void', reason = reason || ' | Void: ' || ? WHERE id = ?").bind(reason, n.id),
-    ...moves.map((m) => db.prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id) VALUES (?, ?, ?, ?, ?, 'void', 'credit_note', ?)").bind(crypto.randomUUID(), co, m.batch_id, todayStr(), -m.qty, n.id)),
+    ...moves.map((m) => db.prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id, store_id) VALUES (?, ?, ?, ?, ?, 'void', 'credit_note', ?, ?)").bind(crypto.randomUUID(), co, m.batch_id, todayStr(), -m.qty, n.id, m.store_id)),
     auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "credit_notes", entityId: n.id, action: "void", after: { reason } }),
   ]);
   if (fail) return c.json({ error: "invalid", problems: [{ code: "stock_already_used" }] }, 409);

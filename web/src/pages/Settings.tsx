@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { StoresSettings } from "../components/stores";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { EntityForm, send, type Field } from "../components/form";
 import { Async, Badge, Card, PageHead, Table } from "../components/ui";
@@ -88,6 +89,7 @@ export function Settings() {
       {tab === "company" && owner && <DangerZone base={base} />}
       {tab === "users" && owner && <Team />}
       {tab === "organization" && <Organization canEdit={owner || role === "accountant"} />}
+      {tab === "salesTab" && <StoresSettings base={base} canEdit={owner} />}
       {tab === "salesTab" && <CashCategories base={base} canEdit={role === "owner" || role === "accountant"} />}
       {tab === "hrTab" && <PaySettings canEdit={owner} />}
       {tab === "crmTab" && (owner ? <><CrmSettings /><ServiceTypes /></> : <ServiceTypes />)}

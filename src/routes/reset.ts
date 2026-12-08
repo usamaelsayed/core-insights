@@ -46,6 +46,8 @@ const WIPE = [
   "supplier_bills",
   "stock_adjustment_lines",
   "stock_adjustments",
+  "stock_transfer_lines",
+  "stock_transfers",
   "stock_movements",
   "batches",
   "goods_receipts",

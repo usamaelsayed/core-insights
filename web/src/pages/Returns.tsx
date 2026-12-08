@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { StorePicker, useStores } from "../components/stores";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { CustomerPicker, toPiastres, VoidButton, type EntryCustomer } from "../components/entry";
@@ -60,6 +61,9 @@ export function NewReturn() {
   const [free, setFree] = useState<{ key: number; batchId: string; qty: string; price: string; restock: boolean }[]>([{ key: 1, batchId: "", qty: "", price: "", restock: true }]);
   const [date, setDate] = useState(today());
   const [reason, setReason] = useState("");
+  // Where returned goods go back to: empty = the invoice's own store (or the main store).
+  const stores = useStores(base);
+  const [storeId, setStoreId] = useState("");
   const [problems, setProblems] = useState<{ code: string }[]>([]);
   const [busy, setBusy] = useState(false);
 
@@ -92,8 +96,8 @@ export function NewReturn() {
     setProblems([]);
     try {
       const body = mode === "invoice"
-        ? { invoiceId: invoice?.id, date, reason, lines: lines.filter((l) => Number(qty[l.id]) > 0).map((l) => ({ invoiceLineId: l.id, qty: Number(qty[l.id]), restock: restock[l.id] })) }
-        : { customerId: customer?.id, date, reason, lines: free.filter((l) => l.batchId).map((l) => ({ batchId: l.batchId, qty: Number(l.qty), unitPrice: l.price ? toPiastres(l.price) : undefined, restock: l.restock })) };
+        ? { invoiceId: invoice?.id, storeId: storeId || undefined, date, reason, lines: lines.filter((l) => Number(qty[l.id]) > 0).map((l) => ({ invoiceLineId: l.id, qty: Number(qty[l.id]), restock: restock[l.id] })) }
+        : { customerId: customer?.id, storeId: storeId || undefined, date, reason, lines: free.filter((l) => l.batchId).map((l) => ({ batchId: l.batchId, qty: Number(l.qty), unitPrice: l.price ? toPiastres(l.price) : undefined, restock: l.restock })) };
       await api(`${base}/credit-notes`, { body });
       nav("../returns", { replace: true });
     } catch (e) {
@@ -163,6 +167,11 @@ export function NewReturn() {
             </div>
             <button type="button" className="link add-line" onClick={() => setFree((fs) => [...fs, { key: Date.now(), batchId: "", qty: "", price: "", restock: true }])}>{t("addLine")}</button>
           </>
+        )}
+        {(stores.data ?? []).filter((s) => s.active && s.kind !== "transit").length > 1 && (
+          <div className="toolbar" style={{ marginTop: 12 }}>
+            <StorePicker stores={stores.data} kinds={["main", "branch", "rep"]} value={storeId} onChange={setStoreId} allLabel={mode === "invoice" ? t("invoiceStore") : t("mainStore")} label={t("returnToStore")} />
+          </div>
         )}
         <label className="notes">{t("reason")} *<input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} /></label>
         {problems.length > 0 && <ul className="problems">{problemText(problems).map((p) => <li key={p}>{p}</li>)}</ul>}

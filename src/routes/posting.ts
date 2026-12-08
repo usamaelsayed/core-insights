@@ -3,6 +3,7 @@ import { auditStmt, requireRole } from "../lib/guard";
 import { customerScope } from "../lib/scope";
 import { readJson, str } from "../lib/validate";
 import type { AppEnv } from "../types";
+import { postingStore, storeBatchesSql } from "../lib/stores";
 
 // Data entry: sales invoices and customer receipts.
 // Every posting runs as ONE D1 batch (a single transaction): the document, its
@@ -83,15 +84,17 @@ async function openInvoices(db: D1Database, companyId: string, customerId: strin
 posting.get("/entry/products", async (c) => {
   const co = c.get("companyId");
   const t = todayStr();
+  const store = await postingStore(c, c.req.query("storeId"), ["main", "branch", "rep"]);
+  if (!store) return c.json({ error: "store_not_found" }, 404);
   const { results } = await c.env.DB.prepare(
     `SELECT p.id, p.name, COALESCE(p.vat_bp, comp.default_vat_bp) AS vatBp,
             s.batch_id AS batchId, s.batch_no AS batchNo, s.expiry_date AS expiryDate, s.on_hand AS onHand, s.sale_price AS salePrice
        FROM products p JOIN companies comp ON comp.id = p.company_id
-       LEFT JOIN v_batch_stock s ON s.product_id = p.id AND s.on_hand > 0 AND s.expiry_date > ?
-      WHERE p.company_id = ? AND p.active = 1
+       LEFT JOIN (${storeBatchesSql}) s ON s.product_id = p.id AND s.expiry_date > ?3
+      WHERE p.company_id = ?1 AND p.active = 1
       ORDER BY p.name, s.expiry_date`,
   )
-    .bind(t, co)
+    .bind(co, store.id, t)
     .all<{ id: string; name: string; vatBp: number; batchId: string | null; batchNo: string; expiryDate: string; onHand: number; salePrice: number }>();
   const map = new Map<string, { id: string; name: string; vatBp: number; onHand: number; batches: unknown[] }>();
   for (const r of results) {
@@ -140,6 +143,9 @@ posting.post("/invoices", canInvoice, async (c) => {
   const cu = await loadCustomer(c, body?.customerId, d);
   if (!cu) problems.push({ code: "customer_not_found" });
   else if (!cu.active) problems.push({ code: "customer_inactive" });
+  // The store the goods leave from: the main store, a branch, or a rep's stock.
+  const store = await postingStore(c, body?.storeId, ["main", "branch", "rep"]);
+  if (!store) return c.json({ error: "invalid", problems: [{ code: "store_not_found" }] }, 422);
 
   const rawLines = Array.isArray(body?.lines) ? (body!.lines as Record<string, unknown>[]) : [];
   if (!rawLines.length) problems.push({ code: "no_lines" });
@@ -154,11 +160,11 @@ posting.post("/invoices", canInvoice, async (c) => {
             `SELECT p.id AS product_id, p.name, COALESCE(p.vat_bp, comp.default_vat_bp) AS vat_bp,
                     s.batch_id, s.batch_no, s.expiry_date, s.on_hand, s.unit_cost, s.sale_price
                FROM products p JOIN companies comp ON comp.id = p.company_id
-               LEFT JOIN v_batch_stock s ON s.product_id = p.id AND s.on_hand > 0
-              WHERE p.company_id = ? AND p.active = 1 AND p.id IN (${productIds.map(() => "?").join(",")})
+               LEFT JOIN (${storeBatchesSql}) s ON s.product_id = p.id
+              WHERE p.company_id = ?1 AND p.active = 1 AND p.id IN (${productIds.map((_, i) => `?${i + 3}`).join(",")})
               ORDER BY s.expiry_date`,
           )
-          .bind(co, ...productIds)
+          .bind(co, store.id, ...productIds)
           .all<{
             product_id: string; name: string; vat_bp: number; batch_id: string | null; batch_no: string; expiry_date: string;
             on_hand: number; unit_cost: number; sale_price: number;
@@ -230,6 +236,7 @@ posting.post("/invoices", canInvoice, async (c) => {
   const critical = addDays(d, cu?.expiry_critical_days ?? 90);
   const preview = {
     customer: cu ? { id: cu.id, name: cu.name, code: cu.code } : null,
+    store: { id: store.id, name: store.name, kind: store.kind },
     date: d, dueDate: addDays(d, cu?.terms_days ?? 0),
     lines: plan.map(({ unitCost, ...l }) => ({ ...l, nearExpiry: l.expiryDate <= critical })),
     subtotal, vatTotal, total,
@@ -247,11 +254,11 @@ posting.post("/invoices", canInvoice, async (c) => {
     db
       .prepare(
         `INSERT INTO sales_invoices (id, company_id, number, date, due_date, customer_id, brick_id, rep_id, status,
-                                     subtotal, vat_total, total, notes, created_by, posted_at)
+                                     subtotal, vat_total, total, notes, created_by, posted_at, store_id)
          VALUES (?1, ?2, (SELECT prefix || next_no FROM number_series WHERE company_id = ?2 AND series = 'invoice'),
-                 ?3, ?4, ?5, ?6, ?7, 'posted', ?8, ?9, ?10, ?11, ?12, ?13)`,
+                 ?3, ?4, ?5, ?6, ?7, 'posted', ?8, ?9, ?10, ?11, ?12, ?13, ?14)`,
       )
-      .bind(id, co, d, preview.dueDate, cu!.id, cu!.brick_id, cu!.rep_id, subtotal, vatTotal, total, notes, user.id, now),
+      .bind(id, co, d, preview.dueDate, cu!.id, cu!.brick_id, cu!.rep_id, subtotal, vatTotal, total, notes, user.id, now, store.id),
     db.prepare("UPDATE number_series SET next_no = next_no + 1 WHERE company_id = ? AND series = 'invoice'").bind(co),
     ...plan.flatMap((l, i) => [
       db
@@ -262,12 +269,12 @@ posting.post("/invoices", canInvoice, async (c) => {
         )
         .bind(crypto.randomUUID(), co, id, i + 1, l.productId, l.batchId, l.qty, l.unitPrice, l.discountBp, l.vatBp, l.net, l.vat, l.unitCost, l.overrideReason),
       db
-        .prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id) VALUES (?, ?, ?, ?, ?, 'sale', 'sales_invoice', ?)")
-        .bind(crypto.randomUUID(), co, l.batchId, d, -l.qty, id),
+        .prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id, store_id) VALUES (?, ?, ?, ?, ?, 'sale', 'sales_invoice', ?, ?)")
+        .bind(crypto.randomUUID(), co, l.batchId, d, -l.qty, id, store.id),
     ]),
     auditStmt(db, {
       companyId: co, userId: user.id, entity: "sales_invoices", entityId: id, action: "post",
-      after: { total, lines: plan.length, creditOverride: overLimit ? { reason: creditReason, balanceAfter, limit } : undefined },
+      after: { total, lines: plan.length, store: store.id, creditOverride: overLimit ? { reason: creditReason, balanceAfter, limit } : undefined },
     }),
   ];
   try {
@@ -302,16 +309,16 @@ posting.post("/invoices/:id/void", canVoid, async (c) => {
   if (linked?.n) return c.json({ error: "invalid", problems: [{ code: "has_payments_or_returns" }] }, 409);
 
   const { results: moves } = await db
-    .prepare("SELECT batch_id, date, qty FROM stock_movements WHERE company_id = ? AND source_type = 'sales_invoice' AND source_id = ?")
+    .prepare("SELECT batch_id, date, qty, store_id FROM stock_movements WHERE company_id = ? AND source_type = 'sales_invoice' AND source_id = ?")
     .bind(co, inv.id)
-    .all<{ batch_id: string; qty: number }>();
+    .all<{ batch_id: string; qty: number; store_id: string }>();
   const today = todayStr();
   await db.batch([
     db.prepare("UPDATE sales_invoices SET status = 'void', void_reason = ? WHERE id = ? AND status = 'posted'").bind(reason, inv.id),
     ...moves.map((m) =>
       db
-        .prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id) VALUES (?, ?, ?, ?, ?, 'void', 'sales_invoice', ?)")
-        .bind(crypto.randomUUID(), co, m.batch_id, today, -m.qty, inv.id),
+        .prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id, store_id) VALUES (?, ?, ?, ?, ?, 'void', 'sales_invoice', ?, ?)")
+        .bind(crypto.randomUUID(), co, m.batch_id, today, -m.qty, inv.id, m.store_id),
     ),
     auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "sales_invoices", entityId: inv.id, action: "void", before: { status: "posted", total: inv.total }, after: { reason } }),
   ]);

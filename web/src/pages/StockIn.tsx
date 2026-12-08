@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { toPiastres, VoidButton } from "../components/entry";
+import { mainStoreId, StorePicker, useStores } from "../components/stores";
 import { Async, Badge, Card, PageHead, Table } from "../components/ui";
 import { date as fmtDate, egp, n, today } from "../format";
 import { useI18n, useProblems, type Key } from "../i18n";
@@ -54,6 +55,8 @@ function StockInForm({ base, onDone, onCancel }: { base: string; onDone: () => v
   const problemText = useProblems();
   const products = useApi<{ id: string; name: string; active: number }[]>(`${base}/products`);
   const suppliers = useApi<{ id: string; name: string }[]>(`${base}/suppliers`);
+  const stores = useStores(base);
+  const [storeId, setStoreId] = useState(mainStoreId(base.split("/")[2]));
   const [date, setDate] = useState(today());
   const [supplierId, setSupplierId] = useState("");
   const [createBill, setCreateBill] = useState(true);
@@ -71,7 +74,7 @@ function StockInForm({ base, onDone, onCancel }: { base: string; onDone: () => v
     try {
       await api(`${base}/goods-receipts`, {
         body: {
-          date, supplierId: supplierId || null, createBill: !!supplierId && createBill, supplierRef: supplierRef || undefined, notes: notes || undefined,
+          date, storeId, supplierId: supplierId || null, createBill: !!supplierId && createBill, supplierRef: supplierRef || undefined, notes: notes || undefined,
           lines: lines.filter((l) => l.productId).map((l) => ({
             productId: l.productId, batchNo: l.batchNo, expiryDate: l.expiryDate || undefined, qty: Number(l.qty),
             unitCost: l.unitCost ? toPiastres(l.unitCost) : undefined, salePrice: l.salePrice ? toPiastres(l.salePrice) : undefined,
@@ -90,6 +93,7 @@ function StockInForm({ base, onDone, onCancel }: { base: string; onDone: () => v
     <Card title={t("newStockIn")}>
       <div className="entity-form">
         <label><span>{t("date")}</span><input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
+        <StorePicker stores={stores.data} kinds={["main", "branch"]} value={storeId} onChange={setStoreId} label={t("intoStore")} />
         <label><span>{t("supplier")}</span>
           <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
             <option value="">{t("openingStock")}</option>
@@ -140,7 +144,9 @@ export function Adjustments() {
   const role = useCompany()?.role ?? "";
   const base = `/c/${companyId}`;
   const list = useApi<Adj[]>(`${base}/adjustments`);
-  const inv = useApi<{ batches: Batch[] }>(`${base}/inventory`);
+  const stores = useStores(base);
+  const [storeId, setStoreId] = useState(mainStoreId(companyId!));
+  const inv = useApi<{ batches: Batch[] }>(`${base}/inventory?storeId=${encodeURIComponent(storeId)}`);
   const reps = useApi<{ id: string; name: string; active: number }[]>(`${base}/reps`);
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("expired");
@@ -156,7 +162,7 @@ export function Adjustments() {
     setProblems([]);
     try {
       await api(`${base}/adjustments`, {
-        body: { date, reason, repId: repId || undefined, notes: notes || undefined, lines: lines.filter((l) => l.batchId).map((l) => ({ batchId: l.batchId, qty: Number(l.qty) })) },
+        body: { date, reason, storeId: reason === "sample" ? mainStoreId(companyId!) : storeId, repId: repId || undefined, notes: notes || undefined, lines: lines.filter((l) => l.batchId).map((l) => ({ batchId: l.batchId, qty: Number(l.qty) })) },
       });
       setOpen(false);
       setLines([{ key: k++, batchId: "", qty: "" }]);
@@ -177,10 +183,11 @@ export function Adjustments() {
           <div className="entity-form">
             <label><span>{t("date")}</span><input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
             <label><span>{t("reason")}</span>
-              <select value={reason} onChange={(e) => setReason(e.target.value)}>
+              <select value={reason} onChange={(e) => { setReason(e.target.value); if (e.target.value === "sample") setStoreId(mainStoreId(companyId!)); }}>
                 {["expired", "damaged", "sample", "count", "other"].map((r) => <option key={r} value={r}>{t(r as Key)}</option>)}
               </select>
             </label>
+            {reason !== "sample" && <StorePicker stores={stores.data} kinds={["main", "branch", "rep"]} value={storeId} onChange={(id) => { setStoreId(id); setLines([{ key: k++, batchId: "", qty: "" }]); }} />}
             {reason === "sample" && (
               <label><span>{t("rep")}</span>
                 <select value={repId} onChange={(e) => setRepId(e.target.value)}>
