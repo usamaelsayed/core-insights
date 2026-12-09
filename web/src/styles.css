@@ -596,3 +596,67 @@ select { max-width: 100%; }
 .import-counts { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
 .import-counts .chip { border: 1px solid var(--line, #ddd); border-radius: 999px; padding: 3px 10px; font-size: 13px; }
 .import-ref td { vertical-align: top; }
+
+/* In-app dialog (replaces the browser's alert / confirm / prompt) */
+.dlg-backdrop { position: fixed; inset: 0; background: rgba(10, 25, 30, 0.45); z-index: 100; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.dlg { background: var(--card, #fff); border-radius: 14px; box-shadow: 0 12px 40px rgba(0,0,0,.25); width: min(420px, 100%); padding: 20px; display: grid; gap: 14px; animation: dlg-in .12s ease-out; }
+.dlg-text { margin: 0; font-size: 16px; line-height: 1.6; white-space: pre-line; }
+.dlg input, .dlg textarea { width: 100%; }
+.dlg-actions { display: flex; gap: 8px; justify-content: flex-start; flex-wrap: wrap; }
+.dlg-actions button { min-width: 96px; }
+@keyframes dlg-in { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* ── Tables: less important columns step aside on laptop screens (phones get the card view). */
+@media (min-width: 761px) and (max-width: 1440px) {
+  .table-wrap:not(.stacked) .col-minor { display: none; }
+}
+
+/* ── Home: the rep's workday */
+.workday { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 900px) { .workday { grid-template-columns: minmax(0, 1fr); } }
+.big-action {
+  display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 56px; margin-bottom: 12px;
+  border-radius: 12px; background: var(--brand); color: #fff; font-size: 18px; font-weight: 700; text-decoration: none;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--brand) 30%, transparent);
+}
+.big-action:hover { filter: brightness(1.05); text-decoration: none; }
+.big-action svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
+.today-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 2px; }
+.today-list li { display: flex; align-items: baseline; gap: 8px; padding: 7px 4px; border-bottom: 1px solid var(--line); }
+.today-list li:last-child { border-bottom: 0; }
+.today-list .tick { flex: 0 0 20px; height: 20px; border-radius: 50%; border: 2px solid var(--line); display: inline-grid; place-items: center; font-size: 12px; align-self: center; }
+.today-list li.done .tick { background: var(--good); border-color: var(--good); color: #fff; }
+.today-list li.done .strong { text-decoration: line-through; color: var(--ink-2); }
+.prog { margin: 6px 0 16px; }
+.prog-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; margin-bottom: 6px; flex-wrap: wrap; }
+.prog-track { height: 10px; border-radius: 99px; background: var(--brand-soft); overflow: hidden; }
+.prog-fill { height: 100%; border-radius: 99px; background: var(--brand); transition: width .4s; }
+
+/* ── Home: one line per app for owners and managers */
+.snapshot .snap-row { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; flex-wrap: wrap; }
+.snapshot .snap-row:last-child { border-bottom: 0; }
+.snapshot .snap-row:hover { background: var(--brand-soft); text-decoration: none; }
+.snapshot .snap-row svg { width: 22px; height: 22px; fill: none; stroke: var(--brand); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 auto; }
+.snap-name { font-weight: 700; min-width: 120px; }
+.snap-chips { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; }
+.chip { display: inline-block; padding: 3px 10px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); font-size: 13px; white-space: nowrap; }
+.chip.warn { background: var(--warn-bg); border-color: var(--warn); color: var(--ink); }
+.chip.bad { background: var(--bad-bg); border-color: var(--bad); color: var(--bad); }
+
+/* ── Phone: the rep's bottom bar */
+.bottom-nav { display: none; }
+@media (max-width: 760px) {
+  .has-bottom-nav .content { padding-bottom: 84px; }
+  .bottom-nav {
+    display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; inset: auto 0 0 0; z-index: 30;
+    background: var(--card); border-top: 1px solid var(--line); padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
+    box-shadow: 0 -2px 10px rgba(0,0,0,.06);
+  }
+  .bottom-nav a, .bottom-nav button {
+    display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; min-height: 52px; justify-content: center;
+    color: var(--ink-2); font-size: 11.5px; text-decoration: none; background: none; border: 0; border-radius: 10px; font: inherit; font-size: 11.5px; cursor: pointer;
+  }
+  .bottom-nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .bottom-nav a.active { color: var(--brand); font-weight: 700; background: var(--brand-soft); }
+  .nav-open .bottom-nav { display: none; }
+}

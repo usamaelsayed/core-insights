@@ -4,6 +4,7 @@ import { egp, n } from "../format";
 import { useI18n } from "../i18n";
 import { useApi } from "../session";
 import { Async, Badge, Card, Table } from "./ui";
+import { ask } from "./dialog";
 
 export type StoreKind = "main" | "branch" | "rep" | "transit";
 export type Store = { id: string; name: string; kind: StoreKind; repId: string | null; active: number; units: number; value: number | null; pending: number; inReach: boolean };
@@ -66,8 +67,8 @@ export function StoresSettings({ base, canEdit }: { base: string; canEdit: boole
       setErr(code === "store_not_empty" ? t("storeNotEmpty") : t("genericError"));
     }
   }
-  const rename = (s: Store) => {
-    const v = prompt(t("storeName"), s.name);
+  const rename = async (s: Store) => {
+    const v = await ask.prompt(t("storeName"), { value: s.name, required: true });
     if (v && v.trim() && v !== s.name) run(() => api(`${base}/stores/${s.id}`, { method: "PATCH", body: { name: v.trim() } }));
   };
 

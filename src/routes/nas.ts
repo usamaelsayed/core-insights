@@ -611,6 +611,21 @@ const TOTALS = `COUNT(l.employee_id) AS people, COALESCE(SUM(l.gross),0) AS gros
   COALESCE(SUM(l.ins_employee),0) AS insEmployee, COALESCE(SUM(l.ins_employer),0) AS insEmployer, COALESCE(SUM(l.tax),0) AS tax,
   COALESCE(SUM(l.martyrs),0) AS martyrs, COALESCE(SUM(l.incentive),0) AS incentive, COALESCE(SUM(l.advance_deduction),0) AS advances`;
 
+/** The home page line for HR: requests still open and the latest payroll run. */
+nas.get("/nas/summary", hrAdmin, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const [open, run] = await db.batch([
+    db.prepare(
+      `SELECT (SELECT COUNT(*) FROM leave_requests WHERE company_id = ?1 AND status = 'pending')
+             + (SELECT COUNT(*) FROM allowance_claims WHERE company_id = ?1 AND status = 'pending')
+             + (SELECT COUNT(*) FROM advances WHERE company_id = ?1 AND status = 'pending') AS n`,
+    ).bind(co),
+    db.prepare("SELECT month, status FROM payroll_runs WHERE company_id = ? AND status <> 'void' ORDER BY month DESC LIMIT 1").bind(co),
+  ]);
+  return c.json({ pendingRequests: (open.results[0] as { n: number }).n, payroll: run.results[0] ?? null });
+});
+
 nas.get("/nas/payroll", hrAdmin, async (c) => {
   const { results } = await c.env.DB
     .prepare(

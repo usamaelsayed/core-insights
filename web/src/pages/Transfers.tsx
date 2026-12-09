@@ -7,6 +7,7 @@ import { date as fmtDate, n, today } from "../format";
 import { useI18n, useProblems } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi } from "../session";
+import { ask } from "../components/dialog";
 
 export type Transfer = {
   id: string; number: string; date: string; status: "sent" | "received" | "cancelled"; short: number; notes: string | null; receiveNote: string | null;
@@ -37,8 +38,8 @@ export function Transfers() {
   const name = (x: Transfer, side: "from" | "to") => label({ name: side === "from" ? x.fromName : x.toName, kind: (side === "from" ? x.fromKind : x.toKind) as never });
 
   async function cancel(x: Transfer) {
-    if (!confirm(t("trCancelConfirm"))) return;
-    await api(`${base}/transfers/${x.id}/cancel`, { body: {} }).catch(() => alert(t("genericError")));
+    if (!(await ask.confirm(t("trCancelConfirm"), { danger: true }))) return;
+    await api(`${base}/transfers/${x.id}/cancel`, { body: {} }).catch(() => ask.alert(t("genericError")));
     list.reload();
     stores.reload();
   }

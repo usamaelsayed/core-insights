@@ -5,6 +5,7 @@ import { Async, Badge, PageHead, Table } from "../components/ui";
 import { date, egp } from "../format";
 import { useI18n, type Key } from "../i18n";
 import { useApi } from "../session";
+import { ask } from "../components/dialog";
 
 type Row = {
   id: string; kind: string; entityId: string | null; summary: string; amount: number | null; status: string; note: string | null; createdAt: string;
@@ -22,7 +23,7 @@ export function Approvals() {
   const [err, setErr] = useState<string | null>(null);
 
   async function decide(r: Row, decision: "approved" | "rejected") {
-    const note = decision === "rejected" ? prompt(t("decisionNote")) : "";
+    const note = decision === "rejected" ? await ask.prompt(t("decisionNote"), { multiline: true, okLabel: t("reject"), danger: true }) : "";
     if (note === null) return;
     setBusy(r.id);
     setErr(null);

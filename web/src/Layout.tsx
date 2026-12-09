@@ -106,19 +106,37 @@ export const appOfPage = (page: string) => PAGE_APP.get(page) ?? null;
 /** Pages a rep who leads others on a dotted line (acting supervisor) also gets. */
 export const DOTTED_PAGES = ["crm-team"];
 
-/** The menu of an app as this member sees it. `dotted`: a rep login that leads a dotted-line team. */
-export function visibleGroups(app: AppDef, role: string, limited: boolean, dotted = false) {
+/** Pages about the member's own work; a login that is nobody on the staff list does not get them. */
+export const PERSONAL_PAGES = ["crm-today", "crm-plan", "my-requests"];
+
+/**
+ * The menu of an app as this member sees it. `dotted`: a rep login that leads a dotted-line team.
+ * `linked`: the login is someone on the staff list (false hides the personal pages).
+ */
+export function visibleGroups(app: AppDef, role: string, limited: boolean, dotted = false, linked = true) {
   const extra = (to: string) => dotted && role === "rep" && DOTTED_PAGES.includes(to);
   return app.groups
-    .map((g) => ({ ...g, items: g.items.filter((n) => extra(n.to) || ((!n.roles || n.roles.includes(role)) && !(n.roles === FIN && limited) && (role !== "rep" || REP_PAGES.has(n.to)))) }))
+    .map((g) => ({ ...g, items: g.items.filter((n) => (linked || !PERSONAL_PAGES.includes(n.to)) && (extra(n.to) || ((!n.roles || n.roles.includes(role)) && !(n.roles === FIN && limited) && (role !== "rep" || REP_PAGES.has(n.to))))) }))
     .filter((g) => g.items.length);
 }
-/** The apps this member can open, each with the page it opens on. */
-export function visibleApps(role: string, limited: boolean, dotted = false) {
+/** The apps this member can open, each with the page it opens on (managers open Visits on the team page). */
+export function visibleApps(role: string, limited: boolean, dotted = false, linked = true) {
   return APPS.filter((a) => !a.roles || a.roles.includes(role))
-    .map((a) => ({ app: a, first: visibleGroups(a, role, limited, dotted)[0]?.items[0]?.to }))
+    .map((a) => {
+      const items = visibleGroups(a, role, limited, dotted, linked).flatMap((g) => g.items);
+      const team = role !== "rep" ? items.find((i) => i.to === "crm-team") : undefined;
+      return { app: a, first: (team ?? items[0])?.to };
+    })
     .filter((x): x is { app: AppDef; first: string } => !!x.first);
 }
+
+/** The phone bar along the bottom for reps. */
+const BOTTOM_NAV: { to: string; key: Key; icon: string }[] = [
+  { to: "home", key: "navToday", icon: ICON.home },
+  { to: "crm-plan", key: "navPlan", icon: "M4 5h16v16H4zM4 10h16M9 3v4M15 3v4" },
+  { to: "doctors", key: "doctors", icon: "M4 4v6a6 6 0 0 0 12 0V4M10 16v2a4 4 0 0 0 8 0v-3M18 15a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" },
+  { to: "my-requests", key: "myRequests", icon: "M9 5h6M9 3h6v4H9zM5 5h2v16h10V5h2M9 12h6M9 16h4" },
+];
 
 export const useCompany = () => {
   const { companyId } = useParams();
@@ -143,7 +161,7 @@ export function Layout() {
   const loc = useLocation();
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
-  const scope = useApi<{ limited: boolean; dottedTeam?: number }>(companyId ? `/c/${companyId}/my-scope` : null);
+  const scope = useApi<{ limited: boolean; dottedTeam?: number; linked?: boolean }>(companyId ? `/c/${companyId}/my-scope` : null);
 
   // Some browser extensions hang for minutes inside their own click listener on
   // links that stay on screen (the sidebar). Handle a plain left click here, in
@@ -184,6 +202,7 @@ export function Layout() {
   // A rep who opens another page by its address goes back home.
   const page = loc.pathname.split("/")[3] ?? "home";
   const dotted = (scope.data?.dottedTeam ?? 0) > 0;
+  const linked = scope.data?.linked !== false;
   // (A dotted-line lead's team page waits for the scope to load before deciding.)
   if (company.role === "rep" && !REP_PAGES.has(page) && !(DOTTED_PAGES.includes(page) && (scope.data == null || dotted)))
     return <Navigate to={`/c/${company.id}/home`} replace />;
@@ -204,7 +223,7 @@ export function Layout() {
     : undefined;
 
   return (
-    <div className={`shell ${open ? "nav-open" : ""}`} style={theme}>
+    <div className={`shell ${open ? "nav-open" : ""} ${company.role === "rep" ? "has-bottom-nav" : ""}`} style={theme}>
       <aside className="side" onClick={() => setOpen(false)}>
         <div className="brand">
           {company.brandLogo ? <img className="logo" src={company.brandLogo} alt="" /> : <Logo />}
@@ -221,7 +240,7 @@ export function Layout() {
                 <NavLink to="home" end><svg viewBox="0 0 24 24" aria-hidden><path d={ICON.apps} /></svg>{t("allApps")}</NavLink>
               </div>
               <div className="nav-app">{t(app.key)}</div>
-              {visibleGroups(app, company.role, limited, dotted).map((g, i) => (
+              {visibleGroups(app, company.role, limited, dotted, linked).map((g, i) => (
                 <div key={i} className="nav-group">
                   {g.group && <div className="nav-head">{t(g.group)}</div>}
                   {g.items.map((n) => (
@@ -236,7 +255,7 @@ export function Layout() {
           ) : (
             <div className="nav-group">
               <NavLink to="home"><svg viewBox="0 0 24 24" aria-hidden><path d={ICON.home} /></svg>{t("home")}</NavLink>
-              {visibleApps(company.role, limited, dotted).map(({ app: a, first }) => (
+              {visibleApps(company.role, limited, dotted, linked).map(({ app: a, first }) => (
                 <NavLink key={a.id} to={first}><svg viewBox="0 0 24 24" aria-hidden><path d={a.icon} /></svg>{t(a.key)}</NavLink>
               ))}
             </div>
@@ -270,6 +289,20 @@ export function Layout() {
           </ErrorBoundary>
         </main>
       </div>
+      {company.role === "rep" && (
+        <nav className="bottom-nav" onClickCapture={onNavClickCapture}>
+          {BOTTOM_NAV.map((b) => (
+            <NavLink key={b.to} to={b.to} end>
+              <svg viewBox="0 0 24 24" aria-hidden><path d={b.icon} /></svg>
+              <span>{t(b.key)}</span>
+            </NavLink>
+          ))}
+          <button type="button" onClick={() => setOpen(true)}>
+            <svg viewBox="0 0 24 24" aria-hidden><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+            <span>{t("navMore")}</span>
+          </button>
+        </nav>
+      )}
     </div>
   );
 }

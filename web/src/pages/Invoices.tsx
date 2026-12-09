@@ -21,13 +21,13 @@ export function Invoices() {
 
   const cols: Col<Row>[] = [
     { key: "number", label: t("number"), value: (r) => Number(r.number) || r.number, className: "strong" },
-    { key: "date", label: t("date"), render: (r) => date(r.date) },
     { key: "customer", label: t("customer"), render: (r) => <Link to={`../customers/${r.customerId}`} onClick={(e) => e.stopPropagation()}>{r.customer}</Link> },
-    { key: "rep", label: t("rep"), render: (r) => r.rep ?? <span className="muted">{t("unassigned")}</span> },
-    { key: "lines", label: t("lines"), num: true },
-    { key: "dueDate", label: t("dueDate"), render: (r) => date(r.dueDate) },
-    { key: "status", label: t("status"), render: (r) => <Badge value={r.status} /> },
     { key: "total", label: `${t("total")} (${t("egp")})`, num: true, render: (r) => egp(r.total), total: (rows) => egp(sum(rows.filter((r) => r.status === "posted"), (r) => r.total)) },
+    { key: "status", label: t("status"), render: (r) => <Badge value={r.status} /> },
+    { key: "date", label: t("date"), render: (r) => date(r.date) },
+    { key: "rep", label: t("rep"), render: (r) => r.rep ?? <span className="muted">{t("unassigned")}</span> },
+    { key: "dueDate", label: t("dueDate"), render: (r) => date(r.dueDate), className: "col-minor" },
+    { key: "lines", label: t("lines"), num: true, className: "col-minor" },
   ];
 
   return (

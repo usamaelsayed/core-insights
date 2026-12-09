@@ -6,6 +6,7 @@ import { Async, Badge, Card, Kpi, PageHead, Table, type Col } from "../component
 import { date, egp, n, today } from "../format";
 import { useI18n, useLabel, type Key } from "../i18n";
 import { useApi } from "../session";
+import { ask } from "../components/dialog";
 
 type Leave = { id: string; type: string; fromDate: string; toDate: string; days: number; status: string; note: string | null };
 type Claim = { id: string; date: string; kind: string; amount: number; note: string | null; status: string; paidOn: string | null };
@@ -55,7 +56,7 @@ export function MyRequests() {
   const [slip, setSlip] = useState<Slip | null>(null);
 
   const withdraw = async (kind: string, id: string) => {
-    if (!confirm(t("confirmWithdraw"))) return;
+    if (!(await ask.confirm(t("confirmWithdraw"), { danger: true }))) return;
     await api(`${base}/requests/${kind}/${id}/cancel`, { method: "POST", body: {} });
     me.reload();
   };

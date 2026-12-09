@@ -7,6 +7,7 @@ import { date, egp, n, today } from "../format";
 import { useI18n, useLabel, type Key } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi } from "../session";
+import { ask } from "../components/dialog";
 
 type Req = {
   id: string; kind: "leave" | "allowance" | "advance"; sub: string | null; date: string; toDate: string | null; days: number | null;
@@ -94,7 +95,7 @@ function Requests() {
     res.reload();
   });
   const cancel = (r: Req) => run(async () => {
-    if (!confirm(t("confirmWithdraw"))) return;
+    if (!(await ask.confirm(t("confirmWithdraw"), { danger: true }))) return;
     await api(`${base}/requests/${r.kind}/${r.id}/cancel`, { method: "POST", body: {} });
     res.reload();
   });

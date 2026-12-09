@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { myEmployee } from "./routes/nas";
 import { readSession } from "./auth/session";
 import { auth } from "./routes/auth";
 import { brand, brandForHost, normalHost } from "./routes/brand";
@@ -149,7 +150,9 @@ scoped.get("/my-scope", async (c) => {
     `SELECT COUNT(*) AS n FROM employees x JOIN employees me ON me.id = x.dotted_manager_id
       WHERE x.company_id = ?1 AND x.status = 'active' AND me.status = 'active' AND me.user_id = ?2`,
   ).bind(c.get("companyId"), c.get("user").id).first<{ n: number }>();
-  return c.json({ limited: isLimited(c), areas: c.get("scope").bricks?.length ?? null, dottedTeam: row?.n ?? 0 });
+  // linked: the login is someone on the staff list, so the personal pages (my visits, my plan, my requests) apply.
+  const linked = !!(await myEmployee(c));
+  return c.json({ limited: isLimited(c), areas: c.get("scope").bricks?.length ?? null, dottedTeam: row?.n ?? 0, linked });
 });
 
 scoped.route("/", sales);

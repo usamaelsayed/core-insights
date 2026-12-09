@@ -835,6 +835,54 @@ crm.get("/crm/team", async (c) => {
   return c.json(results);
 });
 
+/** The home page numbers: my workday and month (a field person), my team's month (a manager), doctors waiting for approval. */
+crm.get("/crm/summary", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const t = today();
+  const month = monthOf(t);
+  const from = `${month}-01`;
+  const to = lastDay(month);
+  const me = await myEmployee(c);
+  let mine = null;
+  if (me) {
+    const field = await fieldOf(db, co, me.id, t);
+    if (field.repId) {
+      const [day, plan, done, area] = await db.batch([
+        db.prepare(
+          `SELECT i.id, COALESCE(d.name, cu.name) AS name, d.specialty, d.potential,
+                  EXISTS (SELECT 1 FROM visits v WHERE v.plan_item_id = i.id AND v.status = 'done') AS done
+             FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id LEFT JOIN doctors d ON d.id = i.doctor_id LEFT JOIN customers cu ON cu.id = i.customer_id
+            WHERE i.company_id = ? AND p.employee_id = ? AND i.date = ? ORDER BY d.potential, name`,
+        ).bind(co, me.id, t),
+        db.prepare("SELECT p.status, (SELECT COUNT(*) FROM plan_items i WHERE i.plan_id = p.id) AS planned FROM visit_plans p WHERE p.company_id = ? AND p.employee_id = ? AND p.month = ? LIMIT 1")
+          .bind(co, me.id, month),
+        db.prepare(
+          `SELECT COUNT(*) AS visits, COUNT(DISTINCT doctor_id) AS doctorsSeen, COALESCE(SUM(plan_item_id IS NOT NULL), 0) AS fromPlan, COALESCE(SUM(date = ?4), 0) AS visitsToday
+             FROM visits WHERE company_id = ?1 AND employee_id = ?2 AND status = 'done' AND date BETWEEN ?3 AND ?5`,
+        ).bind(co, me.id, from, t, to),
+        db.prepare(`SELECT COUNT(*) AS n FROM doctors WHERE company_id = ? AND status = 'approved' AND brick_id IN (${inList(field.bricks)})`).bind(co),
+      ]);
+      const p = plan.results[0] as { status: string; planned: number } | undefined;
+      const v = done.results[0] as { visits: number; doctorsSeen: number; fromPlan: number; visitsToday: number };
+      mine = { today: day.results, planStatus: p?.status ?? null, planned: p?.planned ?? 0, ...v, doctors: (area.results[0] as { n: number }).n };
+    }
+  }
+  // Everyone else in my reach who works the field.
+  const team = await db.prepare(
+    `SELECT COUNT(*) AS reps, COALESCE(SUM(planned), 0) AS planned, COALESCE(SUM(visits), 0) AS visits, COALESCE(SUM(seen), 0) AS doctorsSeen, COALESCE(SUM(doctors), 0) AS doctors FROM (
+       SELECT (SELECT COUNT(*) FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id WHERE p.company_id = ?1 AND p.employee_id = e.id AND p.month = ?5) AS planned,
+              (SELECT COUNT(*) FROM visits v WHERE v.company_id = ?1 AND v.employee_id = e.id AND v.status = 'done' AND v.date BETWEEN ?2 AND ?3) AS visits,
+              (SELECT COUNT(DISTINCT v.doctor_id) FROM visits v WHERE v.company_id = ?1 AND v.employee_id = e.id AND v.status = 'done' AND v.date BETWEEN ?2 AND ?3) AS seen,
+              (SELECT COUNT(*) FROM doctors d WHERE d.company_id = ?1 AND d.status = 'approved' AND d.brick_id IN
+                 (SELECT a.brick_id FROM rep_brick_assignments a WHERE a.rep_id = r.id AND a.valid_from <= ?4 AND (a.valid_to IS NULL OR a.valid_to >= ?4))) AS doctors
+         FROM employees e JOIN reps r ON r.employee_id = e.id
+        WHERE e.company_id = ?1 AND e.status = 'active' AND e.id <> ?6 AND ${employeeScope(c, "e")})`,
+  ).bind(co, from, to, t, month, me?.id ?? "").first<{ reps: number; planned: number; visits: number; doctorsSeen: number; doctors: number }>();
+  const pend = await db.prepare(`SELECT COUNT(*) AS n FROM doctors d WHERE d.company_id = ? AND d.status = 'pending' AND ${customerScope(c, "d").sql}`).bind(co).first<{ n: number }>();
+  return c.json({ month, mine, team: team && team.reps ? team : null, pendingDoctors: pend?.n ?? 0 });
+});
+
 /** Double visits waiting for me to confirm. */
 crm.get("/crm/double-visits", async (c) => {
   const db = c.env.DB;

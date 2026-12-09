@@ -10,6 +10,7 @@ import { useApi } from "../session";
 import { DoctorActivities } from "./Activities";
 import { DoctorImport } from "./DoctorImport";
 import { cacheGet, cachePut, dropQueued, enqueue, flush, isNetworkError, queued, type QueuedVisit } from "../offline";
+import { ask } from "../components/dialog";
 
 // ───────────────────────── shared bits ─────────────────────────
 
@@ -95,12 +96,12 @@ export function CrmToday() {
     queue.some((q) => q.body.date === day && !q.error && (p.doctorId ? q.body.doctorId === p.doctorId : q.body.customerId === p.customerId));
 
   const voidVisit = async (id: string) => {
-    if (!confirm(t("confirmUndoVisit"))) return;
+    if (!(await ask.confirm(t("confirmUndoVisit"), { danger: true }))) return;
     try {
       await api(`/c/${companyId}/crm/visits/${id}/void`, { body: {} });
       live.reload();
     } catch (e) {
-      alert(errOf(e, errText));
+      await ask.alert(errOf(e, errText));
     }
   };
 
@@ -335,7 +336,7 @@ export function CrmPlan() {
   const errText = useFieldError();
 
   const act = async (fn: () => Promise<unknown>, confirmText?: string) => {
-    if (confirmText && !confirm(confirmText)) return;
+    if (confirmText && !(await ask.confirm(confirmText))) return;
     setBusy(true);
     setErr(null);
     try {

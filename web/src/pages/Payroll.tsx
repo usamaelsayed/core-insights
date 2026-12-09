@@ -8,6 +8,7 @@ import { useI18n } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi } from "../session";
 import { SlipLines } from "./MyRequests";
+import { ask } from "../components/dialog";
 
 type Run = { id: string; month: string; status: string; payDate: string | null; people: number; gross: number; net: number; insEmployee: number; insEmployer: number; tax: number; martyrs: number; incentive: number; advances: number };
 type Line = {
@@ -80,7 +81,7 @@ export function PayrollRun() {
   const errText = useFieldError();
 
   const act = async (path: string, method = "POST", confirmText?: string, after?: () => void) => {
-    if (confirmText && !confirm(confirmText)) return;
+    if (confirmText && !(await ask.confirm(confirmText))) return;
     setBusy(true);
     setErr(null);
     try {

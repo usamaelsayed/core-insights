@@ -3,13 +3,23 @@ import { qs } from "../api";
 import { Async, Card, Kpi } from "../components/ui";
 import { date as fmtDate, egp, n, today } from "../format";
 import { roleKey, useI18n } from "../i18n";
-import { useCompany, visibleApps } from "../Layout";
+import { APPS, useCompany, visibleApps } from "../Layout";
 import { useApi, useSession } from "../session";
 
 type Dash = {
   kpis: { sales: number; collected: number; collectionRate: number | null; ar: number; over90: number; activeCustomers: number };
   alerts: { expiring: unknown[]; lowStock: unknown[] };
 };
+type Summary = {
+  month: string;
+  mine: null | {
+    today: { id: string; name: string; specialty: string | null; potential: string | null; done: number }[];
+    planStatus: string | null; planned: number; visits: number; fromPlan: number; visitsToday: number; doctorsSeen: number; doctors: number;
+  };
+  team: null | { reps: number; planned: number; visits: number; doctorsSeen: number; doctors: number };
+  pendingDoctors: number;
+};
+type HrSummary = { pendingRequests: number; payroll: { month: string; status: string } | null };
 type Approval = { id: string; kind: string; summary: string; amount: number | null; createdAt: string; requester: string | null };
 
 /** Landing page after login: the apps, this month's numbers in the member's reach, and what waits for them. */
@@ -22,7 +32,11 @@ export function Home() {
   const from = today().slice(0, 8) + "01";
   const dash = useApi<Dash>(`${base}/dashboard${qs({ from, to: today() })}`);
   const inbox = useApi<Approval[]>(`${base}/approvals?box=inbox`);
-  const scope = useApi<{ limited: boolean; areas: number | null; dottedTeam?: number }>(`${base}/my-scope`);
+  const scope = useApi<{ limited: boolean; areas: number | null; dottedTeam?: number; linked?: boolean }>(`${base}/my-scope`);
+  const summary = useApi<Summary>(`${base}/crm/summary`);
+  const hrAdmin = ["owner", "accountant"].includes(company.role);
+  const hr = useApi<HrSummary>(hrAdmin ? `${base}/nas/summary` : null);
+  const mine = summary.data?.mine;
   const hour = new Date().getHours();
   const isRep = company.role === "rep";
   // A rep with goods sent to them that they have not accepted yet.
@@ -45,8 +59,13 @@ export function Home() {
         <Link to="../my-stock" className="notice warn">{t("goodsWaiting")} ({n(waiting)}) ←</Link>
       )}
 
+      {mine && <Workday m={mine} />}
+
+      {!isRep && <Snapshot s={summary.data} hr={hrAdmin ? hr.data : undefined} dash={dash.data} />}
+      {isRep && summary.data?.team && <Snapshot s={summary.data} dash={undefined} />}
+
       <div className="app-tiles big">
-        {visibleApps(company.role, !!scope.data?.limited, (scope.data?.dottedTeam ?? 0) > 0).map(({ app: a, first }) => (
+        {visibleApps(company.role, !!scope.data?.limited, (scope.data?.dottedTeam ?? 0) > 0, scope.data?.linked !== false).map(({ app: a, first }) => (
           <Link key={a.id} to={`../${first}`} className="app-tile">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d={a.icon} /></svg>
             <div className="app-name">{t(a.key)}</div>
@@ -56,7 +75,7 @@ export function Home() {
       </div>
 
       <div className="home-grid">
-        <Card title={t("thisMonth")}>
+        <Card title={isRep ? t("myNumbers") : t("thisMonth")}>
           <Async q={dash}>
             {(d) => (
               <div className="kpis">
@@ -90,5 +109,93 @@ export function Home() {
         </Card>
       </div>
     </div>
+  );
+}
+
+const ratio = (a: number, b: number) => (b > 0 ? Math.min(1, a / b) : 0);
+
+function Bar({ label, value, of, unit }: { label: string; value: number; of: number; unit?: string }) {
+  const r = ratio(value, of);
+  return (
+    <div className="prog">
+      <div className="prog-head"><span>{label}</span><b>{n(value)} / {n(of)}{unit ? ` ${unit}` : ""} · {Math.round(r * 100)}%</b></div>
+      <div className="prog-track"><div className="prog-fill" style={{ width: `${r * 100}%` }} /></div>
+    </div>
+  );
+}
+
+/** A field person's day: today's plan, the big "log a visit" button, and how the month is going. */
+function Workday({ m }: { m: NonNullable<Summary["mine"]> }) {
+  const { t } = useI18n();
+  const left = m.today.filter((x) => !x.done).length;
+  return (
+    <div className="workday">
+      <Card title={t("todayPlan")} extra={<Link to="../crm-plan" className="small">{t("crmPlan")}</Link>}>
+        <Link to="../crm-today" className="big-action">
+          <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
+          {t("logVisitBig")}
+        </Link>
+        {m.today.length ? (
+          <>
+            <div className="muted small">{n(m.today.length - left)} / {n(m.today.length)} {t("doneToday")}</div>
+            <ul className="today-list">
+              {m.today.map((x) => (
+                <li key={x.id} className={x.done ? "done" : ""}>
+                  <span className="tick" aria-hidden>{x.done ? "✓" : ""}</span>
+                  <span className="strong">{x.name}</span>
+                  <span className="muted small">{[x.specialty, x.potential].filter(Boolean).join(" · ")}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <p className="muted">{m.planStatus ? t("noPlanToday") : t("noPlanMonth")}{m.visitsToday ? ` · ${n(m.visitsToday)} ${t("doneToday")}` : ""}</p>
+        )}
+      </Card>
+      <Card title={t("monthProgress")} extra={m.planStatus ? <span className="muted small">{t("crmPlan")}: {t(m.planStatus as "draft")}</span> : undefined}>
+        <Bar label={t("visitsVsPlan")} value={m.visits} of={m.planned} />
+        <Bar label={t("rp_coverage")} value={m.doctorsSeen} of={m.doctors} unit={t("doctors")} />
+      </Card>
+    </div>
+  );
+}
+
+/** One line per app with the numbers that matter today. */
+function Snapshot({ s, hr, dash }: { s?: Summary; hr?: HrSummary; dash?: Dash }) {
+  const { t } = useI18n();
+  const icon = (id: string) => APPS.find((a) => a.id === id)!.icon;
+  const rows: { to: string; app: string; name: string; chips: { text: string; tone?: string }[] }[] = [];
+  if (s?.team) {
+    const tm = s.team;
+    rows.push({ to: "../crm-team", app: "crm", name: t("appCrm"), chips: [
+      { text: `${n(tm.visits)} ${t("visitsWord")} / ${n(tm.planned)} ${t("planned")} (${Math.round(ratio(tm.visits, tm.planned) * 100)}%)` },
+      { text: `${t("rp_coverage")} ${Math.round(ratio(tm.doctorsSeen, tm.doctors) * 100)}%` },
+      { text: `${n(s.pendingDoctors)} ${t("pendingDoctors")}`, tone: s.pendingDoctors ? "warn" : undefined },
+    ] });
+  }
+  if (hr) {
+    rows.push({ to: "../hr-desk", app: "hr", name: t("appNas"), chips: [
+      { text: `${n(hr.pendingRequests)} ${t("pendingRequests")}`, tone: hr.pendingRequests ? "warn" : undefined },
+      { text: hr.payroll ? `${t("payroll")} ${hr.payroll.month}: ${t(hr.payroll.status as "draft")}` : t("noPayrollYet") },
+    ] });
+  }
+  if (dash) {
+    rows.push({ to: "../dashboard", app: "erp", name: t("appErp"), chips: [
+      { text: `${t("sales")} ${egp(dash.kpis.sales, false)}` },
+      { text: `${t("collected")} ${egp(dash.kpis.collected, false)}${dash.kpis.collectionRate != null ? ` (${Math.round(dash.kpis.collectionRate * 100)}%)` : ""}` },
+      ...(dash.kpis.over90 ? [{ text: `${t("over90")} ${egp(dash.kpis.over90, false)}`, tone: "bad" }] : []),
+    ] });
+  }
+  if (!rows.length) return null;
+  return (
+    <Card title={t("snapshot")} className="snapshot">
+      {rows.map((r) => (
+        <Link key={r.app} to={r.to} className="snap-row">
+          <svg viewBox="0 0 24 24" aria-hidden><path d={icon(r.app)} /></svg>
+          <span className="snap-name">{r.name}</span>
+          <span className="snap-chips">{r.chips.map((c, i) => <span key={i} className={`chip ${c.tone ?? ""}`}>{c.text}</span>)}</span>
+        </Link>
+      ))}
+    </Card>
   );
 }

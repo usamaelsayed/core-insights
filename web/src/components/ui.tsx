@@ -155,7 +155,7 @@ export function Table<T>({ rows, cols, onRow, empty, initialSort }: {
           <tfoot>
             <tr>
               {cols.map((c, i) => (
-                <td key={c.key} data-label={i === 0 ? "" : c.label} className={c.num ? "num" : ""}>
+                <td key={c.key} data-label={i === 0 ? "" : c.label} className={`${c.num ? "num" : ""} ${c.className?.includes("col-minor") ? "col-minor" : ""}`}>
                   {c.total ? c.total(rows) : i === 0 ? `${t("total")} (${rows.length})` : ""}
                 </td>
               ))}

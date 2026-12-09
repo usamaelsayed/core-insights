@@ -8,6 +8,7 @@ import { useI18n, type Key } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi } from "../session";
 import type { Position } from "./People";
+import { ask } from "../components/dialog";
 
 type Step = { kind: "manager" | "manager2" | "position" | "pay"; positionId?: string; position?: string | null };
 type ServiceType = { id: string; name: string; steps: Step[]; active: number; used: number };
@@ -213,7 +214,7 @@ function ActivityDetail({ id }: { id: string }) {
                   </>
                 )}
                 {a.can.cancel && !a.can.decide && (
-                  <button className="danger" disabled={busy} onClick={() => confirm(t("confirmWithdraw")) && act("cancel", {})}>{t("withdraw")}</button>
+                  <button className="danger" disabled={busy} onClick={async () => (await ask.confirm(t("confirmWithdraw"), { danger: true })) && act("cancel", {})}>{t("withdraw")}</button>
                 )}
                 {err && <div className="form-error">{err}</div>}
               </Card>
