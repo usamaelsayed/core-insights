@@ -8,6 +8,7 @@ import { useI18n, type Key } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi } from "../session";
 import { DoctorActivities } from "./Activities";
+import { DoctorImport } from "./DoctorImport";
 import { cacheGet, cachePut, dropQueued, enqueue, flush, isNetworkError, queued, type QueuedVisit } from "../offline";
 
 // ───────────────────────── shared bits ─────────────────────────
@@ -481,6 +482,7 @@ export function Doctors() {
   const [status, setStatus] = useState<"approved" | "pending" | "all">("approved");
   const [q, setQ] = useState("");
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const res = useApi<Doctor[]>(`/c/${companyId}/crm/doctors`);
@@ -491,9 +493,18 @@ export function Doctors() {
     <>
       <PageHead title={t("doctors")}>
         <input placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
-        <button className="primary" onClick={() => { setAdding(!adding); setFlash(null); }}>{adding ? t("cancel") : `+ ${t("addDoctor")}`}</button>
+        {(company.role === "owner" || company.role === "sales_manager") && (
+          <button onClick={() => { setImporting(!importing); setAdding(false); setFlash(null); }}>{t("imp_open")}</button>
+        )}
+        <button className="primary" onClick={() => { setAdding(!adding); setImporting(false); setFlash(null); }}>{adding ? t("cancel") : `+ ${t("addDoctor")}`}</button>
       </PageHead>
       {flash && <p className="notice">{flash}</p>}
+      {importing && (
+        <DoctorImport
+          onClose={() => setImporting(false)}
+          onDone={(msg) => { setImporting(false); setFlash(msg); res.reload(); }}
+        />
+      )}
       {adding && fields && (
         <Card title={t("addDoctor")}>
           {company.role !== "owner" && <p className="muted small">{t("doctorNeedsApproval")}</p>}

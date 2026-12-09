@@ -224,6 +224,101 @@ crm.post("/crm/doctors", async (c) => {
   return c.json({ id, status: row.status }, 201);
 });
 
+/**
+ * Add many doctors from a CSV file (read in the browser into rows of text).
+ * `confirm: false` only checks every row and returns the preview; `confirm: true`
+ * adds the good rows and skips the rest. Owner rows are approved at once; a
+ * sales manager's rows go for approval one by one, like a single doctor.
+ */
+const IMPORT_MAX = 2000;
+const LOY_IN: Record<string, string> = { writer: "writer", trial: "trial", non: "non", "يكتب": "writer", "تجربة": "trial", "تجربه": "trial", "لا يكتب": "non", "لايكتب": "non" };
+crm.post("/crm/doctors/import", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const role = c.get("role");
+  if (role !== "owner" && role !== "sales_manager") return c.json({ error: "forbidden" }, 403);
+  const body = await readJson(c);
+  const rows = body?.rows;
+  if (!Array.isArray(rows) || !rows.length) return invalid(c, { rows: "required" });
+  if (rows.length > IMPORT_MAX) return invalid(c, { rows: "too_many" });
+  const confirm = body?.confirm === true;
+  const isOwner = role === "owner";
+  const me = await myEmployee(c);
+  if (!me && !isOwner) return invalid(c, { _: "no_employee" });
+  // Each of a manager's rows opens its own approval request.
+  if (!isOwner && rows.length > 300) return invalid(c, { rows: "too_many" });
+
+  const s = await crmSettings(db, co);
+  const specialtyOf = new Map(s.specialties.map((x) => [x.trim().toLowerCase(), x]));
+  const { results: bricks } = await db.prepare("SELECT id, code FROM bricks WHERE company_id = ?").bind(co).all<{ id: string; code: string }>();
+  const brickOf = new Map(bricks.filter((b) => seesBrick(c, b.id)).map((b) => [b.code.trim().toLowerCase(), b]));
+  const { results: existing } = await db
+    .prepare("SELECT name, brick_id, phone FROM doctors WHERE company_id = ? AND status <> 'rejected'")
+    .bind(co)
+    .all<{ name: string; brick_id: string; phone: string | null }>();
+  const phones = new Set(existing.filter((d) => d.phone).map((d) => d.phone!));
+  const names = new Set(existing.map((d) => `${d.name}|${d.brick_id}`));
+
+  const txt = (x: unknown) => (typeof x === "string" ? x.trim() : x == null ? "" : String(x).trim());
+  const out: { line: number; name: string; area: string; spec: string; status: "ok" | "error" | "duplicate"; errors: Record<string, string>; values?: Record<string, unknown> }[] = [];
+  rows.forEach((raw, i) => {
+    const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const areaCode = txt(r.area);
+    const brick = brickOf.get(areaCode.toLowerCase());
+    const spec = txt(r.specialty);
+    const input = {
+      name: txt(r.name),
+      specialty: s.specialties.length ? specialtyOf.get(spec.toLowerCase()) ?? spec : spec,
+      brickId: brick?.id ?? "",
+      potential: txt(r.potential).toUpperCase(),
+      loyalty: LOY_IN[txt(r.loyalty).toLowerCase()] ?? txt(r.loyalty),
+      phone: txt(r.phone).replace(/[\s-]/g, ""),
+      place: txt(r.place), address: txt(r.address), place2: txt(r.place2), address2: txt(r.address2),
+      bestTime: txt(r.bestTime), note: txt(r.note),
+    };
+    const { values, errors } = readFields(input, DOCTOR, "create");
+    if (!areaCode) errors.brickId = "required";
+    else if (!brick) errors.brickId = "unknown_area";
+    if (!errors.specialty && s.specialties.length && !s.specialties.includes(values.specialty as string)) errors.specialty = "invalid_choice";
+    const line = (typeof r.line === "number" ? r.line : i + 2);
+    if (Object.keys(errors).length) return out.push({ line, name: input.name, area: areaCode, spec: input.specialty, status: "error", errors });
+    const key = `${values.name}|${values.brick_id}`;
+    if ((values.phone && phones.has(values.phone as string)) || names.has(key)) return out.push({ line, name: input.name, area: areaCode, spec: input.specialty, status: "duplicate", errors: {} });
+    if (values.phone) phones.add(values.phone as string);
+    names.add(key);
+    out.push({ line, name: input.name, area: areaCode, spec: input.specialty, status: "ok", errors: {}, values });
+  });
+
+  const good = out.filter((r) => r.status === "ok");
+  const summary = { total: out.length, ok: good.length, errors: out.filter((r) => r.status === "error").length, duplicates: out.filter((r) => r.status === "duplicate").length };
+  if (!confirm) return c.json({ ...summary, rows: out.map(({ values, spec, ...r }) => ({ ...r, specialty: (values?.specialty as string) ?? (spec || null), potential: values?.potential ?? null, loyalty: values?.loyalty ?? null, phone: values?.phone ?? null })) });
+  if (!good.length) return invalid(c, { rows: "nothing_to_add" });
+
+  const day = today();
+  const uid = c.get("user").id;
+  const codeOf = new Map(bricks.map((b) => [b.id, b.code]));
+  const stmts: D1PreparedStatement[] = [
+    audit(c, "doctors", co, "create", { import: true, added: good.length, skipped: out.length - good.length, status: isOwner ? "approved" : "pending" }),
+  ];
+  for (const g of good) {
+    const values = g.values!;
+    const id = crypto.randomUUID();
+    const row = { id, company_id: co, ...values, status: isOwner ? "approved" : "pending", added_by_employee_id: me?.id ?? null, created_by: uid };
+    stmts.push(
+      db.prepare(`INSERT INTO doctors (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?").join(", ")})`).bind(...(Object.values(row) as (string | number | null)[])),
+      db.prepare("INSERT INTO doctor_class_log (id, company_id, doctor_id, date, potential, loyalty, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .bind(crypto.randomUUID(), co, id, day, values.potential, values.loyalty, uid),
+    );
+    if (!isOwner) {
+      const text = `طبيب جديد · ${values.name} · ${values.specialty} · ${values.potential}/${LOY_AR[values.loyalty as string]} · ${codeOf.get(values.brick_id as string) ?? ""}`;
+      const ap = await openApproval(db, { companyId: co, kind: "doctor", entityId: id, summary: text, requesterEmployeeId: me!.id, requestedBy: uid });
+      stmts.push(ap.stmt);
+    }
+  }
+  for (let i = 0; i < stmts.length; i += 300) await db.batch(stmts.slice(i, i + 300));
+  return c.json({ ...summary, added: good.length, status: isOwner ? "approved" : "pending" });
+});
+
 crm.patch("/crm/doctors/:id", async (c) => {
   const db = c.env.DB;
   const co = c.get("companyId");

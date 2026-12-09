@@ -254,6 +254,7 @@ export function Layout() {
           <Link to="home" className="apps-btn" aria-label={t("allApps")} title={t("allApps")}><svg viewBox="0 0 24 24" aria-hidden><path d={ICON.apps} /></svg></Link>
           <div className="topbar-co">{app ? <><b>{t(app.key)}</b><span className="topbar-co-name"> · {name}</span></> : name}</div>
           <button className="lang" onClick={() => setLang(lang === "ar" ? "en" : "ar")}>{t("language")}</button>
+          <QuitButton />
         </div>
         <main className="content">
           <ErrorBoundary key={loc.pathname} title={t("genericError")} reload={t("reloadPage")}>
@@ -262,6 +263,34 @@ export function Layout() {
         </main>
       </div>
     </div>
+  );
+}
+
+// The Android app (and an installed web app) opens with no browser bar, so it
+// gets a quit button. Remember it for the session: the referrer is only set on
+// the first page.
+if (document.referrer.startsWith("android-app://")) sessionStorage.setItem("ci-app", "1");
+const isInstalledApp = () =>
+  sessionStorage.getItem("ci-app") === "1" || window.matchMedia("(display-mode: standalone)").matches || window.matchMedia("(display-mode: fullscreen)").matches;
+
+/**
+ * Close the app. Android closes it on window.close(); if the phone ignores that,
+ * jump back to the first page of the history so one Back press leaves.
+ */
+function quitApp() {
+  window.close();
+  setTimeout(() => {
+    if (history.length > 1) history.go(-(history.length - 1));
+  }, 300);
+}
+
+function QuitButton() {
+  const { t } = useI18n();
+  if (!isInstalledApp()) return null;
+  return (
+    <button className="quit-btn" aria-label={t("quitApp")} title={t("quitApp")} onClick={quitApp}>
+      <svg viewBox="0 0 24 24" aria-hidden><path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0" /></svg>
+    </button>
   );
 }
 

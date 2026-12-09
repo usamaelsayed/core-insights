@@ -568,3 +568,19 @@ select { max-width: 100%; }
   .tabs:not(.scroll) button.active { border-color: var(--brand-2); background: var(--brand-soft); }
   .stacked td { padding: 5px 0; }
 }
+
+/* Quit button (installed app only) */
+.quit-btn { min-height: 36px; width: 36px; padding: 0; color: var(--bad); border-color: var(--bad-bg); }
+.quit-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+@media (max-width: 900px) { .quit-btn { min-height: 34px; width: 34px; } }
+
+/* Doctor list upload */
+.import-steps { display: grid; gap: 12px; justify-items: start; }
+.import-help { margin: 0; padding-inline-start: 20px; display: grid; gap: 6px; }
+.import-help button.link { display: inline; font-weight: 600; }
+.import-ref { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+.import-ref summary { cursor: pointer; font-weight: 600; color: var(--brand-2); }
+.import-ref .facts { margin-top: 10px; }
+.import-ref dd { font-weight: 500; overflow-wrap: anywhere; }
+.file-pick { cursor: pointer; }
+.import-actions { gap: 8px; flex-wrap: wrap; }
