@@ -6,7 +6,8 @@ import type { AppEnv } from "../types";
  *
  * People on the sales line (reps and sales managers) see only their own part
  * of the company:
- *   - themselves and everyone below them in the org chart;
+ *   - themselves and everyone below them in the org chart, including the reps
+ *     they lead as a dotted-line manager (and anyone below those);
  *   - the areas covered today by any of those people;
  *   - every area in a region run by any of those people. An area with no rep
  *     is therefore followed by its region manager (dotted line).
@@ -49,7 +50,7 @@ async function computeScope(c: Context<AppEnv>): Promise<Scope> {
   }
 
   const [emps, head, regionBricks, covered] = await db.batch([
-    db.prepare("SELECT id, manager_id FROM employees WHERE company_id = ? AND status = 'active'").bind(co),
+    db.prepare("SELECT id, manager_id, dotted_manager_id FROM employees WHERE company_id = ? AND status = 'active'").bind(co),
     db.prepare("SELECT sales_head_employee_id AS id FROM companies WHERE id = ?").bind(co),
     db.prepare(
       `SELECT b.id AS brick, g.manager_employee_id AS manager FROM bricks b
@@ -64,10 +65,13 @@ async function computeScope(c: Context<AppEnv>): Promise<Scope> {
 
   // Me and everyone below me.
   const children = new Map<string, string[]>();
-  for (const e of emps.results as { id: string; manager_id: string | null }[]) {
-    if (!e.manager_id) continue;
-    if (!children.has(e.manager_id)) children.set(e.manager_id, []);
-    children.get(e.manager_id)!.push(e.id);
+  const link = (up: string, id: string) => {
+    if (!children.has(up)) children.set(up, []);
+    children.get(up)!.push(id);
+  };
+  for (const e of emps.results as { id: string; manager_id: string | null; dotted_manager_id: string | null }[]) {
+    if (e.manager_id) link(e.manager_id, e.id);
+    if (e.dotted_manager_id && e.dotted_manager_id !== e.manager_id) link(e.dotted_manager_id, e.id);
   }
   const reach = new Set<string>([me.id]);
   const queue = [me.id];

@@ -22,7 +22,7 @@ export function Home() {
   const from = today().slice(0, 8) + "01";
   const dash = useApi<Dash>(`${base}/dashboard${qs({ from, to: today() })}`);
   const inbox = useApi<Approval[]>(`${base}/approvals?box=inbox`);
-  const scope = useApi<{ limited: boolean; areas: number | null }>(`${base}/my-scope`);
+  const scope = useApi<{ limited: boolean; areas: number | null; dottedTeam?: number }>(`${base}/my-scope`);
   const hour = new Date().getHours();
   const isRep = company.role === "rep";
   // A rep with goods sent to them that they have not accepted yet.
@@ -46,7 +46,7 @@ export function Home() {
       )}
 
       <div className="app-tiles big">
-        {visibleApps(company.role, !!scope.data?.limited).map(({ app: a, first }) => (
+        {visibleApps(company.role, !!scope.data?.limited, (scope.data?.dottedTeam ?? 0) > 0).map(({ app: a, first }) => (
           <Link key={a.id} to={`../${first}`} className="app-tile">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d={a.icon} /></svg>
             <div className="app-name">{t(a.key)}</div>

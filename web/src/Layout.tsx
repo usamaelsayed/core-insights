@@ -102,16 +102,20 @@ PAGE_APP.set("receipts", "erp");
 PAGE_APP.set("payroll", "hr");
 export const appOfPage = (page: string) => PAGE_APP.get(page) ?? null;
 
-/** The menu of an app as this member sees it. */
-export function visibleGroups(app: AppDef, role: string, limited: boolean) {
+/** Pages a rep who leads others on a dotted line (acting supervisor) also gets. */
+export const DOTTED_PAGES = ["crm-team"];
+
+/** The menu of an app as this member sees it. `dotted`: a rep login that leads a dotted-line team. */
+export function visibleGroups(app: AppDef, role: string, limited: boolean, dotted = false) {
+  const extra = (to: string) => dotted && role === "rep" && DOTTED_PAGES.includes(to);
   return app.groups
-    .map((g) => ({ ...g, items: g.items.filter((n) => (!n.roles || n.roles.includes(role)) && !(n.roles === FIN && limited) && (role !== "rep" || REP_PAGES.has(n.to))) }))
+    .map((g) => ({ ...g, items: g.items.filter((n) => extra(n.to) || ((!n.roles || n.roles.includes(role)) && !(n.roles === FIN && limited) && (role !== "rep" || REP_PAGES.has(n.to)))) }))
     .filter((g) => g.items.length);
 }
 /** The apps this member can open, each with the page it opens on. */
-export function visibleApps(role: string, limited: boolean) {
+export function visibleApps(role: string, limited: boolean, dotted = false) {
   return APPS.filter((a) => !a.roles || a.roles.includes(role))
-    .map((a) => ({ app: a, first: visibleGroups(a, role, limited)[0]?.items[0]?.to }))
+    .map((a) => ({ app: a, first: visibleGroups(a, role, limited, dotted)[0]?.items[0]?.to }))
     .filter((x): x is { app: AppDef; first: string } => !!x.first);
 }
 
@@ -138,7 +142,7 @@ export function Layout() {
   const loc = useLocation();
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
-  const scope = useApi<{ limited: boolean }>(companyId ? `/c/${companyId}/my-scope` : null);
+  const scope = useApi<{ limited: boolean; dottedTeam?: number }>(companyId ? `/c/${companyId}/my-scope` : null);
 
   // Some browser extensions hang for minutes inside their own click listener on
   // links that stay on screen (the sidebar). Handle a plain left click here, in
@@ -178,7 +182,10 @@ export function Layout() {
   if (!company) return <Navigate to="/" replace />;
   // A rep who opens another page by its address goes back home.
   const page = loc.pathname.split("/")[3] ?? "home";
-  if (company.role === "rep" && !REP_PAGES.has(page)) return <Navigate to={`/c/${company.id}/home`} replace />;
+  const dotted = (scope.data?.dottedTeam ?? 0) > 0;
+  // (A dotted-line lead's team page waits for the scope to load before deciding.)
+  if (company.role === "rep" && !REP_PAGES.has(page) && !(DOTTED_PAGES.includes(page) && (scope.data == null || dotted)))
+    return <Navigate to={`/c/${company.id}/home`} replace />;
   const name = lang === "ar" ? company.nameAr : company.nameEn;
   const limited = !!scope.data?.limited;
   const appId = appOfPage(page);
@@ -213,7 +220,7 @@ export function Layout() {
                 <NavLink to="home" end><svg viewBox="0 0 24 24" aria-hidden><path d={ICON.apps} /></svg>{t("allApps")}</NavLink>
               </div>
               <div className="nav-app">{t(app.key)}</div>
-              {visibleGroups(app, company.role, limited).map((g, i) => (
+              {visibleGroups(app, company.role, limited, dotted).map((g, i) => (
                 <div key={i} className="nav-group">
                   {g.group && <div className="nav-head">{t(g.group)}</div>}
                   {g.items.map((n) => (
@@ -228,7 +235,7 @@ export function Layout() {
           ) : (
             <div className="nav-group">
               <NavLink to="home"><svg viewBox="0 0 24 24" aria-hidden><path d={ICON.home} /></svg>{t("home")}</NavLink>
-              {visibleApps(company.role, limited).map(({ app: a, first }) => (
+              {visibleApps(company.role, limited, dotted).map(({ app: a, first }) => (
                 <NavLink key={a.id} to={first}><svg viewBox="0 0 24 24" aria-hidden><path d={a.icon} /></svg>{t(a.key)}</NavLink>
               ))}
             </div>

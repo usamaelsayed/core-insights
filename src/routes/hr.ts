@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { HANDLERS, employeeOfUser, type ApprovalRow } from "../lib/approvals";
+import { HANDLERS, employeeOfUser, mayDecide, overseenByMe, type ApprovalRow } from "../lib/approvals";
 import { insertStmt, readFields, uniqueError, updateStmt, v, type Spec } from "../lib/fields";
 import { auditStmt, requireRole } from "../lib/guard";
 import { readJson, str } from "../lib/validate";
@@ -153,8 +153,11 @@ hr.get("/employees", staff, async (c) => {
             d.name AS department, e.manager_id AS managerId, m.full_name AS manager, e.phone, e.email,
             e.hire_date AS hireDate, e.status, e.left_date AS leftDate, e.user_id AS userId, u.full_name AS login,
             r.id AS repId, r.code AS repCode,
-            (SELECT COUNT(*) FROM employees x WHERE x.manager_id = e.id AND x.status = 'active') AS reports
+            (SELECT COUNT(*) FROM employees x WHERE x.manager_id = e.id AND x.status = 'active') AS reports,
+            e.dotted_manager_id AS dottedManagerId, dm.full_name AS dottedManager,
+            (SELECT COUNT(*) FROM employees x WHERE x.dotted_manager_id = e.id AND x.status = 'active') AS dottedTeam
        FROM employees e
+       LEFT JOIN employees dm ON dm.id = e.dotted_manager_id
        LEFT JOIN departments d ON d.id = e.department_id
        LEFT JOIN positions p ON p.id = e.position_id
        LEFT JOIN employees m ON m.id = e.manager_id
@@ -239,6 +242,54 @@ hr.patch("/employees/:id", hrAdmin, async (c) => {
 });
 
 /**
+ * Dotted-line team: the reps this employee (usually a senior rep acting as
+ * supervisor) leads besides their own work. Set by the owner or a sales manager
+ * who can see all of them. The reps keep their own manager; the dotted manager
+ * sees their work and approves their requests first. Body: { memberIds: string[] }.
+ */
+hr.put("/employees/:id/dotted-team", requireRole("owner", "sales_manager"), async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const id = c.req.param("id");
+  const body = await readJson(c);
+  const raw = Array.isArray(body?.memberIds) ? body!.memberIds : null;
+  if (!raw || raw.length > 200 || raw.some((x: unknown) => typeof x !== "string" || !/^[0-9a-zA-Z-]{1,64}$/.test(x))) return invalid(c, { memberIds: "invalid" });
+  const memberIds = [...new Set(raw as string[])];
+  const { results } = await db.prepare("SELECT id, manager_id, dotted_manager_id, status FROM employees WHERE company_id = ?").bind(co)
+    .all<{ id: string; manager_id: string | null; dotted_manager_id: string | null; status: string }>();
+  const byId = new Map(results.map((e) => [e.id, e]));
+  const lead = byId.get(id);
+  if (!lead) return c.json({ error: "not_found" }, 404);
+  if (lead.status !== "active") return invalid(c, { id: "not_active" });
+  const sees = c.get("scope").employees;
+  const visible = (x: string) => sees == null || sees.includes(x);
+  if (!visible(id)) return c.json({ error: "not_found" }, 404);
+  // Nobody above the lead on the solid line can be in their dotted team.
+  const above = new Set<string>();
+  for (let cur = lead.manager_id; cur && !above.has(cur); cur = byId.get(cur)?.manager_id ?? null) above.add(cur);
+  for (const m of memberIds) {
+    const e = byId.get(m);
+    if (!e || e.status !== "active" || !visible(m)) return invalid(c, { memberIds: "not_found" });
+    if (m === id || above.has(m)) return invalid(c, { memberIds: "invalid_choice" });
+  }
+  if (memberIds.length && lead.dotted_manager_id && memberIds.includes(lead.dotted_manager_id)) return invalid(c, { memberIds: "invalid_choice" });
+  const before = results.filter((e) => e.dotted_manager_id === id).map((e) => e.id);
+  const list = memberIds.map((x) => `'${x}'`).join(", ");
+  const removed = before.filter((x) => !memberIds.includes(x));
+  const stmts = [
+    // Requests a removed rep left with the dotted manager go back to that rep's own manager.
+    ...(removed.length ? [db.prepare(
+      `UPDATE approval_requests SET approver_employee_id = (SELECT e.manager_id FROM employees e WHERE e.id = approval_requests.requester_employee_id)
+        WHERE company_id = ? AND approver_employee_id = ? AND status = 'pending' AND requester_employee_id IN (${removed.map((x) => `'${x}'`).join(", ")})`,
+    ).bind(co, id)] : []),
+    db.prepare(`UPDATE employees SET dotted_manager_id = NULL WHERE company_id = ? AND dotted_manager_id = ? ${memberIds.length ? `AND id NOT IN (${list})` : ""}`).bind(co, id),
+    ...(memberIds.length ? [db.prepare(`UPDATE employees SET dotted_manager_id = ? WHERE company_id = ? AND id IN (${list})`).bind(id, co)] : []),
+  ];
+  const fail = await save(c, stmts, { companyId: co, userId: c.get("user").id, entity: "employees", entityId: id, action: "update", before: { dottedTeam: before }, after: { dottedTeam: memberIds } });
+  return fail ?? c.json({ ok: true, members: memberIds.length });
+});
+
+/**
  * Someone leaves: their direct reports and pending approvals move up to their
  * manager, their rep record stops taking new bricks, and their login (unless
  * it is an owner's) is switched off. All in one batch.
@@ -259,6 +310,9 @@ hr.post("/employees/:id/leave", hrAdmin, async (c) => {
   }
   const stmts = [
     db.prepare("UPDATE employees SET manager_id = ? WHERE company_id = ? AND manager_id = ?").bind(emp.manager_id, co, id),
+    // The reps they led on a dotted line go back to their own managers.
+    db.prepare("UPDATE employees SET dotted_manager_id = NULL WHERE company_id = ? AND dotted_manager_id = ?").bind(co, id),
+    db.prepare("UPDATE employees SET dotted_manager_id = NULL WHERE company_id = ? AND id = ?").bind(co, id),
     db.prepare("UPDATE approval_requests SET approver_employee_id = ? WHERE company_id = ? AND approver_employee_id = ? AND status = 'pending'").bind(emp.manager_id, co, id),
     db.prepare("UPDATE employees SET status = 'left', left_date = ? WHERE company_id = ? AND id = ?").bind(date.value, co, id),
     db.prepare("UPDATE reps SET active = 0 WHERE company_id = ? AND employee_id = ?").bind(co, id),
@@ -303,10 +357,14 @@ hr.get("/approvals", async (c) => {
   const me = await employeeOfUser(db, co, c.get("user").id);
   const box = c.req.query("box") === "sent" ? "sent" : "inbox";
   const isOwner = c.get("role") === "owner";
+  // Requests waiting on a dotted-line manager are also open to the solid-line managers above the requester.
+  const overseen = box === "inbox" ? await overseenByMe(db, co, me) : [];
+  const ids = overseen.map((x) => `'${x.replace(/'/g, "''")}'`).join(", ");
+  const dotted = overseen.length ? `OR (a.requester_employee_id IN (${ids}) AND a.approver_employee_id = re.dotted_manager_id)` : "";
   const where =
     box === "sent"
       ? "a.requested_by = ?2 AND ?3 = ?3" // ?3 unused here, but D1 refuses unused bindings
-      : `a.status = 'pending' AND (a.approver_employee_id = ?3 ${isOwner ? "OR a.approver_employee_id IS NULL" : ""})`;
+      : `a.status = 'pending' AND (a.approver_employee_id = ?3 ${isOwner ? "OR a.approver_employee_id IS NULL" : ""} ${dotted})`;
   const { results } = await db
     .prepare(
       `SELECT a.id, a.kind, a.entity_id AS entityId, a.summary, a.amount, a.status, a.note, a.created_at AS createdAt,
@@ -335,8 +393,8 @@ hr.post("/approvals/:id/decide", async (c) => {
   if (!req) return c.json({ error: "not_found" }, 404);
   if (req.status !== "pending") return c.json({ error: "conflict", detail: "already_decided" }, 409);
   const me = await employeeOfUser(db, co, c.get("user").id);
-  // The approver decides; the owner may decide any request.
-  const allowed = c.get("role") === "owner" || (me !== null && req.approver_employee_id === me);
+  // The approver decides (or a solid-line manager over a dotted one); the owner may decide any request.
+  const allowed = c.get("role") === "owner" || (await mayDecide(db, co, me, req));
   if (!allowed) return c.json({ error: "forbidden" }, 403);
   const at = new Date().toISOString();
   const stmts = [

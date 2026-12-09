@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useParams } from "react-router-dom";
-import { ApiError } from "../api";
+import { api, ApiError } from "../api";
 import { EntityForm, send, useFieldError, type Field } from "../components/form";
 import { Async, Badge, Card, PageHead, Table } from "../components/ui";
 import { date as fmtDate, n, today } from "../format";
@@ -12,6 +12,7 @@ export type Employee = {
   id: string; code: string; fullName: string; jobTitle: string | null; positionId: string | null; position: string | null; positionRank: number | null; departmentId: string | null; department: string | null;
   managerId: string | null; manager: string | null; phone: string | null; email: string | null; hireDate: string | null;
   status: "active" | "left"; leftDate: string | null; userId: string | null; login: string | null; repId: string | null; repCode: string | null; reports: number;
+  dottedManagerId: string | null; dottedManager: string | null; dottedTeam: number;
 };
 export type Department = { id: string; name: string; parentId: string | null; active: number; headcount: number };
 export type Position = { id: string; name: string; rank: number; active: number; departmentId: string; department: string; headcount: number };
@@ -133,6 +134,7 @@ type Node = Employee & { children: Node[] };
 export function OrgChart() {
   const { t } = useI18n();
   const { companyId } = useParams();
+  const role = useCompany()?.role ?? "";
   const emps = useApi<Employee[]>(`/c/${companyId}/employees`);
 
   return (
@@ -172,6 +174,7 @@ export function OrgChart() {
                 </Card>
               )}
               {!active.length && <Card><p className="muted">{t("noData")}</p></Card>}
+              {(role === "owner" || role === "sales_manager") && active.length > 0 && <DottedTeams active={active} onSaved={emps.reload} />}
             </>
           );
         }}
@@ -187,6 +190,8 @@ function PersonBox({ e }: { e: Node }) {
       <div className="org-name">{e.fullName}</div>
       <div className="org-sub">{[e.position, e.jobTitle, e.department].filter(Boolean).join(" · ") || (e.repCode ? `${t("repRecord")} ${e.repCode}` : "")}</div>
       {e.children.length > 0 && <div className="org-count">{n(e.children.length)} {t("directReports")}</div>}
+      {e.dottedTeam > 0 && <div className="org-count"><Badge value="dottedManager" /> {n(e.dottedTeam)}</div>}
+      {e.dottedManager && <div className="org-sub org-dotted">┄ {e.dottedManager} ({t("dottedVia")})</div>}
     </div>
   );
 }
@@ -197,5 +202,85 @@ function OrgNode({ node }: { node: Node }) {
       <PersonBox e={node} />
       {node.children.length > 0 && <ul>{node.children.map((c) => <OrgNode key={c.id} node={c} />)}</ul>}
     </li>
+  );
+}
+
+/**
+ * Dotted-line teams: a senior rep acting as supervisor for reps the manager picks.
+ * Each rep keeps their own manager; the lead sees their work and approves first.
+ */
+function DottedTeams({ active, onSaved }: { active: Employee[]; onSaved: () => void }) {
+  const { t } = useI18n();
+  const errText = useFieldError();
+  const { companyId } = useParams();
+  const [edit, setEdit] = useState<{ lead: string; members: string[] } | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const byId = new Map(active.map((e) => [e.id, e]));
+  const leads = active.filter((e) => e.dottedTeam > 0);
+  const reps = active.filter((e) => e.repId);
+  const above = (id: string) => {
+    const out = new Set<string>();
+    for (let cur = byId.get(id)?.managerId ?? null; cur && !out.has(cur); cur = byId.get(cur)?.managerId ?? null) out.add(cur);
+    return out;
+  };
+  const save = async (lead: string, members: string[]) => {
+    setBusy(true);
+    setErr("");
+    try {
+      await api(`/c/${companyId}/employees/${lead}/dotted-team`, { method: "PUT", body: { memberIds: members } });
+      setEdit(null);
+      onSaved();
+    } catch (e) {
+      setErr(e instanceof ApiError ? errText(Object.values((e.body as { fields?: Record<string, string> })?.fields ?? {})[0] ?? e.message) : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const choices = edit?.lead ? reps.filter((e) => e.id !== edit.lead && !above(edit.lead).has(e.id)) : [];
+  return (
+    <Card title={t("dottedTeams")}>
+      <p className="hint">{t("dottedHint")}</p>
+      {leads.length === 0 && !edit && <p className="muted">{t("dottedNone")}</p>}
+      {leads.map((l) => (
+        <div key={l.id} className="dotted-row">
+          <strong>{l.fullName}</strong>
+          <span className="muted"> → {active.filter((e) => e.dottedManagerId === l.id).map((e) => e.fullName).join("، ")}</span>
+          {" "}
+          <button className="link" onClick={() => setEdit({ lead: l.id, members: active.filter((e) => e.dottedManagerId === l.id).map((e) => e.id) })}>{t("edit")}</button>
+        </div>
+      ))}
+      {!edit && <button onClick={() => setEdit({ lead: "", members: [] })}>{t("dottedAdd")}</button>}
+      {edit && (
+        <div className="dotted-edit">
+          <label>{t("dottedLead")}{" "}
+            <select value={edit.lead} onChange={(e) => setEdit({ lead: e.target.value, members: active.filter((x) => x.dottedManagerId === e.target.value).map((x) => x.id) })}>
+              <option value="">—</option>
+              {reps.map((e) => <option key={e.id} value={e.id}>{e.fullName}{e.position ? ` · ${e.position}` : ""}</option>)}
+            </select>
+          </label>
+          {edit.lead && (
+            <fieldset className="dotted-pick">
+              <legend>{t("dottedPickReps")}</legend>
+              {choices.map((e) => (
+                <label key={e.id} className="check">
+                  <input type="checkbox" checked={edit.members.includes(e.id)}
+                    onChange={(x) => setEdit({ ...edit, members: x.target.checked ? [...edit.members, e.id] : edit.members.filter((m) => m !== e.id) })} />
+                  {" "}{e.fullName}{e.manager ? <span className="muted"> · {e.manager}</span> : null}
+                  {e.dottedManager && e.dottedManagerId !== edit.lead ? <span className="muted"> ({t("dottedManager")}: {e.dottedManager})</span> : null}
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {err && <p className="error">{err}</p>}
+          <div className="import-actions">
+            <button className="primary" disabled={busy || !edit.lead || (!edit.members.length && !leads.some((l) => l.id === edit.lead))}
+              onClick={() => (edit.members.length || leads.some((l) => l.id === edit.lead) ? save(edit.lead, edit.members) : setErr(t("dottedPickOne")))}>{t("save")}</button>
+            {leads.some((l) => l.id === edit.lead) && <button disabled={busy} onClick={() => save(edit.lead, [])}>{t("dottedStop")}</button>}
+            <button disabled={busy} onClick={() => { setEdit(null); setErr(""); }}>{t("cancel")}</button>
+          </div>
+        </div>
+      )}
+    </Card>
   );
 }

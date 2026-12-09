@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import { HANDLERS, openApproval } from "../lib/approvals";
+import { HANDLERS, openApproval, activeDotted } from "../lib/approvals";
 import {
   addDays, addMonths, cleanCrmSettings, crmSettings, distanceM, isMonth, lastDay, LOYALTIES, monthOf, POTENTIALS, required, spreadPlan,
 } from "../lib/crm";
@@ -77,17 +77,20 @@ async function sampleBalance(db: D1Database, co: string, employeeId: string) {
 
 /** Everyone above this employee in the org chart (for double visits). */
 async function managersAbove(db: D1Database, co: string, employeeId: string) {
-  const { results } = await db.prepare("SELECT id, full_name AS name, manager_id, status FROM employees WHERE company_id = ?").bind(co)
-    .all<{ id: string; name: string; manager_id: string | null; status: string }>();
+  const { results } = await db.prepare("SELECT id, full_name AS name, manager_id, dotted_manager_id, status FROM employees WHERE company_id = ?").bind(co)
+    .all<{ id: string; name: string; manager_id: string | null; dotted_manager_id: string | null; status: string }>();
   const byId = new Map(results.map((e) => [e.id, e]));
   const out: { id: string; name: string }[] = [];
+  // A dotted-line manager can join visits too, listed first.
+  const dotted = activeDotted(byId, employeeId);
+  if (dotted) out.push({ id: dotted, name: byId.get(dotted)!.name });
   let cur = byId.get(employeeId)?.manager_id ?? null;
   const seen = new Set<string>();
   while (cur && !seen.has(cur)) {
     seen.add(cur);
     const e = byId.get(cur);
     if (!e) break;
-    if (e.status === "active") out.push({ id: e.id, name: e.name });
+    if (e.status === "active" && e.id !== dotted) out.push({ id: e.id, name: e.name });
     cur = e.manager_id;
   }
   return out;
@@ -127,6 +130,10 @@ async function doctorApproverPosition(db: D1Database, co: string, s: { doctorApp
  * direct manager (undefined lets openApproval pick).
  */
 async function doctorApproverFor(db: D1Database, co: string, s: { doctorApprover?: string | null }, employeeId: string) {
+  // A rep with a dotted-line manager asks them first (their managers above can still decide).
+  const dl = await db.prepare("SELECT d.id FROM employees e JOIN employees d ON d.id = e.dotted_manager_id WHERE e.company_id = ? AND e.id = ? AND d.status = 'active'")
+    .bind(co, employeeId).first<{ id: string }>();
+  if (dl) return dl.id;
   const posId = await doctorApproverPosition(db, co, s);
   if (!posId) return undefined;
   const pos = await db.prepare("SELECT department_id, rank FROM positions WHERE company_id = ? AND id = ?").bind(co, posId).first<{ department_id: string; rank: number }>();

@@ -584,3 +584,10 @@ select { max-width: 100%; }
 .import-ref dd { font-weight: 500; overflow-wrap: anywhere; }
 .file-pick { cursor: pointer; }
 .import-actions { gap: 8px; flex-wrap: wrap; }
+
+/* Dotted-line managers (org chart) */
+.org-dotted { font-style: italic; }
+.dotted-row { padding: 6px 0; border-bottom: 1px dashed var(--line, #ddd); }
+.dotted-edit { display: grid; gap: 10px; margin-top: 10px; }
+.dotted-pick { border: 1px dashed var(--line, #ccc); border-radius: 8px; padding: 8px 12px; display: grid; gap: 6px; }
+.dotted-pick .check { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

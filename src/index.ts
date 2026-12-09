@@ -143,7 +143,14 @@ scoped.use("*", async (c, next) => {
 });
 
 /** What part of the company the current member sees (the screens hide what is out of reach). */
-scoped.get("/my-scope", (c) => c.json({ limited: isLimited(c), areas: c.get("scope").bricks?.length ?? null }));
+scoped.get("/my-scope", async (c) => {
+  // dottedTeam: how many reps this login leads on a dotted line (a rep login then gets the team screens).
+  const row = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS n FROM employees x JOIN employees me ON me.id = x.dotted_manager_id
+      WHERE x.company_id = ?1 AND x.status = 'active' AND me.status = 'active' AND me.user_id = ?2`,
+  ).bind(c.get("companyId"), c.get("user").id).first<{ n: number }>();
+  return c.json({ limited: isLimited(c), areas: c.get("scope").bricks?.length ?? null, dottedTeam: row?.n ?? 0 });
+});
 
 scoped.route("/", sales);
 scoped.route("/", posting);

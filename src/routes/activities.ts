@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import { approverFor, HANDLERS, employeeOfUser, type ApprovalRow } from "../lib/approvals";
+import { approverFor, HANDLERS, employeeOfUser, type ApprovalRow, mayDecide, overseenByMe } from "../lib/approvals";
 import { v } from "../lib/fields";
 import { auditStmt, requireRole } from "../lib/guard";
 import { employeeScope } from "../lib/scope";
@@ -195,7 +195,7 @@ activities.patch("/crm/service-types/:id", owner, async (c) => {
 const LIST = `SELECT a.id, a.status, a.step, a.steps, a.description, a.planned_date AS plannedDate, a.est_cost AS estCost,
        a.paid_amount AS paidAmount, a.paid_on AS paidOn, a.delivered_on AS deliveredOn, a.delivery_note AS deliveryNote,
        a.return_note AS returnNote, a.created_at AS createdAt, a.doctor_id AS doctorId, d.name AS doctor, d.specialty,
-       a.employee_id AS employeeId, e.full_name AS rep, t.id AS typeId, t.name AS type,
+       a.employee_id AS employeeId, e.full_name AS rep, e.dotted_manager_id AS dottedId, t.id AS typeId, t.name AS type,
        q.approver_employee_id AS approverId, ap.full_name AS approver
   FROM activities a
   JOIN doctors d ON d.id = a.doctor_id
@@ -207,7 +207,8 @@ const LIST = `SELECT a.id, a.status, a.step, a.steps, a.description, a.planned_d
 /** Which activities this member sees: a rep their own, a manager their team, HR and the owner everything. */
 function actScope(c: C, me: string | null) {
   const q = (x: string) => `'${x.replace(/'/g, "''")}'`;
-  const base = c.get("role") === "rep" ? `a.employee_id = ${q(me ?? "")}` : employeeScope(c, "e");
+  // A rep's scope is themselves plus any reps they lead on a dotted line.
+  const base = employeeScope(c, "e");
   // Whoever must decide it now, or acted on it before, sees it too (e.g. a marketing manager step).
   return `(${base} OR q.approver_employee_id = ${q(me ?? "")} OR EXISTS (SELECT 1 FROM activity_events x WHERE x.activity_id = a.id AND x.user_id = ${q(c.get("user").id)}))`;
 }
@@ -227,10 +228,11 @@ activities.get("/crm/activities", async (c) => {
         ORDER BY a.created_at DESC LIMIT 300`,
     )
     .bind(co, st, doc)
-    .all<{ steps: string; approverId: string | null; status: string }>();
+    .all<{ steps: string; approverId: string | null; status: string; employeeId: string; dottedId: string | null }>();
+  const overseen = new Set(await overseenByMe(db, co, me));
   return c.json({
     me,
-    rows: results.map((r) => ({ ...r, steps: JSON.parse(r.steps), waitingOnMe: r.status === "pending" && ((me && r.approverId === me) || (!r.approverId && c.get("role") === "owner")) })),
+    rows: results.map((r) => ({ ...r, steps: JSON.parse(r.steps), waitingOnMe: r.status === "pending" && ((me && r.approverId === me) || (!r.approverId && c.get("role") === "owner") || (!!r.approverId && overseen.has(r.employeeId) && r.approverId === r.dottedId)) })),
   });
 });
 
@@ -256,7 +258,7 @@ activities.get("/crm/activities/:id", async (c) => {
     steps,
     events: events.results,
     can: {
-      decide: row.status === "pending" && ((!!me && row.approverId === me) || c.get("role") === "owner"),
+      decide: row.status === "pending" && (c.get("role") === "owner" || (await mayDecide(db, co, me, { approver_employee_id: row.approverId, requester_employee_id: row.employeeId }))),
       pay: row.status === "to_pay" && isAdmin(c),
       deliver: row.status === "approved" && (mine || isAdmin(c)),
       resubmit: row.status === "returned" && mine,
@@ -353,7 +355,7 @@ activities.post("/crm/activities/:id/decide", async (c) => {
   const req = await db.prepare("SELECT * FROM approval_requests WHERE id = ? AND status = 'pending'").bind(act.approval_id).first<ApprovalRow & { summary: string }>();
   if (!req) return c.json({ error: "conflict", detail: "already_decided" }, 409);
   const me = await employeeOfUser(db, co, c.get("user").id);
-  if (!(c.get("role") === "owner" || (me && req.approver_employee_id === me))) return c.json({ error: "forbidden" }, 403);
+  if (!(c.get("role") === "owner" || (await mayDecide(db, co, me, req)))) return c.json({ error: "forbidden" }, 403);
   const at = new Date().toISOString();
   const close = db.prepare("UPDATE approval_requests SET status = ?, decided_by = ?, decided_at = ?, note = ? WHERE id = ? AND status = 'pending'")
     .bind(decision === "approve" ? "approved" : "rejected", c.get("user").id, at, note, req.id);

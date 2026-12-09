@@ -20,14 +20,19 @@ type Handler = (db: D1Database, req: ApprovalRow, decision: "approved" | "reject
 /** What each kind does when decided, run in the same batch as the decision. Filled by the NAS modules. */
 export const HANDLERS: Record<string, Handler> = {};
 
-/** The employee who decides for `employeeId`: the first active manager above them, or null for the owner. */
+/**
+ * The employee who decides for `employeeId`: their dotted-line manager when they
+ * have an active one, else the first active manager above them, or null for the owner.
+ */
 export async function approverFor(db: D1Database, companyId: string, employeeId: string | null): Promise<string | null> {
   if (!employeeId) return null;
   const { results } = await db
-    .prepare("SELECT id, manager_id, status FROM employees WHERE company_id = ?")
+    .prepare("SELECT id, manager_id, dotted_manager_id, status FROM employees WHERE company_id = ?")
     .bind(companyId)
-    .all<{ id: string; manager_id: string | null; status: string }>();
+    .all<{ id: string; manager_id: string | null; dotted_manager_id: string | null; status: string }>();
   const byId = new Map(results.map((e) => [e.id, e]));
+  const dotted = activeDotted(byId, employeeId);
+  if (dotted) return dotted;
   let cur = byId.get(employeeId)?.manager_id ?? null;
   const seen = new Set<string>();
   while (cur && !seen.has(cur)) {
@@ -64,4 +69,48 @@ export async function openApproval(
     )
     .bind(id, a.companyId, a.kind, a.entityId, a.summary, a.amount ?? null, a.requesterEmployeeId, a.requestedBy, approver);
   return { id, approver, stmt };
+}
+
+type Emp = { id: string; manager_id: string | null; dotted_manager_id: string | null; status: string };
+
+/** The active dotted-line manager of an employee, if any. */
+export function activeDotted(byId: Map<string, Emp>, employeeId: string): string | null {
+  const d = byId.get(employeeId)?.dotted_manager_id;
+  return d && d !== employeeId && byId.get(d)?.status === "active" ? d : null;
+}
+
+/**
+ * Employees whose requests sit with their dotted-line manager while `me` is
+ * above them on the solid line: `me` may decide those too ("dotted, then the manager").
+ */
+export async function overseenByMe(db: D1Database, companyId: string, me: string | null): Promise<string[]> {
+  if (!me) return [];
+  const { results } = await db
+    .prepare("SELECT id, manager_id, dotted_manager_id, status FROM employees WHERE company_id = ?")
+    .bind(companyId)
+    .all<Emp>();
+  const byId = new Map(results.map((e) => [e.id, e]));
+  const out: string[] = [];
+  for (const e of results) {
+    if (!e.dotted_manager_id || e.dotted_manager_id === me) continue;
+    const seen = new Set<string>();
+    for (let cur = e.manager_id; cur && !seen.has(cur); cur = byId.get(cur)?.manager_id ?? null) {
+      seen.add(cur);
+      if (cur === me) {
+        out.push(e.id);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** True when `me` may decide this request: its approver, or above the requester on the solid line while it waits on their dotted manager. */
+export async function mayDecide(db: D1Database, companyId: string, me: string | null, req: { approver_employee_id: string | null; requester_employee_id: string | null }) {
+  if (!me) return false;
+  if (req.approver_employee_id === me) return true;
+  if (!req.requester_employee_id || !req.approver_employee_id) return false;
+  const r = await db.prepare("SELECT dotted_manager_id FROM employees WHERE company_id = ? AND id = ?").bind(companyId, req.requester_employee_id).first<{ dotted_manager_id: string | null }>();
+  if (r?.dotted_manager_id !== req.approver_employee_id) return false;
+  return (await overseenByMe(db, companyId, me)).includes(req.requester_employee_id);
 }
