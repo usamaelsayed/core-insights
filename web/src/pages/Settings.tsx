@@ -150,7 +150,7 @@ function DangerZone({ base }: { base: string }) {
     setErr("");
     try {
       await send(`${base}/reset`, "POST", { confirm: typed.trim() });
-      nav("../dashboard", { replace: true });
+      nav("../import", { replace: true }); // the next step after a fresh start
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
       setBusy(false);
@@ -168,7 +168,10 @@ function DangerZone({ base }: { base: string }) {
       <p>{t("resetExplain")}</p>
       <p className="muted small">{t("resetKeeps")}</p>
       {!open ? (
-        <button className="danger" onClick={() => setOpen(true)}>{t("resetCompany")}</button>
+        <div className="entry-actions">
+          <button className="danger" onClick={() => setOpen(true)}>{t("resetCompany")}</button>
+          <button className="primary" onClick={() => nav("../import")}>{t("importCenter")}</button>
+        </div>
       ) : (
         <div className="reset-box">
           <Async q={counts}>
