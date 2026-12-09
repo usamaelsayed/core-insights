@@ -155,6 +155,18 @@ export function Layout() {
     navigate(href);
   };
 
+  // Phone menu: the page behind it doesn't scroll, and Escape closes it.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.body.classList.add("menu-lock");
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.classList.remove("menu-lock");
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
   const current = me?.companies.find((c) => c.id === companyId);
   useEffect(() => {
     if (current) document.title = current.brandName || t("appName");
@@ -192,6 +204,7 @@ export function Layout() {
             <div className="brand-name">{appName}</div>
             <div className="brand-co" title={name}>{name}</div>
           </div>
+          <button className="menu-close" aria-label={t("close")}>✕</button>
         </div>
         <nav onClickCapture={onNavClickCapture}>
           {app ? (
@@ -234,11 +247,12 @@ export function Layout() {
           <button className="link" onClick={logout}>{t("signOut")}</button>
         </div>
       </aside>
+      <div className="backdrop" onClick={() => setOpen(false)} aria-hidden />
       <div className="main">
         <div className="topbar">
           <button className="menu-btn" aria-label="menu" onClick={() => setOpen((o) => !o)}>☰</button>
           <Link to="home" className="apps-btn" aria-label={t("allApps")} title={t("allApps")}><svg viewBox="0 0 24 24" aria-hidden><path d={ICON.apps} /></svg></Link>
-          <div className="topbar-co">{app ? <><b>{t(app.key)}</b> · {name}</> : name}</div>
+          <div className="topbar-co">{app ? <><b>{t(app.key)}</b><span className="topbar-co-name"> · {name}</span></> : name}</div>
           <button className="lang" onClick={() => setLang(lang === "ar" ? "en" : "ar")}>{t("language")}</button>
         </div>
         <main className="content">

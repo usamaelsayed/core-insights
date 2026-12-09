@@ -493,3 +493,78 @@ label.block { display: grid; gap: 4px; margin-bottom: 8px; }
 .tabs.scroll { overflow-x: auto; scrollbar-width: none; }
 .tabs.scroll button { white-space: nowrap; flex: none; }
 .tabs.scroll + .muted { margin-top: -6px; margin-bottom: 12px; }
+
+/* ---------- phones: menu, top bar, tables as cards, forms ---------- */
+.menu-close, .backdrop { display: none; }
+.tabs { overflow-x: auto; scrollbar-width: none; }
+.tabs button { flex: none; white-space: nowrap; }
+select { max-width: 100%; }
+.topbar-co { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 900px) {
+  .side { width: 272px; max-width: 85vw; height: 100vh; height: 100dvh; }
+  .menu-close { display: inline-flex; margin-inline-start: auto; background: none; border: 0; color: #d6e6e4; font-size: 18px; min-height: 40px; min-width: 40px; padding: 0; }
+  .menu-close:hover { background: rgba(255, 255, 255, 0.08); }
+  .side nav a { padding: 11px 12px; }
+  .nav-open .backdrop { display: block; position: fixed; inset: 0; background: rgba(10, 25, 30, 0.45); z-index: 15; }
+  body.menu-lock { overflow: hidden; }
+  .topbar { padding: 8px 12px; gap: 8px; }
+  .topbar .lang { padding: 5px 10px; min-height: 34px; }
+  .table-wrap { max-height: none; }
+}
+@media (max-width: 760px) {
+  .topbar-co-name { display: none; }
+  h1 { font-size: 19px; }
+  .page-head { align-items: stretch; }
+  .page-head .toolbar { width: 100%; }
+  .toolbar .search, .search { min-width: 0; flex: 1 1 100%; width: 100%; }
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .kpi { padding: 10px 12px; }
+  .kpi-value { font-size: 18px; overflow-wrap: anywhere; }
+  .card { padding: 12px; }
+  .inline-form input { min-width: 0; flex: 1 1 180px; }
+  .copyrow { flex-wrap: wrap; }
+  .entity-form { grid-template-columns: minmax(0, 1fr); }
+  .entity-form input, .entity-form select, .entity-form textarea { width: 100%; min-width: 0; }
+  .receipt-form { grid-template-columns: minmax(0, 1fr); }
+  .receipt-form input, .receipt-form select { width: 100%; min-width: 0; }
+  .inv-head { flex-wrap: wrap; }
+  .inv-title { text-align: start; }
+  .inv-totals { min-width: 0; width: 100%; }
+  .invoice { padding: 14px; gap: 16px; }
+  .org-box { min-width: 0; }
+  .geo-region { margin-inline-start: 0; }
+  .geo-gov-name { min-width: 0; }
+  .visit-list li { flex-wrap: wrap; }
+  .entry-actions { justify-content: stretch; }
+  .entry-actions > button.primary { flex: 1; min-height: 44px; }
+
+  /* invoice lines: product on its own row, then qty / discount / price, then batch + remove */
+  .entry-line { grid-template-columns: repeat(3, minmax(0, 1fr)); padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+  .entry-line .line-no { display: none; }
+  .entry-line > select:first-of-type, .entry-line .reason { grid-column: 1 / -1; }
+  .entry-line > select:nth-of-type(2) { grid-column: span 2; }
+
+  /* a wide table becomes one card per row */
+  .table-wrap.stacked { overflow: visible; border: 0; background: none; border-radius: 0; }
+  .stacked table, .stacked tbody, .stacked tfoot, .stacked tr, .stacked td { display: block; width: 100%; }
+  .stacked thead { display: none; }
+  .stacked tr { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 4px 12px; margin-bottom: 8px; }
+  .stacked tbody tr:hover { background: var(--card); }
+  .stacked tr.clickable:active { background: var(--brand-soft); }
+  .stacked td { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px dashed var(--line); white-space: normal; text-align: end; overflow-wrap: anywhere; }
+  .stacked td:last-child { border-bottom: 0; }
+  .stacked td:empty { display: none; }
+  .stacked td::before { content: attr(data-label); flex: none; max-width: 45%; color: var(--muted); font-size: 12.5px; font-weight: 600; text-align: start; }
+  .stacked tbody td:first-child { font-weight: 700; }
+  [dir="rtl"] .stacked td.num { flex-direction: row-reverse; }
+  .stacked tfoot td { position: static; border-top: 0; background: none; }
+  .stacked tfoot tr { background: var(--brand-soft); border-color: var(--brand-soft); }
+  .stacked .row-actions { flex-wrap: wrap; justify-content: flex-end; }
+}
+@media (max-width: 760px) {
+  /* short tab bars wrap into chips so every tab stays in view; long ones (.scroll) slide */
+  .tabs:not(.scroll) { flex-wrap: wrap; gap: 6px; border-bottom: 0; overflow: visible; }
+  .tabs:not(.scroll) button { border: 1px solid var(--line); border-radius: 999px; min-height: 34px; padding: 4px 12px; background: var(--card); }
+  .tabs:not(.scroll) button.active { border-color: var(--brand-2); background: var(--brand-soft); }
+  .stacked td { padding: 5px 0; }
+}

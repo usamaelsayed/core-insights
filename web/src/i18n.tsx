@@ -211,6 +211,7 @@ const dict = {
   voidReason: ["سبب الإلغاء", "Reason for voiding"],
   confirmVoid: ["تأكيد الإلغاء", "Confirm void"],
   cancel: ["تراجع", "Cancel"],
+  close: ["إغلاق", "Close"],
   saved: ["تم الحفظ", "Saved"],
   receiptSaved: ["تم تسجيل التحصيل رقم {number} وتوزيعه على {allocated} ج.م من الفواتير", "Receipt {number} recorded; {allocated} EGP applied to invoices"],
   prob_bad_date: ["التاريخ غير صحيح", "The date is not valid"],

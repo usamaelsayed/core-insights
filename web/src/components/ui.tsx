@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useI18n, type Key } from "../i18n";
 
 export function Loading() {
@@ -103,10 +103,28 @@ export function Table<T>({ rows, cols, onRow, empty, initialSort }: {
       return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * sort.dir;
     });
   }, [rows, cols, sort]);
+  // On a phone, a table wider than the screen turns into one card per row.
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const natural = useRef(0);
+  const [stacked, setStacked] = useState(false);
+  useLayoutEffect(() => {
+    const w = wrapRef.current;
+    if (!w) return;
+    const check = () => {
+      const tbl = w.querySelector("table");
+      if (!tbl) return;
+      if (!w.classList.contains("stacked")) natural.current = tbl.scrollWidth;
+      setStacked(window.innerWidth <= 760 && natural.current > w.clientWidth + 1);
+    };
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(w);
+    return () => ro.disconnect();
+  }, [sorted, cols.length]);
   if (!rows.length) return <div className="state">{empty ?? t("noData")}</div>;
   const hasTotals = cols.some((c) => c.total);
   return (
-    <div className="table-wrap">
+    <div className={`table-wrap ${stacked ? "stacked" : ""}`} ref={wrapRef}>
       <table>
         <thead>
           <tr>
@@ -126,7 +144,7 @@ export function Table<T>({ rows, cols, onRow, empty, initialSort }: {
           {sorted.map((r, i) => (
             <tr key={(r as any).id ?? i} onClick={onRow ? () => onRow(r) : undefined} className={onRow ? "clickable" : undefined}>
               {cols.map((c) => (
-                <td key={c.key} className={`${c.num ? "num" : ""} ${c.className ?? ""}`}>
+                <td key={c.key} data-label={c.label} className={`${c.num ? "num" : ""} ${c.className ?? ""}`}>
                   {c.render ? c.render(r) : (r as any)[c.key] ?? "—"}
                 </td>
               ))}
@@ -137,7 +155,7 @@ export function Table<T>({ rows, cols, onRow, empty, initialSort }: {
           <tfoot>
             <tr>
               {cols.map((c, i) => (
-                <td key={c.key} className={c.num ? "num" : ""}>
+                <td key={c.key} data-label={i === 0 ? "" : c.label} className={c.num ? "num" : ""}>
                   {c.total ? c.total(rows) : i === 0 ? `${t("total")} (${rows.length})` : ""}
                 </td>
               ))}
