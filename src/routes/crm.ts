@@ -113,13 +113,56 @@ HANDLERS.visit_plan = (db, req, decision) =>
 
 // ───────────────────────── Settings ─────────────────────────
 
-crm.get("/crm/settings", async (c) => c.json(await crmSettings(c.env.DB, c.get("companyId"))));
+/** The position that approves new doctors (null = direct manager). Until set, the "مدير منطقة" position. */
+async function doctorApproverPosition(db: D1Database, co: string, s: { doctorApprover?: string | null }) {
+  if (s.doctorApprover !== undefined) return s.doctorApprover;
+  const p = await db.prepare("SELECT id FROM positions WHERE company_id = ? AND name = 'مدير منطقة' AND active = 1 LIMIT 1").bind(co).first<{ id: string }>();
+  return p?.id ?? null;
+}
+
+/**
+ * Who approves a doctor added by this employee: walking up the org chart, the
+ * first active manager at the chosen position's rank or above in its department.
+ * Nobody that senior above them → the owner (null). No position chosen → the
+ * direct manager (undefined lets openApproval pick).
+ */
+async function doctorApproverFor(db: D1Database, co: string, s: { doctorApprover?: string | null }, employeeId: string) {
+  const posId = await doctorApproverPosition(db, co, s);
+  if (!posId) return undefined;
+  const pos = await db.prepare("SELECT department_id, rank FROM positions WHERE company_id = ? AND id = ?").bind(co, posId).first<{ department_id: string; rank: number }>();
+  if (!pos) return undefined;
+  const { results } = await db
+    .prepare("SELECT e.id, e.manager_id, e.status, p.department_id, p.rank FROM employees e LEFT JOIN positions p ON p.id = e.position_id WHERE e.company_id = ?")
+    .bind(co)
+    .all<{ id: string; manager_id: string | null; status: string; department_id: string | null; rank: number | null }>();
+  const byId = new Map(results.map((e) => [e.id, e]));
+  const seen = new Set<string>();
+  let cur = byId.get(employeeId)?.manager_id ?? null;
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const e = byId.get(cur);
+    if (!e) break;
+    if (e.status === "active" && e.department_id === pos.department_id && (e.rank ?? 0) >= pos.rank) return e.id;
+    cur = e.manager_id;
+  }
+  return null;
+}
+
+crm.get("/crm/settings", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const s = await crmSettings(db, co);
+  return c.json({ ...s, doctorApprover: await doctorApproverPosition(db, co, s) });
+});
 
 crm.put("/crm/settings", owner, async (c) => {
   const db = c.env.DB;
   const co = c.get("companyId");
   const { value, errors } = cleanCrmSettings(await readJson(c));
   if (!value) return invalid(c, errors);
+  if (value.doctorApprover && !(await db.prepare("SELECT 1 FROM positions WHERE company_id = ? AND id = ?").bind(co, value.doctorApprover).first())) {
+    return invalid(c, { doctorApprover: "not_found" });
+  }
   await db.batch([
     db.prepare(
       `INSERT INTO crm_settings (company_id, data, updated_by, updated_at) VALUES (?1, ?2, ?3, ?4)
@@ -217,7 +260,8 @@ crm.post("/crm/doctors", async (c) => {
   if (!isOwner) {
     const brick = await db.prepare("SELECT code FROM bricks WHERE id = ?").bind(values.brick_id).first<{ code: string }>();
     const summary = `طبيب جديد · ${values.name} · ${values.specialty} · ${values.potential}/${LOY_AR[values.loyalty as string]} · ${brick?.code ?? ""}`;
-    const ap = await openApproval(db, { companyId: co, kind: "doctor", entityId: id, summary, requesterEmployeeId: me!.id, requestedBy: c.get("user").id });
+    const approver = await doctorApproverFor(db, co, s, me!.id);
+    const ap = await openApproval(db, { companyId: co, kind: "doctor", entityId: id, summary, requesterEmployeeId: me!.id, requestedBy: c.get("user").id, approverEmployeeId: approver });
     stmts.push(ap.stmt);
   }
   await db.batch(stmts);
@@ -297,6 +341,7 @@ crm.post("/crm/doctors/import", async (c) => {
   const day = today();
   const uid = c.get("user").id;
   const codeOf = new Map(bricks.map((b) => [b.id, b.code]));
+  const approver = isOwner ? undefined : await doctorApproverFor(db, co, s, me!.id);
   const stmts: D1PreparedStatement[] = [
     audit(c, "doctors", co, "create", { import: true, added: good.length, skipped: out.length - good.length, status: isOwner ? "approved" : "pending" }),
   ];
@@ -311,7 +356,7 @@ crm.post("/crm/doctors/import", async (c) => {
     );
     if (!isOwner) {
       const text = `طبيب جديد · ${values.name} · ${values.specialty} · ${values.potential}/${LOY_AR[values.loyalty as string]} · ${codeOf.get(values.brick_id as string) ?? ""}`;
-      const ap = await openApproval(db, { companyId: co, kind: "doctor", entityId: id, summary: text, requesterEmployeeId: me!.id, requestedBy: uid });
+      const ap = await openApproval(db, { companyId: co, kind: "doctor", entityId: id, summary: text, requesterEmployeeId: me!.id, requestedBy: uid, approverEmployeeId: approver });
       stmts.push(ap.stmt);
     }
   }

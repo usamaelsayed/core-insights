@@ -16,6 +16,7 @@ import { cacheGet, cachePut, dropQueued, enqueue, flush, isNetworkError, queued,
 type Settings = {
   matrix: Record<"A" | "B" | "C", Record<"writer" | "trial" | "non", number>>;
   potentialA: number; potentialB: number; specialties: string[]; lateDays: number; radiusM: number; maxProducts: number; planOpensDay: number;
+  doctorApprover?: string | null;
 };
 const LOY: Record<string, Key> = { writer: "loyWriter", trial: "loyTrial", non: "loyNon" };
 const LOC: Record<string, Key> = { ok: "locOk", far: "locFar", first: "locFirst", none: "locNone", unchecked: "locUnchecked" };
@@ -734,12 +735,14 @@ function CrmSettingsForm({ s, onSaved }: { s: Settings; onSaved: () => void }) {
     const [m, setM] = useState(s.matrix);
     const [num, setNum] = useState({ potentialA: s.potentialA, potentialB: s.potentialB, lateDays: s.lateDays, radiusM: s.radiusM, maxProducts: s.maxProducts, planOpensDay: s.planOpensDay });
     const [sp, setSp] = useState(s.specialties.join("\n"));
+    const [da, setDa] = useState(s.doctorApprover ?? "");
+    const positions = useApi<{ id: string; name: string; department: string; rank: number; active: number }[]>(`/c/${companyId}/positions`);
     const [msg, setMsg] = useState<string | null>(null);
     const errText = useFieldError();
     const save = async () => {
       setMsg(null);
       try {
-        await api(`/c/${companyId}/crm/settings`, { method: "PUT", body: { matrix: m, ...num, specialties: sp.split("\n").map((x) => x.trim()).filter(Boolean) } });
+        await api(`/c/${companyId}/crm/settings`, { method: "PUT", body: { matrix: m, ...num, specialties: sp.split("\n").map((x) => x.trim()).filter(Boolean), doctorApprover: da || null } });
         setMsg(t("saved"));
         onSaved();
       } catch (e) {
@@ -781,6 +784,18 @@ function CrmSettingsForm({ s, onSaved }: { s: Settings; onSaved: () => void }) {
               {numField("radiusM", "radiusMeters")}
               {numField("planOpensDay", "planOpensDayLabel")}
             </div>
+          </Card>
+          <Card title={t("doctorApproval")}>
+            <p className="muted small">{t("doctorApprovalHint")}</p>
+            <label className="block">
+              <span>{t("doctorApprovedBy")}</span>
+              <select value={da} onChange={(e) => setDa(e.target.value)}>
+                <option value="">{t("directManager")}</option>
+                {(positions.data ?? []).filter((p) => p.active || p.id === da).map((p) => (
+                  <option key={p.id} value={p.id}>{p.department} · {p.name} {t("orAbove")}</option>
+                ))}
+              </select>
+            </label>
           </Card>
           <Card title={t("targetSpecialties")}>
             <p className="muted small">{t("specialtiesHint")}</p>

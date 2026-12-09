@@ -15,6 +15,8 @@ export type CrmSettings = {
   radiusM: number;        // a visit farther than this from the doctor's spot is flagged
   maxProducts: number;    // products discussed per visit
   planOpensDay: number;   // next month's plan can be drafted from this day
+  /** Who approves new doctors: the nearest manager at this position's rank or above; null = the direct manager. Unset = the "مدير منطقة" position. */
+  doctorApprover?: string | null;
 };
 
 export const CRM_DEFAULTS: CrmSettings = {
@@ -65,6 +67,8 @@ export function cleanCrmSettings(b: any): { value?: CrmSettings; errors: Record<
   if (!intIn(b?.radiusM, 50, 5000)) e.radiusM = "invalid_number";
   if (!intIn(b?.maxProducts, 1, 10)) e.maxProducts = "invalid_number";
   if (!intIn(b?.planOpensDay, 1, 28)) e.planOpensDay = "invalid_number";
+  const da = b?.doctorApprover;
+  if (!(da == null || (typeof da === "string" && /^[0-9a-f-]{36}$/.test(da)))) e.doctorApprover = "invalid";
   if (Object.keys(e).length) return { errors: e };
   return {
     errors: e,
@@ -72,6 +76,7 @@ export function cleanCrmSettings(b: any): { value?: CrmSettings; errors: Record<
       matrix, potentialA: b.potentialA, potentialB: b.potentialB,
       specialties: [...new Set((sp as string[]).map((s) => s.trim()))],
       lateDays: b.lateDays, radiusM: b.radiusM, maxProducts: b.maxProducts, planOpensDay: b.planOpensDay,
+      doctorApprover: da ?? null,
     },
   };
 }

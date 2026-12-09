@@ -52,10 +52,11 @@ export async function employeeOfUser(db: D1Database, companyId: string, userId: 
 /** Statement that opens a request; run it in the same batch as the row it is about. */
 export async function openApproval(
   db: D1Database,
-  a: { companyId: string; kind: string; entityId: string | null; summary: string; amount?: number | null; requesterEmployeeId: string | null; requestedBy: string },
+  a: { companyId: string; kind: string; entityId: string | null; summary: string; amount?: number | null; requesterEmployeeId: string | null; requestedBy: string; approverEmployeeId?: string | null },
 ) {
   const id = crypto.randomUUID();
-  const approver = await approverFor(db, a.companyId, a.requesterEmployeeId);
+  // A module may name the approver itself (null = the owner); otherwise the direct manager.
+  const approver = a.approverEmployeeId !== undefined ? a.approverEmployeeId : await approverFor(db, a.companyId, a.requesterEmployeeId);
   const stmt = db
     .prepare(
       `INSERT INTO approval_requests (id, company_id, kind, entity_id, summary, amount, requester_employee_id, requested_by, approver_employee_id)
