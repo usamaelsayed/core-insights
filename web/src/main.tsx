@@ -37,6 +37,7 @@ import { Employees, OrgChart } from "./pages/People";
 import { NewReturn, Returns } from "./pages/Returns";
 import { SalesMap } from "./pages/SalesMap";
 import { Settings } from "./pages/Settings";
+import { ImportCenter } from "./pages/ImportCenter";
 import { Adjustments, StockIn } from "./pages/StockIn";
 import { SessionProvider } from "./session";
 import "./styles.css";
@@ -82,6 +83,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="employees" element={<Employees />} />
               <Route path="org-chart" element={<OrgChart />} />
               <Route path="settings" element={<Settings />} />
+              <Route path="import" element={<ImportCenter />} />
               <Route path="my-requests" element={<MyRequests />} />
               <Route path="approvals" element={<Approvals />} />
               <Route path="hr-desk" element={<HrDesk />} />

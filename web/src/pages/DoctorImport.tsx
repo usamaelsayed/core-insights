@@ -9,7 +9,7 @@ import { useApi } from "../session";
 import { ClassTag } from "./Crm";
 
 /** The CSV columns, in the template's order. Either header (Arabic or English) is accepted. */
-const COLS: { key: string; ar: string; en: string; label: Key; required?: boolean }[] = [
+export const COLS: { key: string; ar: string; en: string; label: Key; required?: boolean }[] = [
   { key: "name", ar: "اسم الطبيب", en: "name", label: "doctorName", required: true },
   { key: "specialty", ar: "التخصص", en: "specialty", label: "specialty", required: true },
   { key: "area", ar: "المنطقة", en: "area", label: "area", required: true },
@@ -23,8 +23,8 @@ const COLS: { key: string; ar: string; en: string; label: Key; required?: boolea
   { key: "bestTime", ar: "أنسب وقت", en: "best time", label: "bestVisitTime" },
   { key: "note", ar: "ملاحظة", en: "note", label: "note" },
 ];
-const norm = (s: string) => s.replace(/^﻿/, "").trim().toLowerCase().replace(/[_\s]+/g, " ");
-const HEADER = new Map<string, string>();
+export const norm = (s: string) => s.replace(/^﻿/, "").trim().toLowerCase().replace(/[_\s]+/g, " ");
+export const HEADER = new Map<string, string>();
 for (const c of COLS) for (const h of [c.ar, c.en, c.key]) HEADER.set(norm(h), c.key);
 HEADER.set("العيادة / المستشفى", "place");
 HEADER.set(norm("أنسب وقت للزيارة"), "bestTime");

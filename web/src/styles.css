@@ -591,3 +591,8 @@ select { max-width: 100%; }
 .dotted-edit { display: grid; gap: 10px; margin-top: 10px; }
 .dotted-pick { border: 1px dashed var(--line, #ccc); border-radius: 8px; padding: 8px 12px; display: grid; gap: 6px; }
 .dotted-pick .check { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* Import Center */
+.import-counts { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.import-counts .chip { border: 1px solid var(--line, #ddd); border-radius: 999px; padding: 3px 10px; font-size: 13px; }
+.import-ref td { vertical-align: top; }

@@ -24,7 +24,10 @@ export type ImportPayload = {
     cashStartDate?: string;
   };
   geography: { region: string; territory: string; brick: string; sector?: "private" | "public" }[];
-  reps: { code: string; name: string; tier?: string; hiringDate?: string; bricks: string[]; validFrom: string }[];
+  /** People and who they report to (optional). Matched to staff kept by a reset (code, then name). */
+  employees?: { code: string; name: string; position?: string; managerCode?: string; phone?: string; email?: string; hireDate?: string }[];
+  /** Field reps. With employeeCode the rep is that employee (code and name come from them). */
+  reps: { code: string; name?: string; employeeCode?: string; tier?: string; hiringDate?: string; bricks: string[]; validFrom: string }[];
   suppliers: { name: string }[];
   products: { name: string; reorderLevel?: number; active?: boolean }[];
   customers: {

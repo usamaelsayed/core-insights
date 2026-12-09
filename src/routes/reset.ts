@@ -5,7 +5,8 @@ import type { AppEnv } from "../types";
 
 /**
  * Wipe a company's data but keep the company itself: its details and rules,
- * expense categories, the team (logins, roles, invitations) and the audit log.
+ * expense categories, the team (logins, roles, invitations), the organization
+ * set-up (departments, positions, branch stores) and the audit log.
  *
  * Reps linked to a login or invitation are kept (a rep member must point at a
  * rep record); their brick assignments go with the sales map.
@@ -101,13 +102,14 @@ reset.post("/reset", requireRole("owner"), async (c) => {
   const stmts = [
     ...WIPE.map((t) => db.prepare(`DELETE FROM ${t} WHERE company_id = ?1`).bind(co)),
     db.prepare("UPDATE reps SET manager_id = NULL WHERE company_id = ?1").bind(co),
-    db.prepare("UPDATE employees SET manager_id = NULL, department_id = NULL WHERE company_id = ?1").bind(co),
+    db.prepare("UPDATE employees SET manager_id = NULL, dotted_manager_id = NULL WHERE company_id = ?1").bind(co),
     db.prepare("UPDATE regions SET manager_employee_id = NULL WHERE company_id = ?1").bind(co),
     db.prepare("UPDATE companies SET sales_head_employee_id = NULL WHERE id = ?1").bind(co),
     db.prepare(`DELETE FROM reps WHERE company_id = ?1 AND NOT ${KEPT_REP}`).bind(co),
     // Employees go too, except those who have a login or a kept rep record.
     db.prepare("DELETE FROM employees WHERE company_id = ?1 AND user_id IS NULL AND id NOT IN (SELECT employee_id FROM reps WHERE company_id = ?1 AND employee_id IS NOT NULL)").bind(co),
-    db.prepare("DELETE FROM departments WHERE company_id = ?1").bind(co),
+    // The stock store of a rep who is gone goes with them (kept reps keep theirs, empty).
+    db.prepare("DELETE FROM stores WHERE company_id = ?1 AND kind = 'rep' AND rep_id NOT IN (SELECT id FROM reps WHERE company_id = ?1)").bind(co),
     db.prepare("DELETE FROM bricks WHERE company_id = ?1").bind(co),
     db.prepare("DELETE FROM territories WHERE company_id = ?1").bind(co),
     db.prepare("DELETE FROM regions WHERE company_id = ?1").bind(co),

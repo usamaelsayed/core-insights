@@ -88,6 +88,7 @@ export const APPS: AppDef[] = [
     groups: [
       { items: [
         { to: "settings", key: "settings", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12h2M3 12h2M12 3v2M12 19v2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4" },
+        { to: "import", key: "importCenter", icon: "M12 15V3m-5 5l5-5 5 5M4 15v6h16v-6", roles: ["owner"] },
       ] },
     ],
   },

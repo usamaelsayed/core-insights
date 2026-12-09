@@ -74,12 +74,13 @@ export async function runImport(
   const existing = await db
     .prepare(
       `SELECT (SELECT COUNT(*) FROM customers WHERE company_id = ?1) + (SELECT COUNT(*) FROM batches WHERE company_id = ?1)
-            + (SELECT COUNT(*) FROM sales_invoices WHERE company_id = ?1) + (SELECT COUNT(*) FROM reps WHERE company_id = ?1) AS n`,
+            + (SELECT COUNT(*) FROM sales_invoices WHERE company_id = ?1) + (SELECT COUNT(*) FROM products WHERE company_id = ?1)
+            + (SELECT COUNT(*) FROM bricks WHERE company_id = ?1) + (SELECT COUNT(*) FROM rep_brick_assignments WHERE company_id = ?1) AS n`,
     )
     .bind(companyId)
     .first<{ n: number }>();
   if (existing?.n) {
-    err("This company already has data. The import only runs into an empty company.");
+    err("This company already has data. The import only runs into an empty company (use Settings › Reset first).");
     return report();
   }
 
@@ -148,20 +149,99 @@ export async function runImport(
     else ensureBrick(g.region, g.territory, g.brick, g.sector === "public" ? "public" : "private");
   }
 
+  // ---------- employees (people and the org chart) ----------
+  // Staff a reset kept (they have a login) are matched by code, then by name, and updated.
+  const [oldEmps, oldReps, positions] = await db.batch([
+    db.prepare("SELECT id, code, full_name AS name FROM employees WHERE company_id = ?").bind(companyId),
+    db.prepare("SELECT id, code, name, employee_id AS employeeId FROM reps WHERE company_id = ?").bind(companyId),
+    db.prepare("SELECT id, name, department_id AS departmentId FROM positions WHERE company_id = ? AND active = 1").bind(companyId),
+  ]);
+  type OldEmp = { id: string; code: string | null; name: string };
+  const oldEmpList = oldEmps.results as OldEmp[];
+  const oldRepList = oldReps.results as { id: string; code: string; name: string; employeeId: string | null }[];
+  const posByName = new Map((positions.results as { id: string; name: string; departmentId: string }[]).map((x) => [normName(x.name), x]));
+  const empIds = new Map<string, { id: string; name: string; isNew: boolean }>(); // by code
+  const empRows: Row[] = [];
+  const empUpdates: D1PreparedStatement[] = [];
+  const managerOf: [string, string, string][] = []; // [employee id, manager code, where]
+  const usedEmp = new Set<string>();
+  const findOldEmp = (code: string, name: string) =>
+    oldEmpList.find((e) => e.code && e.code === code && !usedEmp.has(e.id)) ?? oldEmpList.find((e) => normName(e.name) === normName(name) && !usedEmp.has(e.id));
+  (p.employees ?? []).forEach((e, i) => {
+    const where = `Employee row ${i + 1}`;
+    if (!e.code || !e.name) return err(`${where}: needs a code and a name`);
+    if (empIds.has(e.code)) return err(`${where}: code ${e.code} used twice`);
+    let pos: { id: string; departmentId: string } | undefined;
+    if (e.position) {
+      pos = posByName.get(normName(e.position));
+      if (!pos) return err(`${where}: position "${e.position}" is not in Settings › Organization`);
+    }
+    const hire = isDate(e.hireDate) ? e.hireDate : null;
+    const old = findOldEmp(e.code, e.name);
+    if (old) {
+      usedEmp.add(old.id);
+      empIds.set(e.code, { id: old.id, name: e.name, isNew: false });
+      empUpdates.push(
+        db.prepare(
+          `UPDATE employees SET code = ?, full_name = ?, position_id = COALESCE(?, position_id), department_id = COALESCE(?, department_id),
+                  phone = COALESCE(?, phone), email = COALESCE(?, email), hire_date = COALESCE(?, hire_date) WHERE company_id = ? AND id = ?`,
+        ).bind(e.code, e.name, pos?.id ?? null, pos?.departmentId ?? null, e.phone ?? null, e.email ?? null, hire, companyId, old.id),
+      );
+    } else {
+      const eid = id();
+      empIds.set(e.code, { id: eid, name: e.name, isNew: true });
+      empRows.push([eid, companyId, e.code, e.name, pos?.id ?? null, pos?.departmentId ?? null, e.phone ?? null, e.email ?? null, hire, "active"]);
+    }
+    if (e.managerCode) managerOf.push([empIds.get(e.code)!.id, e.managerCode, where]);
+  });
+  const managerSet = new Map<string, string>();
+  for (const [eid, mcode, where] of managerOf) {
+    const m = empIds.get(mcode) ?? (() => { const o = oldEmpList.find((x) => x.code === mcode); return o ? { id: o.id } : undefined; })();
+    if (!m) err(`${where}: manager code "${mcode}" is not in the employee list`);
+    else if (m.id === eid) err(`${where}: an employee cannot be their own manager`);
+    else managerSet.set(eid, m.id);
+  }
+  for (const start of managerSet.keys()) {
+    const seen = new Set<string>();
+    for (let cur: string | undefined = start; cur; cur = managerSet.get(cur)) {
+      if (seen.has(cur)) { err(`The manager codes go round in a circle (${[...empIds].find(([, v]) => v.id === start)?.[0] ?? start})`); break; }
+      seen.add(cur);
+    }
+  }
+
   // ---------- reps ----------
+  // Every rep is also an employee (visits, requests and the org chart need one).
   const repIds = new Map<string, string>(); // by name and by code
   const repRows: Row[] = [], assignRows: Row[] = [];
+  const repUpdates: D1PreparedStatement[] = [];
   const brickRep = new Map<string, { repId: string; from: string }[]>();
   for (const r of p.reps) {
-    if (!r.name || !r.code) { err(`Rep needs a code and a name: ${JSON.stringify(r)}`); continue; }
-    if (repIds.has(r.code) || repIds.has(r.name)) { err(`Rep listed twice: ${r.name}`); continue; }
-    const rid = id();
-    repIds.set(r.code, rid);
-    repIds.set(r.name, rid);
-    repRows.push([rid, companyId, r.code, r.name, r.tier ?? null, isDate(r.hiringDate) ? r.hiringDate : null]);
+    const emp = r.employeeCode ? empIds.get(r.employeeCode) ?? (() => { const o = oldEmpList.find((x) => x.code === r.employeeCode); return o ? { id: o.id, name: o.name, isNew: false } : undefined; })() : undefined;
+    if (r.employeeCode && !emp) { err(`Rep ${r.employeeCode}: employee code is not in the employee list`); continue; }
+    const code = r.code || r.employeeCode || "";
+    const name = r.name || emp?.name || "";
+    if (!name || !code) { err(`Rep needs a code and a name: ${JSON.stringify(r)}`); continue; }
+    if (repIds.has(code) || repIds.has(name)) { err(`Rep listed twice: ${name}`); continue; }
+    const kept = oldRepList.find((x) => x.code === code) ?? oldRepList.find((x) => normName(x.name) === normName(name)) ?? (emp ? oldRepList.find((x) => x.employeeId === emp.id) : undefined);
+    // The rep's employee: the one named, the kept rep's own, a match by code/name, or a new one.
+    let empId = emp?.id ?? kept?.employeeId ?? null;
+    if (!empId) {
+      const byName = [...empIds.values()].find((x) => normName(x.name) === normName(name)) ?? findOldEmp(code, name);
+      if (byName) empId = byName.id;
+    }
+    if (!empId) {
+      empId = id();
+      empRows.push([empId, companyId, empIds.has(code) ? `r-${code}` : code, name, null, null, null, null, isDate(r.hiringDate) ? r.hiringDate : null, "active"]);
+      empIds.set(empIds.has(code) ? `r-${code}` : code, { id: empId, name, isNew: true });
+    }
+    const rid = kept?.id ?? id();
+    repIds.set(code, rid);
+    repIds.set(name, rid);
+    if (kept) repUpdates.push(db.prepare("UPDATE reps SET code = ?, name = ?, employee_id = ?, active = 1 WHERE company_id = ? AND id = ?").bind(code, name, empId, companyId, rid));
+    else repRows.push([rid, companyId, code, name, r.tier ?? null, isDate(r.hiringDate) ? r.hiringDate : null, empId]);
     for (const b of r.bricks ?? []) {
       const bid = brickIds.get(b);
-      if (!bid) { err(`Rep ${r.name}: brick "${b}" is not in the geography list`); continue; }
+      if (!bid) { err(`Rep ${name}: brick "${b}" is not in the geography list`); continue; }
       if (brickRep.has(bid)) { err(`Brick "${b}" is assigned to more than one rep`); continue; }
       const from = isDate(r.validFrom) ? r.validFrom : "2000-01-01";
       brickRep.set(bid, [{ repId: rid, from }]);
@@ -445,7 +525,7 @@ export async function runImport(
     stockValue += q * (batchIds.get(key)?.cost ?? 0);
   }
   const counts = {
-    regions: regionRows.length, territories: territoryRows.length, bricks: brickRows.length, reps: repRows.length,
+    regions: regionRows.length, territories: territoryRows.length, bricks: brickRows.length, employees: empRows.length + empUpdates.length, reps: repRows.length + repUpdates.length,
     suppliers: supplierRows.length, products: productRows.length, customers: customerRows.length,
     batches: batchRows.length, invoices: invoiceRows.length, invoiceLines: lineRows.length, creditNotes: cnRows.length,
     receipts: receiptRows.length, allocations: allocRows.length, cashEntries: cashRows.length,
@@ -460,12 +540,20 @@ export async function runImport(
   };
   if (errors.length || dryRun) return report({ counts, totals });
 
+  // Stock movements go in by date, stock in before stock out on the same day, so the
+  // "never below zero" guard sees returns before the goods are sold again.
+  moveRows.sort((x, y) => String(x[3]).localeCompare(String(y[3])) || Number(y[4]) - Number(x[4]));
+
   // ---------- write: one batch = one transaction ----------
   stmts.push(
     ...insertMany(db, "regions", ["id", "company_id", "name"], regionRows),
     ...insertMany(db, "territories", ["id", "company_id", "region_id", "name"], territoryRows),
     ...insertMany(db, "bricks", ["id", "company_id", "territory_id", "code", "sector"], brickRows),
-    ...insertMany(db, "reps", ["id", "company_id", "code", "name", "tier", "hiring_date"], repRows),
+    ...insertMany(db, "employees", ["id", "company_id", "code", "full_name", "position_id", "department_id", "phone", "email", "hire_date", "status"], empRows),
+    ...empUpdates,
+    ...[...managerSet].map(([eid, mid]) => db.prepare("UPDATE employees SET manager_id = ? WHERE company_id = ? AND id = ?").bind(mid, companyId, eid)),
+    ...insertMany(db, "reps", ["id", "company_id", "code", "name", "tier", "hiring_date", "employee_id"], repRows),
+    ...repUpdates,
     ...insertMany(db, "rep_brick_assignments", ["id", "company_id", "rep_id", "brick_id", "valid_from", "valid_to"], assignRows),
     ...insertMany(db, "suppliers", ["id", "company_id", "name"], supplierRows),
     ...insertMany(db, "products", ["id", "company_id", "sku", "name", "reorder_level", "active"], productRows),
