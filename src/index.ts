@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { myEmployee } from "./routes/nas";
+import { targets } from "./routes/targets";
 import { readSession } from "./auth/session";
 import { auth } from "./routes/auth";
 import { brand, brandForHost, normalHost } from "./routes/brand";
@@ -134,7 +135,7 @@ scoped.use("*", loadScope);
 // requests, approvals, the goods they hold (my-stock), their area's numbers and the home page. Everything
 // else (cash, stock, invoices, prices, settings, people) is closed to them on
 // the server, not just hidden in the menu.
-const REP_API = [/^\/crm\//, /^\/nas\/(me|leave|allowances|advances|requests\/[^/]+\/[^/]+\/cancel)/, /^\/approvals/, /^\/my-scope$/, /^\/area-numbers$/, /^\/dashboard$/, /^\/my-stock(\/|$)/];
+const REP_API = [/^\/crm\//, /^\/nas\/(me|leave|allowances|advances|requests\/[^/]+\/[^/]+\/cancel)/, /^\/approvals/, /^\/my-scope$/, /^\/area-numbers$/, /^\/dashboard$/, /^\/my-stock(\/|$)/, /^\/targets(\/|$)/];
 scoped.use("*", async (c, next) => {
   if (c.get("role") === "rep") {
     const rest = c.req.path.replace(/^\/api\/c\/[^/]+/, "");
@@ -171,6 +172,7 @@ scoped.route("/", crm);
 scoped.route("/", activities);
 scoped.route("/", crmReports);
 scoped.route("/", brand);
+scoped.route("/", targets);
 
 app.route("/api/c/:companyId", scoped);
 

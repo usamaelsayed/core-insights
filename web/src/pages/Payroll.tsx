@@ -9,6 +9,7 @@ import { useCompany } from "../Layout";
 import { useApi } from "../session";
 import { SlipLines } from "./MyRequests";
 import { ask } from "../components/dialog";
+import { DateInput } from "../components/DateInput";
 
 type Run = { id: string; month: string; status: string; payDate: string | null; people: number; gross: number; net: number; insEmployee: number; insEmployer: number; tax: number; martyrs: number; incentive: number; advances: number };
 type Line = {
@@ -121,7 +122,7 @@ export function PayrollRun() {
               {draft && <button disabled={busy} onClick={() => act("", "DELETE", t("deleteDraft") + "؟", () => navigate(".."))}>{t("deleteDraft")}</button>}
               {draft && company.role === "owner" && (
                 <>
-                  <label>{t("payDate")} <input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} /></label>
+                  <label>{t("payDate")} <DateInput value={payDate} onChange={(e) => setPayDate(e.target.value)} /></label>
                   <button className="primary" disabled={busy} onClick={() => act("/approve", "POST", t("approvePayrollConfirm"))}>{t("approvePayroll")}</button>
                 </>
               )}

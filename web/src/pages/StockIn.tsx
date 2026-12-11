@@ -8,6 +8,7 @@ import { date as fmtDate, egp, n, today } from "../format";
 import { useI18n, useProblems, type Key } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi } from "../session";
+import { DateInput } from "../components/DateInput";
 
 type GR = { id: string; number: string; date: string; status: string; isOpening: number; notes: string | null; supplier: string | null; batches: number; units: number; value: number };
 type Line = { key: number; productId: string; batchNo: string; expiryDate: string; qty: string; unitCost: string; salePrice: string };
@@ -92,7 +93,7 @@ function StockInForm({ base, onDone, onCancel }: { base: string; onDone: () => v
   return (
     <Card title={t("newStockIn")}>
       <div className="entity-form">
-        <label><span>{t("date")}</span><input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
+        <label><span>{t("date")}</span><DateInput value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
         <StorePicker stores={stores.data} kinds={["main", "branch"]} value={storeId} onChange={setStoreId} label={t("intoStore")} />
         <label><span>{t("supplier")}</span>
           <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
@@ -112,7 +113,7 @@ function StockInForm({ base, onDone, onCancel }: { base: string; onDone: () => v
               {products.data?.filter((p) => p.active).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
             <input value={l.batchNo} onChange={(e) => set(l.key, { batchNo: e.target.value })} dir="ltr" />
-            <input type="date" value={l.expiryDate} onChange={(e) => set(l.key, { expiryDate: e.target.value })} />
+            <DateInput value={l.expiryDate} onChange={(e) => set(l.key, { expiryDate: e.target.value })} />
             <input inputMode="numeric" value={l.qty} onChange={(e) => set(l.key, { qty: e.target.value })} dir="ltr" />
             <input inputMode="decimal" value={l.unitCost} onChange={(e) => set(l.key, { unitCost: e.target.value })} dir="ltr" />
             <input inputMode="decimal" value={l.salePrice} onChange={(e) => set(l.key, { salePrice: e.target.value })} dir="ltr" />
@@ -181,7 +182,7 @@ export function Adjustments() {
       {open && (
         <Card title={t("newAdjustment")}>
           <div className="entity-form">
-            <label><span>{t("date")}</span><input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
+            <label><span>{t("date")}</span><DateInput value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
             <label><span>{t("reason")}</span>
               <select value={reason} onChange={(e) => { setReason(e.target.value); if (e.target.value === "sample") setStoreId(mainStoreId(companyId!)); }}>
                 {["expired", "damaged", "sample", "count", "other"].map((r) => <option key={r} value={r}>{t(r as Key)}</option>)}

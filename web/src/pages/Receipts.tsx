@@ -7,6 +7,7 @@ import { useI18n, useLabel } from "../i18n";
 import { VoidButton } from "../components/entry";
 import { useCan } from "../Layout";
 import { useApi } from "../session";
+import { DateInput } from "../components/DateInput";
 
 type Row = { id: string; number: string; date: string; method: string; amount: number; reference: string | null; notes: string | null; chequeStatus: string | null; customerId: string; customer: string; rep: string | null };
 
@@ -36,8 +37,8 @@ export function Receipts() {
     <>
       <PageHead title={t("receipts")}>
         <input className="search" placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
-        <label>{t("from")} <input type="date" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></label>
-        <label>{t("to")} <input type="date" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></label>
+        <label>{t("from")} <DateInput value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></label>
+        <label>{t("to")} <DateInput value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></label>
         {can.receive && <Link className="button primary" to="new">{t("newReceipt")}</Link>}
       </PageHead>
       <Async q={res}>

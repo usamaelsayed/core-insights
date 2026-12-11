@@ -6,6 +6,7 @@ import { date, egp } from "../format";
 import { today } from "../format";
 import { useI18n } from "../i18n";
 import { useApi } from "../session";
+import { DateInput } from "../components/DateInput";
 
 type Row = {
   id: string; code: string; name: string; region: string; territory: string; brick: string; rep: string | null;
@@ -51,7 +52,7 @@ export function Ar() {
           {reps.map((r) => <option key={r} value={r || "-"}>{r || t("unassigned")}</option>)}
         </select>
         <label className="check"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> {t("showZero")}</label>
-        <label>{t("asOf")} <input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value || today())} /></label>
+        <label>{t("asOf")} <DateInput value={asOf} onChange={(e) => setAsOf(e.target.value || today())} /></label>
       </PageHead>
       <Async q={q}>
         {(d) => {

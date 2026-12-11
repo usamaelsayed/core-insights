@@ -11,6 +11,7 @@ import { DoctorActivities } from "./Activities";
 import { DoctorImport } from "./DoctorImport";
 import { cacheGet, cachePut, dropQueued, enqueue, flush, isNetworkError, queued, type QueuedVisit } from "../offline";
 import { ask } from "../components/dialog";
+import { DateInput } from "../components/DateInput";
 
 // ───────────────────────── shared bits ─────────────────────────
 
@@ -110,7 +111,7 @@ export function CrmToday() {
       <PageHead title={t("crmToday")}>
         <Async q={res}>
           {(d) => d.employee ? (
-            <label>{t("date")} <input type="date" value={d.date} min={d.earliest} max={d.today} onChange={(e) => { setDate(e.target.value); setTarget(null); }} /></label>
+            <label>{t("date")} <DateInput value={d.date} min={d.earliest} max={d.today} onChange={(e) => { setDate(e.target.value); setTarget(null); }} /></label>
           ) : null}
         </Async>
       </PageHead>

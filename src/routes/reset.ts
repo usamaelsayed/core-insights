@@ -18,6 +18,8 @@ export const reset = new Hono<AppEnv>();
 
 // Tables whose rows all go, in delete order (children first).
 const WIPE = [
+  "target_lines",
+  "targets",
   "activity_events",
   "activities",
   "service_types",

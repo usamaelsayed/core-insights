@@ -62,7 +62,7 @@ export function Approvals() {
               { key: "createdAt", label: t("date"), render: (r) => date(r.createdAt) },
               { key: "kind", label: t("type"), render: (r) => (KIND[r.kind] ? t(KIND[r.kind]) : r.kind) },
               { key: "requester", label: t("requester"), render: (r) => r.requester ?? "—" },
-              { key: "summary", label: t("description"), className: "strong", render: (r) => (r.kind === "visit_plan" && r.entityId ? <Link to={`../crm-plan/${r.entityId}`}>{r.summary}</Link> : r.kind === "activity" && r.entityId ? <Link to={`../crm-activities/${r.entityId}`}>{r.summary}</Link> : r.summary) },
+              { key: "summary", label: t("description"), className: "strong", render: (r) => (r.kind === "visit_plan" && r.entityId ? <Link to={`../crm-plan/${r.entityId}`}>{r.summary}</Link> : r.kind === "activity" && r.entityId ? <Link to={`../crm-activities/${r.entityId}`}>{r.summary}</Link> : r.kind === "target" && r.entityId ? <Link to={`../target/${r.entityId}`}>{r.summary}</Link> : r.summary) },
               { key: "amount", label: `${t("amount")} (${t("egp")})`, num: true, render: (r) => (r.amount != null ? egp(r.amount) : "") },
               ...(box === "sent"
                 ? [

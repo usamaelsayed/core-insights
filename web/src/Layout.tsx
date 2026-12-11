@@ -14,7 +14,7 @@ export type AppId = "erp" | "hr" | "crm" | "settings";
 export type AppDef = { id: AppId; key: Key; sub: Key; icon: string; roles?: string[]; groups: NavGroup[] };
 
 /** A medical rep sees only visits, HR requests and read-only numbers for their area. */
-export const REP_PAGES = new Set(["home", "my-numbers", "crm-today", "crm-plan", "doctors", "crm-activities", "crm-reports", "my-requests", "approvals", "account", "my-stock"]);
+export const REP_PAGES = new Set(["home", "my-numbers", "crm-today", "crm-plan", "doctors", "crm-activities", "crm-reports", "targets", "my-requests", "approvals", "account", "my-stock"]);
 
 const ICON = {
   home: "M3 11l9-8 9 8M5 9v12h14V9M10 21v-6h4v6",
@@ -77,6 +77,7 @@ export const APPS: AppDef[] = [
         { to: "crm-plan", key: "crmPlan", icon: "M4 5h16v16H4zM4 10h16M9 3v4M15 3v4" },
         { to: "doctors", key: "doctors", icon: "M4 4v6a6 6 0 0 0 12 0V4M10 16v2a4 4 0 0 0 8 0v-3M18 15a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" },
         { to: "crm-activities", key: "activities", icon: "M20 12V8H4v4M2 12h20v8H2zM12 8v12M12 8c-2-4-6-4-6-1s6 1 6 1zm0 0c2-4 6-4 6-1s-6 1-6 1z" },
+        { to: "targets", key: "targets", icon: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 12h0" },
         { to: "crm-reports", key: "crmReports", icon: "M4 20V10M10 20V4M16 20v-7M22 20H2" },
         { to: "crm-team", key: "crmTeam", icon: "M3 3v18h18M7 15l4-4 3 3 6-7", roles: ["owner", "sales_manager", "accountant", "viewer"] },
       ] },

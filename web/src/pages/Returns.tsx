@@ -8,6 +8,7 @@ import { date as fmtDate, egp, n, today } from "../format";
 import { useI18n, useProblems } from "../i18n";
 import { useCan, useCompany } from "../Layout";
 import { useApi } from "../session";
+import { DateInput } from "../components/DateInput";
 
 type CN = { id: string; number: string; date: string; status: string; total: number; reason: string; customerId: string; customer: string; invoiceNumber: string | null; invoiceId: string | null };
 
@@ -110,7 +111,7 @@ export function NewReturn() {
   return (
     <>
       <PageHead title={t("newReturn")}>
-        <label>{t("date")} <input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
+        <label>{t("date")} <DateInput value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
       </PageHead>
       <Card>
         <div className="tabs">

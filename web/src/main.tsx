@@ -42,6 +42,7 @@ import { ImportCenter } from "./pages/ImportCenter";
 import { Adjustments, StockIn } from "./pages/StockIn";
 import { SessionProvider } from "./session";
 import "./styles.css";
+import { TargetById, TargetDetail, Targets } from "./pages/Targets";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -96,6 +97,9 @@ createRoot(document.getElementById("root")!).render(
               <Route path="crm-plan/:planId" element={<CrmPlan />} />
               <Route path="doctors" element={<Doctors />} />
               <Route path="crm-team" element={<CrmTeam />} />
+              <Route path="targets" element={<Targets />} />
+              <Route path="target/:targetId" element={<TargetById />} />
+              <Route path="targets/:employeeId/:quarter" element={<TargetDetail />} />
               <Route path="crm-reports" element={<CrmReports />} />
               <Route path="account" element={<Account />} />
               <Route path="crm-settings" element={<Navigate to="../settings?tab=crmTab" replace />} />

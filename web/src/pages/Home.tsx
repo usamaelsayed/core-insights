@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { Link, useParams } from "react-router-dom";
 import { qs } from "../api";
 import { Async, Card, Kpi } from "../components/ui";
@@ -19,6 +20,12 @@ type Summary = {
   team: null | { reps: number; planned: number; visits: number; doctorsSeen: number; doctors: number };
   pendingDoctors: number;
 };
+type MyTarget = {
+  employeeId?: string; quarter?: string; month?: string;
+  target: null | { quarter: number; month: number };
+  quarterResult?: { sales: number; collected: number; collectionRate: number | null };
+  monthResult?: { sales: number; collected: number; collectionRate: number | null };
+};
 type HrSummary = { pendingRequests: number; payroll: { month: string; status: string } | null };
 type Approval = { id: string; kind: string; summary: string; amount: number | null; createdAt: string; requester: string | null };
 
@@ -37,6 +44,9 @@ export function Home() {
   const hrAdmin = ["owner", "accountant"].includes(company.role);
   const hr = useApi<HrSummary>(hrAdmin ? `${base}/nas/summary` : null);
   const mine = summary.data?.mine;
+  const myTarget = useApi<MyTarget>(mine ? `${base}/targets/mine` : null);
+  // Tiles sit in one even row (2 × 2 on a phone when there are four).
+  const apps = visibleApps(company.role, !!scope.data?.limited, (scope.data?.dottedTeam ?? 0) > 0, scope.data?.linked !== false);
   const hour = new Date().getHours();
   const isRep = company.role === "rep";
   // A rep with goods sent to them that they have not accepted yet.
@@ -60,12 +70,13 @@ export function Home() {
       )}
 
       {mine && <Workday m={mine} />}
+      {mine && myTarget.data && <TargetCard d={myTarget.data} />}
 
       {!isRep && <Snapshot s={summary.data} hr={hrAdmin ? hr.data : undefined} dash={dash.data} />}
       {isRep && summary.data?.team && <Snapshot s={summary.data} dash={undefined} />}
 
-      <div className="app-tiles big">
-        {visibleApps(company.role, !!scope.data?.limited, (scope.data?.dottedTeam ?? 0) > 0, scope.data?.linked !== false).map(({ app: a, first }) => (
+      <div className="app-tiles big" style={{ "--cols": apps.length, "--pcols": apps.length === 4 ? 2 : apps.length } as CSSProperties}>
+        {apps.map(({ app: a, first }) => (
           <Link key={a.id} to={`../${first}`} className="app-tile">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d={a.icon} /></svg>
             <div className="app-name">{t(a.key)}</div>
@@ -196,6 +207,27 @@ function Snapshot({ s, hr, dash }: { s?: Summary; hr?: HrSummary; dash?: Dash })
           <span className="snap-chips">{r.chips.map((c, i) => <span key={i} className={`chip ${c.tone ?? ""}`}>{c.text}</span>)}</span>
         </Link>
       ))}
+    </Card>
+  );
+}
+
+/** The rep's sales against the approved target, this month and this quarter, with the collection rate. */
+function TargetCard({ d }: { d: MyTarget }) {
+  const { t } = useI18n();
+  const rate = (r: number | null | undefined) => (r == null ? "—" : `${Math.round(r * 100)}%`);
+  const m = d.monthResult!, q = d.quarterResult!;
+  return (
+    <Card title={t("salesVsTarget")} extra={d.employeeId ? <Link to={`../targets/${d.employeeId}/${d.quarter}`} className="small">{t("targets")} {d.quarter}</Link> : undefined}>
+      {d.target ? (
+        <>
+          <Bar label={`${t("thisMonth")} (${t("egp")})`} value={Math.round(m.sales / 100)} of={Math.round(d.target.month / 100)} />
+          <Bar label={`${t("quarterToDate")} (${t("egp")})`} value={Math.round(q.sales / 100)} of={Math.round(d.target.quarter / 100)} />
+        </>
+      ) : <p className="muted">{t("noTarget")}</p>}
+      <div className="kpis">
+        <Kpi label={`${t("collectionRate")} · ${t("thisMonth")}`} value={rate(m.collectionRate)} sub={`${egp(m.collected, false)} ${t("egp")}`} />
+        <Kpi label={`${t("collectionRate")} · ${t("quarterToDate")}`} value={rate(q.collectionRate)} sub={`${egp(q.collected, false)} ${t("egp")}`} />
+      </div>
     </Card>
   );
 }

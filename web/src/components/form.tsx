@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError } from "../api";
 import { useI18n, type Key } from "../i18n";
+import { DateInput } from "./DateInput";
 
 // One form component for every create/edit screen. Values travel in API units:
 // money in piastres, percentages in basis points; the inputs show EGP and %.
@@ -115,9 +116,11 @@ export function EntityForm({ fields, initial, submitLabel, onSubmit, onCancel, e
             <><input type="checkbox" checked={!!state[f.key]} onChange={(e) => setState({ ...state, [f.key]: e.target.checked })} /> {f.label}</>
           ) : f.type === "textarea" ? (
             <textarea value={String(state[f.key])} onChange={(e) => setState({ ...state, [f.key]: e.target.value })} rows={3} />
+          ) : f.type === "date" ? (
+            <DateInput value={String(state[f.key])} required={f.required} onChange={(e) => setState({ ...state, [f.key]: e.target.value })} />
           ) : (
             <input
-              type={f.type === "date" ? "date" : "text"}
+              type="text"
               inputMode={f.type === "money" || f.type === "pct" ? "decimal" : f.type === "int" ? "numeric" : undefined}
               dir={f.dir ?? (f.type && f.type !== "text" ? "ltr" : undefined)}
               placeholder={f.placeholder}

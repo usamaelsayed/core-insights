@@ -8,6 +8,7 @@ import { useI18n, useLabel, type Key } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi } from "../session";
 import { ask } from "../components/dialog";
+import { DateInput } from "../components/DateInput";
 
 type Req = {
   id: string; kind: "leave" | "allowance" | "advance"; sub: string | null; date: string; toDate: string | null; days: number | null;
@@ -129,7 +130,7 @@ function Requests() {
           <option value="">{t("all")}</option>
           {["pending", "approved", "paid", "rejected", "cancelled"].map((s) => <option key={s} value={s}>{t(s as Key)}</option>)}
         </select>
-        <label>{t("payDate")} <input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} /></label>
+        <label>{t("payDate")} <DateInput value={payDate} onChange={(e) => setPayDate(e.target.value)} /></label>
         <select value={method} onChange={(e) => setMethod(e.target.value)}>{METHODS.map((m) => <option key={m} value={m}>{t(m as Key)}</option>)}</select>
         <button className="primary" disabled={!pick.size} onClick={payClaims}>{t("paySelected")} ({pick.size})</button>
       </div>

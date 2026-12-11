@@ -5,6 +5,7 @@ import { CustomerPicker, toPiastres, type EntryCustomer } from "../components/en
 import { Card, PageHead } from "../components/ui";
 import { date as fmtDate, egp, today } from "../format";
 import { useI18n, useProblems, type Key } from "../i18n";
+import { DateInput } from "../components/DateInput";
 
 const METHODS = ["cash", "vf_cash", "instapay", "bank_transfer", "cheque"];
 
@@ -83,7 +84,7 @@ export function NewReceipt() {
       </Card>
       <Card>
         <form className="receipt-form" onSubmit={submit}>
-          <label>{t("date")}<input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} required /></label>
+          <label>{t("date")}<DateInput value={date} max={today()} onChange={(e) => setDate(e.target.value)} required /></label>
           <label>{t("method")}
             <select value={method} disabled={chequeLocked} onChange={(e) => setMethod(e.target.value)}>
               {METHODS.map((m) => <option key={m} value={m}>{t(m as Key)}</option>)}
@@ -95,7 +96,7 @@ export function NewReceipt() {
             <>
               <label>{t("chequeNo")}<input value={cheque.no} disabled={chequeLocked} onChange={(e) => setCheque({ ...cheque, no: e.target.value })} required /></label>
               <label>{t("chequeBank")}<input value={cheque.bank} onChange={(e) => setCheque({ ...cheque, bank: e.target.value })} /></label>
-              <label>{t("chequeDue")}<input type="date" value={cheque.due} disabled={chequeLocked} onChange={(e) => setCheque({ ...cheque, due: e.target.value })} required /></label>
+              <label>{t("chequeDue")}<DateInput value={cheque.due} disabled={chequeLocked} onChange={(e) => setCheque({ ...cheque, due: e.target.value })} required /></label>
             </>
           )}
           <label className="wide">{t("notes")}<input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500} /></label>

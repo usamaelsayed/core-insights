@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useI18n, type Key } from "../i18n";
+import { DateInput } from "./DateInput";
 
 export function Loading() {
   const { t } = useI18n();
@@ -67,10 +68,10 @@ export function DateRange({ from, to, onChange }: { from: string; to: string; on
   return (
     <div className="daterange">
       <label>
-        {t("from")} <input type="date" value={from} onChange={(e) => onChange(e.target.value, to)} />
+        {t("from")} <DateInput value={from} onChange={(e) => onChange(e.target.value, to)} />
       </label>
       <label>
-        {t("to")} <input type="date" value={to} onChange={(e) => onChange(from, e.target.value)} />
+        {t("to")} <DateInput value={to} onChange={(e) => onChange(from, e.target.value)} />
       </label>
     </div>
   );

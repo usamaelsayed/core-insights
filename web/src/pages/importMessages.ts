@@ -1,0 +1,71 @@
+/**
+ * The import engine reports in English; this turns its messages into Arabic for the review screen.
+ * Labels ("Invoice 12 line 3") go first, then the phrases. Anything not matched stays in English.
+ */
+const RULES: [RegExp, string][] = [
+  // Where the problem is.
+  [/\bEmployee row (\d+)/g, "الموظف في سطر $1"],
+  [/\bBatch row (\d+)/g, "التشغيلة في سطر $1"],
+  [/\bInvoice (\S+) line (\d+)/g, "فاتورة $1 سطر $2"],
+  [/\bReceipt (\d+) \(([^,]+), ([^)]+)\)/g, "التحصيل $1 ($2، $3)"],
+  [/\bCash entry (\d+)/g, "قيد الخزنة $1"],
+  [/\bProduct row (\d+) has no name/g, "الصنف في سطر $1 من غير اسم"],
+  // Whole messages.
+  [/^Unsupported file: expected version 1$/, "ملف غير مدعوم"],
+  [/^Missing list: (.+)$/, "قايمة ناقصة: $1"],
+  [/^This company already has data\..*$/, "الشركة دي فيها بيانات بالفعل. الاستيراد بيشتغل على شركة فاضية بس (امسح البيانات من الإعدادات الأول)."],
+  [/^Geography row needs region, territory and brick: (.+)$/, "سطر المناطق محتاج إقليم ومنطقة وبريك: $1"],
+  [/^The manager codes go round in a circle \((.+)\)$/, "أكواد المديرين بتلف في دايرة ($1)"],
+  [/^Rep (.+): employee code is not in the employee list$/, "المندوب $1: كود الموظف مش موجود في قايمة الموظفين"],
+  [/^Rep needs a code and a name: (.+)$/, "المندوب محتاج كود واسم: $1"],
+  [/^Rep listed twice: (.+)$/, "المندوب مكرر: $1"],
+  [/^Rep (.+): brick "(.+)" is not in the geography list$/, "المندوب $1: البريك \"$2\" مش موجود في قايمة المناطق"],
+  [/^Brick "(.+)" is assigned to more than one rep$/, "البريك \"$1\" متوزع على أكتر من مندوب"],
+  [/^Brick "(.+)" listed twice; kept the first$/, "البريك \"$1\" مكرر؛ اتاخد أول واحد"],
+  [/^Product listed twice: (.+)$/, "الصنف مكرر: $1"],
+  [/^Customer needs a code and a name: (.+)$/, "العميل محتاج كود واسم: $1"],
+  [/^Customer code used twice: (.+)$/, "كود العميل مكرر: $1"],
+  [/^Duplicate customer name "(.+)": (.+) renamed to "(.+)"$/, "اسم العميل \"$1\" مكرر: $2 اتغير اسمه لـ \"$3\""],
+  [/^(\d+) customers have no brick.*$/, "$1 عميل من غير بريك؛ اتحطوا تحت بريك \"غير محدد\" في إقليمهم ومن غير مندوب"],
+  [/^(\d+) invoice lines with quantity 0 were skipped$/, "$1 سطر فاتورة بكمية صفر اتسابوا"],
+  [/^Invoices imported without VAT, as in the spreadsheet$/, "الفواتير اتسجلت من غير ضريبة، زي الشيت"],
+  [/^(\d+) receipt rows with no amount were skipped$/, "$1 سطر تحصيل من غير مبلغ اتسابوا"],
+  [/^(\d+) receipts had no payment method.*$/, "$1 تحصيل من غير طريقة دفع؛ اتسجلوا كاش مع ملاحظة للتصحيح"],
+  [/^(\d+) receipts are not linked to an invoice.*$/, "$1 تحصيل مش مربوط بفاتورة؛ بيقللوا رصيد العميل بس مش فاتورة معينة"],
+  [/^"(.+)" matched by spelling variant \(first seen in (.+)\)$/, "\"$1\" اتطابق مع اسم قريب في الكتابة (أول مرة في $2)"],
+  [/^No expenses or other income in the file.*$/, "مفيش مصروفات ولا إيرادات تانية في الملف: صافي الربح هيبقى زي مجمل الربح لحد ما تتسجل"],
+  // Phrases after "where: ".
+  [/: needs a code and a name$/, ": محتاج كود واسم"],
+  [/: code (.+) used twice$/, ": الكود $1 مكرر"],
+  [/: position "(.+)" is not in Settings › Organization$/, ": الوظيفة \"$1\" مش موجودة في الإعدادات › الهيكل"],
+  [/: manager code "(.+)" is not in the employee list$/, ": كود المدير \"$1\" مش في قايمة الموظفين"],
+  [/: an employee cannot be their own manager$/, ": الموظف ما ينفعش يبقى مدير نفسه"],
+  [/: customer "(.+)" matches more than one customer$/, ": العميل \"$1\" بيطابق أكتر من عميل"],
+  [/: customer "(.+)" is not in the customer list$/, ": العميل \"$1\" مش في قايمة العملاء"],
+  [/: product "(.+)" is not in the product list$/, ": الصنف \"$1\" مش في قايمة الأصناف"],
+  [/: missing batch number$/, ": رقم التشغيلة ناقص"],
+  [/: needs a receipt date and an expiry date$/, ": محتاج تاريخ استلام وتاريخ صلاحية"],
+  [/: needs qty, cost and sale price$/, ": محتاج كمية وتكلفة وسعر بيع"],
+  [/: batch (.+) of (.+) listed twice$/, ": التشغيلة $1 من $2 مكررة"],
+  [/: supplier "(.+)" is not in the supplier list$/, ": المورد \"$1\" مش في قايمة الموردين"],
+  [/: needs a number, a date and at least one line$/, ": محتاجة رقم وتاريخ وسطر واحد على الأقل"],
+  [/: number used twice$/, ": الرقم مكرر"],
+  [/: batch (.+) of "(.+)" not found$/, ": التشغيلة $1 من \"$2\" مش موجودة"],
+  [/: quantity must be a whole number$/, ": الكمية لازم تبقى رقم صحيح"],
+  [/: discount must be between 0% and 100%$/, ": الخصم لازم يكون بين 0% و100%"],
+  [/: sells more of batch (.+) than was in stock on (.+)$/, ": بيبيع من التشغيلة $1 أكتر من اللي كان في المخزن يوم $2"],
+  [/: needs a date and an amount above 0$/, ": محتاج تاريخ ومبلغ أكبر من صفر"],
+  [/: unknown payment method "(.+)"$/, ": طريقة دفع مش معروفة \"$1\""],
+  [/: cheques need a cheque number and due date; enter them after import$/, ": الشيكات محتاجة رقم شيك وتاريخ استحقاق؛ سجلها بعد الاستيراد"],
+  [/: unknown category "(.+)"$/, ": بند مش معروف \"$1\""],
+  [/: needs a date, an amount and a valid method$/, ": محتاج تاريخ ومبلغ وطريقة دفع صحيحة"],
+  [/: invoice (.+) not found; left unallocated$/, ": الفاتورة $1 مش موجودة؛ اتساب من غير ربط"],
+  [/: rep "(.+)" not found; saved without a rep$/, ": المندوب \"$1\" مش موجود؛ اتسجل من غير مندوب"],
+  [/: negative quantity imported as return (.+) against invoice (.+)$/, ": كمية بالسالب اتسجلت مرتجع $1 على فاتورة $2"],
+  [/: negative quantity imported as return (.+) against the opening balance.*$/, ": كمية بالسالب اتسجلت مرتجع $1 على الرصيد الافتتاحي (مفيش بيع قبلها من التشغيلة دي في الملف)"],
+  [/^Invoice (\S+):/, "فاتورة $1:"],
+];
+
+export function importMessageAr(msg: string): string {
+  return RULES.reduce((s, [re, ar]) => s.replace(re, ar), msg);
+}

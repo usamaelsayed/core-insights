@@ -8,6 +8,7 @@ import { useI18n, useProblems } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi } from "../session";
 import { ask } from "../components/dialog";
+import { DateInput } from "../components/DateInput";
 
 export type Transfer = {
   id: string; number: string; date: string; status: "sent" | "received" | "cancelled"; short: number; notes: string | null; receiveNote: string | null;
@@ -108,7 +109,7 @@ function TransferForm({ base, companyId, onDone, onCancel }: { base: string; com
   return (
     <Card title={t("newTransfer")}>
       <div className="entity-form">
-        <label><span>{t("date")}</span><input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
+        <label><span>{t("date")}</span><DateInput value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
         <label><span>{t("trFrom")}</span>
           <select value={from} onChange={(e) => { setFrom(e.target.value); setLines([{ key: k++, batchId: "", qty: "" }]); }}>
             {usable.map((s) => <option key={s.id} value={s.id}>{label(s)} ({n(s.units)})</option>)}

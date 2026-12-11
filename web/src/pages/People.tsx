@@ -7,6 +7,7 @@ import { date as fmtDate, n, today } from "../format";
 import { useI18n } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi } from "../session";
+import { DateInput } from "../components/DateInput";
 
 export type Employee = {
   id: string; code: string; fullName: string; jobTitle: string | null; positionId: string | null; position: string | null; positionRank: number | null; departmentId: string | null; department: string | null;
@@ -97,7 +98,7 @@ export function Employees() {
         <Card title={`${t("markLeft")}: ${leaving.emp.fullName}`}>
           <p className="muted small">{t("leaveHint")}</p>
           <div className="inline-form">
-            <label>{t("leftDate")} <input type="date" value={leaving.date} onChange={(e) => setLeaving({ ...leaving, date: e.target.value })} /></label>
+            <label>{t("leftDate")} <DateInput value={leaving.date} onChange={(e) => setLeaving({ ...leaving, date: e.target.value })} /></label>
             <button className="danger" onClick={markLeft}>{t("markLeft")}</button>
             <button onClick={() => setLeaving(null)}>{t("cancel")}</button>
           </div>

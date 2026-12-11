@@ -7,6 +7,7 @@ import { Badge, Card, PageHead } from "../components/ui";
 import { date as fmtDate, egp, n, today } from "../format";
 import { useI18n, useProblems } from "../i18n";
 import { useApi } from "../session";
+import { DateInput } from "../components/DateInput";
 
 type Product = { id: string; name: string; vatBp: number; onHand: number; batches: { id: string; batchNo: string; expiryDate: string; onHand: number; salePrice: number }[] };
 type Line = { key: number; productId: string; qty: string; discount: string; price: string; batchId: string; overrideReason: string };
@@ -109,7 +110,7 @@ export function NewInvoice() {
     <>
       <PageHead title={t("newInvoice")}>
         <StorePicker stores={stores.data} kinds={["main", "branch", "rep"]} value={storeId} onChange={(id) => { setStoreId(id); setLines([blank()]); }} />
-        <label>{t("date")} <input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
+        <label>{t("date")} <DateInput value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
       </PageHead>
 
       <Card title={t("customer")}>

@@ -7,6 +7,7 @@ import { date as fmtDate, n, today } from "../format";
 import { useI18n } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi } from "../session";
+import { DateInput } from "../components/DateInput";
 
 type Person = { id: string; name: string; jobTitle?: string | null };
 type Geo = {
@@ -125,7 +126,7 @@ export function SalesMap() {
               <option value="">{t("noRep")}</option>
               {activeReps.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             </select>
-            <label>{t("fromDate")} <input type="date" value={assignTo.from} onChange={(e) => setAssignTo({ ...assignTo, from: e.target.value })} /></label>
+            <label>{t("fromDate")} <DateInput value={assignTo.from} onChange={(e) => setAssignTo({ ...assignTo, from: e.target.value })} /></label>
             <button className="primary" onClick={doAssign}>{t("save")}</button>
             <button onClick={() => setAssign(null)}>{t("cancel")}</button>
           </div>

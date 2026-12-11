@@ -1,0 +1,265 @@
+import { useEffect, useState } from "react";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { api, ApiError, qs } from "../api";
+import { ask } from "../components/dialog";
+import { Async, Badge, Card, Kpi, PageHead, Table } from "../components/ui";
+import { egp, n } from "../format";
+import { useI18n, type Key } from "../i18n";
+import { useCompany } from "../Layout";
+import { useApi } from "../session";
+
+type Result = { byProduct?: { productId: string; qty: number; value: number }[]; sales: number; collected: number; collectionRate: number | null };
+type ListRow = {
+  id: string; name: string; code: string; manager: string | null; targetId: string | null; status: string | null; note: string | null;
+  qty: number; value: number; waitingOn: string | null; waitingOnOwner: number; sales: number; collected: number; collectionRate: number | null;
+};
+type Detail = {
+  employee: { id: string; name: string; code: string };
+  quarter: string; from: string; to: string; month: string | null; months: string[];
+  target: null | { id: string; status: string; note: string | null; chain: { name: string | null; done: boolean; current: boolean }[] };
+  lines: { productId: string; name: string; qty: number; unitValue: number }[];
+  products: { id: string; name: string; price: number }[];
+  quarterResult: Result; monthResult: Result | null;
+  can: { edit: boolean; submit: boolean; reopen: boolean };
+};
+
+export const quarterOf = (d: string) => `${d.slice(0, 4)}-Q${Math.floor((+d.slice(5, 7) - 1) / 3) + 1}`;
+const shiftQuarter = (q: string, by: number) => {
+  const i = +q.slice(0, 4) * 4 + (+q.slice(6) - 1) + by;
+  return `${Math.floor(i / 4)}-Q${(i % 4) + 1}`;
+};
+const pctOf = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : null);
+const rate = (r: number | null) => (r == null ? "—" : `${Math.round(r * 100)}%`);
+const today = () => new Date().toISOString().slice(0, 10);
+
+function QuarterPicker({ value, onChange }: { value: string; onChange: (q: string) => void }) {
+  const { t } = useI18n();
+  const now = quarterOf(today());
+  const options = [-2, -1, 0, 1].map((i) => shiftQuarter(now, i));
+  if (!options.includes(value)) options.push(value);
+  return (
+    <label>{t("quarter")}{" "}
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        {options.map((q) => <option key={q} value={q}>{q}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function StatusBadge({ status, note }: { status: string | null; note?: string | null }) {
+  const { t } = useI18n();
+  if (!status) return <span className="muted">{t("noTarget")}</span>;
+  if (status === "draft" && note) return <Badge value="rejected" label={t("targetReturned")} />;
+  return <Badge value={status} label={t(status === "pending" ? "waitingApproval" : (status as Key))} />;
+}
+
+/** Every rep in reach for a quarter: target, what the area sold so far, achievement, collection rate. */
+export function Targets() {
+  const { t } = useI18n();
+  const { companyId } = useParams();
+  const nav = useNavigate();
+  const [sp, setSp] = useSearchParams();
+  const quarter = sp.get("quarter") ?? quarterOf(today());
+  const list = useApi<{ quarter: string; canSet: boolean; rows: ListRow[] }>(`/c/${companyId}/targets${qs({ quarter })}`);
+  return (
+    <>
+      <PageHead title={t("targets")}>
+        <QuarterPicker value={quarter} onChange={(q) => setSp({ quarter: q })} />
+      </PageHead>
+      <Async q={list}>
+        {(d) => (
+          <Table<ListRow>
+            rows={d.rows}
+            onRow={(r) => nav(`${r.id}/${quarter}`)}
+            cols={[
+              { key: "name", label: t("rep"), className: "strong" },
+              { key: "manager", label: t("manager"), render: (r) => r.manager ?? "—", className: "col-minor" },
+              { key: "status", label: t("status"), render: (r) => (
+                <>
+                  <StatusBadge status={r.status} note={r.note} />
+                  {r.status === "pending" && <div className="muted small">{t("waitingOn")}: {r.waitingOnOwner ? t("owner") : r.waitingOn}</div>}
+                </>
+              ) },
+              { key: "value", label: `${t("targetValue")} (${t("egp")})`, num: true, render: (r) => (r.value ? egp(r.value, false) : "—") },
+              { key: "sales", label: `${t("achieved")} (${t("egp")})`, num: true, render: (r) => egp(r.sales, false) },
+              { key: "ach", label: t("achievement"), num: true, value: (r) => (r.value ? r.sales / r.value : -1), render: (r) => <Pct v={pctOf(r.sales, r.value)} /> },
+              { key: "collectionRate", label: t("collectionRate"), num: true, render: (r) => rate(r.collectionRate) },
+            ]}
+          />
+        )}
+      </Async>
+      <p className="muted small">{t("targetHint")}</p>
+    </>
+  );
+}
+
+function Pct({ v }: { v: number | null }) {
+  if (v == null) return <span className="muted">—</span>;
+  return <b className={v >= 100 ? "good-text" : v >= 70 ? "" : "bad-text"}>{v}%</b>;
+}
+
+/** One rep's quarter: set the units per product (manager), follow approvals, compare with what was sold. */
+export function TargetDetail() {
+  const { t } = useI18n();
+  const { companyId, employeeId, quarter } = useParams();
+  const role = useCompany().role;
+  const path = `/c/${companyId}/targets/${employeeId}/${quarter}`;
+  const q = useApi<Detail>(path);
+  const [lines, setLines] = useState<{ productId: string; qty: string; unitValue: string }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (q.data) setLines(q.data.lines.map((l) => ({ productId: l.productId, qty: String(l.qty), unitValue: String(l.unitValue / 100) })));
+  }, [q.data]);
+
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      q.reload();
+    } catch (e) {
+      setError(e instanceof ApiError ? t("genericError") + (e.body?.detail ? ` (${e.body.detail})` : "") : t("genericError"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const payload = () => ({
+    lines: lines.filter((l) => l.productId && Number(l.qty) > 0).map((l) => ({ productId: l.productId, qty: Math.round(Number(l.qty)), unitValue: Math.round(Number(l.unitValue || 0) * 100) })),
+  });
+
+  return (
+    <Async q={q}>
+      {(d) => {
+        const sold = new Map((d.quarterResult.byProduct ?? []).map((x) => [x.productId, x]));
+        const soldM = new Map((d.monthResult?.byProduct ?? []).map((x) => [x.productId, x]));
+        const edit = d.can.edit;
+        const rows = edit
+          ? lines.map((l) => ({ ...l, name: d.products.find((p) => p.id === l.productId)?.name ?? "", qtyN: Number(l.qty) || 0, unitN: Math.round(Number(l.unitValue || 0) * 100) }))
+          : d.lines.map((l) => ({ productId: l.productId, qty: String(l.qty), unitValue: String(l.unitValue / 100), name: l.name, qtyN: l.qty, unitN: l.unitValue }));
+        const targetValue = rows.reduce((s, r) => s + r.qtyN * r.unitN, 0);
+        const monthTarget = Math.round(targetValue / 3);
+        const used = new Set(lines.map((l) => l.productId));
+        return (
+          <>
+            <PageHead title={`${t("targets")} · ${d.employee.name} · ${d.quarter}`}>
+              <Link to={`../targets?quarter=${d.quarter}`}>{t("back")}</Link>
+            </PageHead>
+
+            <Card>
+              <div className="target-head">
+                <StatusBadge status={d.target?.status ?? null} note={d.target?.note} />
+                {d.target?.chain.length ? (
+                  <span className="chain">
+                    {t("approvalChain")}:{" "}
+                    {d.target.chain.map((s, i) => (
+                      <span key={i} className={`chip ${s.done ? "" : s.current ? "warn" : ""}`}>{s.done ? "✓ " : s.current ? "… " : ""}{s.name ?? t("owner")}</span>
+                    ))}
+                  </span>
+                ) : null}
+              </div>
+              {d.target?.status === "draft" && d.target.note && <div className="notice warn">{t("returnNote")}: {d.target.note}</div>}
+            </Card>
+
+            <div className="kpis">
+              <Kpi label={`${t("targetValue")} · ${d.quarter}`} value={egp(targetValue, false)} sub={t("egp")} />
+              <Kpi label={`${t("achieved")} · ${d.quarter}`} value={egp(d.quarterResult.sales, false)} sub={pctOf(d.quarterResult.sales, targetValue) != null ? `${pctOf(d.quarterResult.sales, targetValue)}%` : t("egp")}
+                tone={targetValue ? (d.quarterResult.sales >= targetValue ? "good" : undefined) : undefined} />
+              <Kpi label={`${t("collectionRate")} · ${d.quarter}`} value={rate(d.quarterResult.collectionRate)} sub={`${egp(d.quarterResult.collected, false)} ${t("egp")}`} />
+              {d.monthResult && (
+                <>
+                  <Kpi label={`${t("monthTarget")} · ${d.month}`} value={egp(monthTarget, false)} sub={t("egp")} />
+                  <Kpi label={`${t("achieved")} · ${d.month}`} value={egp(d.monthResult.sales, false)} sub={pctOf(d.monthResult.sales, monthTarget) != null ? `${pctOf(d.monthResult.sales, monthTarget)}%` : t("egp")} />
+                  <Kpi label={`${t("collectionRate")} · ${d.month}`} value={rate(d.monthResult.collectionRate)} sub={`${egp(d.monthResult.collected, false)} ${t("egp")}`} />
+                </>
+              )}
+            </div>
+
+            <Card title={t("targetByProduct")}>
+              {rows.length || edit ? (
+                <div className="table-wrap">
+                  <table className="target-table">
+                    <thead>
+                      <tr>
+                        <th>{t("product")}</th>
+                        <th className="num">{t("targetQty")}</th>
+                        <th className="num">{t("unitValue")}</th>
+                        <th className="num">{t("targetValue")}</th>
+                        <th className="num">{t("soldQty")} · {d.quarter}</th>
+                        <th className="num">{t("achievement")}</th>
+                        {d.month && <th className="num">{t("monthTarget")}</th>}
+                        {d.month && <th className="num">{t("soldQty")} · {d.month}</th>}
+                        {edit && <th />}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((r, i) => {
+                        const s = sold.get(r.productId);
+                        const sm = soldM.get(r.productId);
+                        return (
+                          <tr key={r.productId || i}>
+                            <td data-label={t("product")}>
+                              {edit ? (
+                                <select value={r.productId} onChange={(e) => {
+                                  const p = d.products.find((x) => x.id === e.target.value);
+                                  setLines(lines.map((l, j) => (j === i ? { ...l, productId: e.target.value, unitValue: l.unitValue || (p ? String(p.price / 100) : "") } : l)));
+                                }}>
+                                  <option value="">{t("choose")}</option>
+                                  {d.products.filter((p) => p.id === r.productId || !used.has(p.id)).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                                </select>
+                              ) : <span className="strong">{r.name}</span>}
+                            </td>
+                            <td className="num" data-label={t("targetQty")}>
+                              {edit ? <input className="num-in" inputMode="numeric" dir="ltr" value={r.qty} onChange={(e) => setLines(lines.map((l, j) => (j === i ? { ...l, qty: e.target.value } : l)))} /> : n(r.qtyN)}
+                            </td>
+                            <td className="num" data-label={t("unitValue")}>
+                              {edit ? <input className="num-in" inputMode="decimal" dir="ltr" value={r.unitValue} onChange={(e) => setLines(lines.map((l, j) => (j === i ? { ...l, unitValue: e.target.value } : l)))} /> : egp(r.unitN)}
+                            </td>
+                            <td className="num" data-label={t("targetValue")}>{egp(r.qtyN * r.unitN, false)}</td>
+                            <td className="num" data-label={t("soldQty")}>{n(s?.qty ?? 0)}</td>
+                            <td className="num" data-label={t("achievement")}><Pct v={pctOf(s?.qty ?? 0, r.qtyN)} /></td>
+                            {d.month && <td className="num" data-label={t("monthTarget")}>{n(Math.round(r.qtyN / 3))}</td>}
+                            {d.month && <td className="num" data-label={t("soldQty")}>{n(sm?.qty ?? 0)}</td>}
+                            {edit && <td><button type="button" className="small" onClick={() => setLines(lines.filter((_, j) => j !== i))} aria-label={t("remove")}>✕</button></td>}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : <p className="muted">{t("noTarget")}</p>}
+              {edit && (
+                <div className="entry-actions">
+                  <button type="button" onClick={() => setLines([...lines, { productId: "", qty: "", unitValue: "" }])}>{t("addLine")}</button>
+                  <button type="button" disabled={busy} onClick={() => run(() => api(path, { method: "PUT", body: payload() }))}>{t("save")}</button>
+                  <button type="button" className="primary" disabled={busy || !payload().lines.length} onClick={() => run(async () => {
+                    if (!(await ask.confirm(role === "owner" ? t("targetApproveNow") : t("targetSendConfirm")))) return;
+                    await api(path, { method: "PUT", body: payload() });
+                    await api(`${path}/submit`, { body: {} });
+                  })}>{role === "owner" ? t("targetApprove") : t("submitPlan")}</button>
+                </div>
+              )}
+              {d.can.reopen && (
+                <div className="entry-actions">
+                  <button type="button" disabled={busy} onClick={() => run(async () => {
+                    if (await ask.confirm(t("targetReopenConfirm"))) await api(`${path}/reopen`, { body: {} });
+                  })}>{t("reopen")}</button>
+                </div>
+              )}
+              {error && <div className="form-error">{error}</div>}
+              {edit && <p className="muted small">{t("unitValueHint")}</p>}
+            </Card>
+            {!edit && !d.target && role !== "rep" && <p className="muted">{t("targetNoRight")}</p>}
+          </>
+        );
+      }}
+    </Async>
+  );
+}
+
+/** Opens a target from its id (the approvals inbox). */
+export function TargetById() {
+  const { companyId, targetId } = useParams();
+  const q = useApi<{ employeeId: string; quarter: string }>(`/c/${companyId}/targets-ref/${targetId}`);
+  return <Async q={q}>{(d) => <Navigate to={`../targets/${d.employeeId}/${d.quarter}`} replace />}</Async>;
+}

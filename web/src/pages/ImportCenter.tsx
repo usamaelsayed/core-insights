@@ -6,6 +6,7 @@ import { egp, n } from "../format";
 import { useI18n } from "../i18n";
 import { useApi } from "../session";
 import { COLS as DOCTOR_COLS, HEADER as DOCTOR_HEADER, norm } from "./DoctorImport";
+import { importMessageAr } from "./importMessages";
 
 // Import Center: one Excel workbook with a sheet per kind of data. The browser
 // reads it into the import format; the server checks it (dry run), then loads
@@ -232,6 +233,7 @@ export function ImportCenter() {
   const { t, lang } = useI18n();
   const ar = lang === "ar";
   const L = (a: string, e: string) => (ar ? a : e);
+  const msg = (m: string) => (lang === "ar" ? importMessageAr(m) : m);
   const { companyId } = useParams();
   const base = `/c/${companyId}`;
   const cats = useApi<{ name: string; flow: string; active: number }[]>(`${base}/cash-categories`);
@@ -393,12 +395,12 @@ export function ImportCenter() {
           {report.errors.length > 0 && (
             <div className="error">
               <b>{L("لازم تتصلح في الملف قبل الاستيراد", "Fix these in the file before importing")} ({n(report.errors.length)})</b>
-              <ul>{report.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>
+              <ul>{report.errors.map((e, i) => <li key={i}>{msg(e)}</li>)}</ul>
               {report.errors.some((e) => e.includes("already has data")) && <p><Link to={`${base}/settings`}>{L("افتح الإعدادات لمسح البيانات", "Open Settings to reset the data")}</Link></p>}
             </div>
           )}
           {report.warnings.length > 0 && (
-            <details className="import-help"><summary>{L("ملاحظات", "Notes")} ({n(report.warnings.length)})</summary><ul>{report.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul></details>
+            <details className="import-help"><summary>{L("ملاحظات", "Notes")} ({n(report.warnings.length)})</summary><ul>{report.warnings.map((w, i) => <li key={i}>{msg(w)}</li>)}</ul></details>
           )}
           {report.ok && (
             <div className="import-actions">
