@@ -74,7 +74,7 @@ function ActivityList() {
           {!activeTypes.length ? (
             <p className="muted">{t("noServiceTypes")}{role === "owner" && <> · <Link to="../settings?tab=crmTab">{t("settings")}</Link></>}</p>
           ) : (
-            <EntityForm fields={fields} initial={{ plannedDate: today() }} submitLabel={t("sendRequest")} onCancel={() => setAdding(false)}
+            <EntityForm fields={fields} defaults={{ plannedDate: today() }} submitLabel={t("sendRequest")} onCancel={() => setAdding(false)}
               onSubmit={async (v) => {
                 const r = await send(`${base}/activities`, "POST", { plannedDate: today(), ...v }) as { id: string };
                 nav(r.id);
@@ -227,7 +227,7 @@ function ActivityDetail({ id }: { id: string }) {
                 <EntityForm fields={[
                   { key: "date", label: t("deliveredOn"), type: "date", required: true },
                   { key: "note", label: t("note"), type: "textarea", wide: true },
-                ]} initial={{ date: today() }} submitLabel={t("confirmDelivery")}
+                ]} defaults={{ date: today() }} submitLabel={t("confirmDelivery")}
                   onSubmit={async (v) => { await send(`${base}/activities/${id}/deliver`, "POST", { date: today(), ...v }); q.reload(); }} />
               </Card>
             )}

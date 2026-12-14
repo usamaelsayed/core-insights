@@ -51,9 +51,14 @@ export const useFieldError = () => {
   };
 };
 
-export function EntityForm({ fields, initial, submitLabel, onSubmit, onCancel, extra }: {
+/**
+ * initial: the record being edited (only changed fields are sent).
+ * defaults: starting values for a new record (always sent, like anything typed).
+ */
+export function EntityForm({ fields, initial, defaults, submitLabel, onSubmit, onCancel, extra }: {
   fields: Field[];
   initial?: Record<string, unknown>;
+  defaults?: Record<string, unknown>;
   submitLabel: string;
   onSubmit: (values: Record<string, unknown>) => Promise<unknown>;
   onCancel?: () => void;
@@ -62,7 +67,7 @@ export function EntityForm({ fields, initial, submitLabel, onSubmit, onCancel, e
   const { t } = useI18n();
   const errText = useFieldError();
   const [state, setState] = useState<Record<string, string | boolean>>(() =>
-    Object.fromEntries(fields.map((f) => [f.key, toInput(f, initial?.[f.key] ?? (f.type === "select" && f.required ? f.options?.[0]?.value : undefined))])),
+    Object.fromEntries(fields.map((f) => [f.key, toInput(f, initial?.[f.key] ?? defaults?.[f.key] ?? (f.type === "select" && f.required ? f.options?.[0]?.value : undefined))])),
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);

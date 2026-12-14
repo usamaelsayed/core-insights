@@ -105,7 +105,7 @@ export function SalesMap() {
 
       {form && typeof form === "string" && form !== "rep" && (
         <Card title={forms[form].title}>
-          <EntityForm key={form} fields={forms[form].fields} initial={form === "brick" ? { sector: "private" } : undefined} submitLabel={t("create")} onCancel={() => setForm(null)}
+          <EntityForm key={form} fields={forms[form].fields} defaults={form === "brick" ? { sector: "private" } : undefined} submitLabel={t("create")} onCancel={() => setForm(null)}
             onSubmit={async (v) => { await send(`${base}/${forms[form].path}`, "POST", v); reload(); }} />
         </Card>
       )}

@@ -60,7 +60,7 @@ export function CashBook() {
       </Async>
       {open && cats.data && (
         <Card title={t("newEntry")}>
-          <EntityForm fields={fields} initial={{ date: today(), method: "cash" }} submitLabel={t("create")} onCancel={() => setOpen(false)}
+          <EntityForm fields={fields} defaults={{ date: today(), method: "cash" }} submitLabel={t("create")} onCancel={() => setOpen(false)}
             onSubmit={async (v) => { await send(`${base}/cash-entries`, "POST", v); setOpen(false); q.reload(); pos.reload(); }} />
         </Card>
       )}
@@ -177,9 +177,9 @@ export function Suppliers() {
       {form && (
         <Card title={form === "bill" ? t("newBill") : form === "payment" ? t("newPayment") : form === "supplier" ? t("newSupplier") : `${t("edit")}: ${form.name}`}>
           {form === "bill" ? (
-            <EntityForm fields={billFields} initial={{ date: today() }} submitLabel={t("create")} onCancel={() => setForm(null)} onSubmit={async (v) => { await send(`${base}/supplier-bills`, "POST", v); reload(); }} />
+            <EntityForm fields={billFields} defaults={{ date: today() }} submitLabel={t("create")} onCancel={() => setForm(null)} onSubmit={async (v) => { await send(`${base}/supplier-bills`, "POST", v); reload(); }} />
           ) : form === "payment" ? (
-            <EntityForm fields={payFields} initial={{ date: today(), method: "bank_transfer" }} submitLabel={t("create")} onCancel={() => setForm(null)} onSubmit={async (v) => { await send(`${base}/supplier-payments`, "POST", v); reload(); }} />
+            <EntityForm fields={payFields} defaults={{ date: today(), method: "bank_transfer" }} submitLabel={t("create")} onCancel={() => setForm(null)} onSubmit={async (v) => { await send(`${base}/supplier-payments`, "POST", v); reload(); }} />
           ) : (
             <EntityForm key={form === "supplier" ? "new" : form.id} fields={supplierFields} initial={form === "supplier" ? undefined : form}
               submitLabel={form === "supplier" ? t("create") : t("saveChanges")} onCancel={() => setForm(null)}
