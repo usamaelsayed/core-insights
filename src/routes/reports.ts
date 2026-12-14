@@ -1,6 +1,6 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { loadAging } from "../lib/aging";
-import { canSeeCost, customerScope, isoDate } from "../lib/scope";
+import { canSeeCost, customerScope, employeeScope, isoDate } from "../lib/scope";
 import type { AppEnv } from "../types";
 import { myEmployee } from "./nas";
 
@@ -10,13 +10,39 @@ export const reports = new Hono<AppEnv>();
 
 const today = () => new Date().toISOString().slice(0, 10);
 const yearStart = () => `${new Date().getUTCFullYear()}-01-01`;
+const quote = (ids: string[]) => (ids.length ? ids.map((i) => `'${i.replace(/'/g, "''")}'`).join(",") : "''");
+
+/** Reps the member may filter by (not for a rep login). */
+async function visibleReps(c: Context<AppEnv>) {
+  if (c.get("role") === "rep") return [];
+  const { results } = await c.env.DB.prepare(
+    `SELECT r.id, COALESCE(e.full_name, r.name) AS name FROM reps r JOIN employees e ON e.id = r.employee_id
+      WHERE r.company_id = ? AND e.status = 'active' AND ${employeeScope(c, "e")} ORDER BY name`,
+  ).bind(c.get("companyId")).all<{ id: string; name: string }>();
+  return results;
+}
+
+/** One rep's area for a period: customers in the bricks the rep covered at any time in it, within the member's own reach. */
+async function repScope(c: Context<AppEnv>, repId: string, from: string, to: string, reps: { id: string }[]) {
+  if (!reps.some((r) => r.id === repId)) return { sql: "0 = 1", params: [] as (string | number)[] };
+  const { results } = await c.env.DB
+    .prepare("SELECT DISTINCT brick_id FROM rep_brick_assignments WHERE company_id = ?1 AND rep_id = ?2 AND valid_from <= ?4 AND (valid_to IS NULL OR valid_to >= ?3)")
+    .bind(c.get("companyId"), repId, from, to)
+    .all<{ brick_id: string }>();
+  const mine = c.get("scope")?.bricks;
+  const bricks = results.map((r) => r.brick_id).filter((b) => mine == null || mine.includes(b));
+  return { sql: `cu.brick_id IN (${quote(bricks)})`, params: [] as (string | number)[] };
+}
 
 reports.get("/dashboard", async (c) => {
   const db = c.env.DB;
   const co = c.get("companyId");
   const from = isoDate(c.req.query("from"), yearStart());
   const to = isoDate(c.req.query("to"), today());
-  const scope = customerScope(c);
+  // A manager may narrow everything to one rep's area.
+  const reps = await visibleReps(c);
+  const repId = c.req.query("repId");
+  const scope = repId ? await repScope(c, repId, from, to, reps) : customerScope(c);
   const cost = canSeeCost(c);
 
   const k = await db
@@ -114,7 +140,7 @@ reports.get("/dashboard", async (c) => {
     .all();
 
   return c.json({
-    from, to,
+    from, to, reps, repId: repId ?? null,
     kpis: {
       sales, collected: k?.collected ?? 0,
       collectionRate: sales ? (k?.collected ?? 0) / sales : null,

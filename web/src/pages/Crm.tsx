@@ -11,7 +11,7 @@ import { DoctorActivities } from "./Activities";
 import { DoctorImport } from "./DoctorImport";
 import { cacheGet, cachePut, dropQueued, enqueue, flush, isNetworkError, queued, type QueuedVisit } from "../offline";
 import { ask } from "../components/dialog";
-import { DateInput } from "../components/DateInput";
+import { DateInput, dmy } from "../components/DateInput";
 
 // ───────────────────────── shared bits ─────────────────────────
 
@@ -59,7 +59,7 @@ type Visit = {
   coachRating: number | null; coachNote: string | null; employee: string; products: string | null; samples: string | null;
 };
 type Day = {
-  employee: { id: string; name: string } | null; date: string; today: string; earliest: string; planned: DayItem[]; visits: Visit[];
+  employee: { id: string; name: string } | null; date: string; today: string; earliest: string; opened?: string[]; planned: DayItem[]; visits: Visit[];
   doctors: { id: string; name: string; specialty: string; potential: string; loyalty: string; brick: string }[]; pharmacies: { id: string; name: string }[];
   products: { id: string; name: string }[]; samples: { productId: string; name: string; issued: number; given: number; left: number }[];
   managers: { id: string; name: string }[]; maxProducts: number;
@@ -111,7 +111,7 @@ export function CrmToday() {
       <PageHead title={t("crmToday")}>
         <Async q={res}>
           {(d) => d.employee ? (
-            <label>{t("date")} <DateInput value={d.date} min={d.earliest} max={d.today} onChange={(e) => { setDate(e.target.value); setTarget(null); }} /></label>
+            <label>{t("date")} <DateInput value={d.date} min={[d.earliest, ...(d.opened ?? [])].sort()[0]} max={d.today} onChange={(e) => { setDate(e.target.value); setTarget(null); }} /></label>
           ) : null}
         </Async>
       </PageHead>
@@ -119,6 +119,14 @@ export function CrmToday() {
         {(d) => !d.employee ? <p className="state">{t("noEmployeeLink")}</p> : (
           <>
             {offline && <p className="notice warn">{t("offlineNotice")}</p>}
+            {(d.opened ?? []).length > 0 && (
+              <p className="notice">
+                {t("daysOpenedForYou")}:{" "}
+                {d.opened!.map((x) => (
+                  <button key={x} type="button" className={`small ${x === d.date ? "primary" : ""}`} onClick={() => { setDate(x); setTarget(null); }}>{dmy(x)}</button>
+                ))}
+              </p>
+            )}
             {flash && <p className="notice">{flash}</p>}
             {queue.length > 0 && (
               <Card title={`${t("waitingToSend")} (${queue.length})`}>
@@ -203,7 +211,7 @@ function UnplannedPicker({ day, onPick }: { day: Day; onPick: (t: Target) => voi
   const list = kind === "doctor"
     ? day.doctors.map((d) => ({ id: d.id, name: d.name, sub: `${d.specialty} · ${d.brick}`, p: d.potential, l: d.loyalty }))
     : day.pharmacies.map((c) => ({ id: c.id, name: c.name, sub: t("pharmacy"), p: null, l: null }));
-  const shown = list.filter((x) => !q || x.name.includes(q)).slice(0, 30);
+  const shown = list.filter((x) => !q || norm(`${x.name} ${x.sub}`).includes(norm(q))).slice(0, 30);
   return (
     <div className="picker">
       <div className="tabs">
@@ -317,6 +325,48 @@ function VisitForm({ day, target, onCancel, onSaved }: { day: Day; target: Targe
 // ───────────────────────── Monthly plan ─────────────────────────
 
 type PlanItem = { id: string; date: string; plannedDate: string | null; doctorId: string | null; customerId: string | null; name: string; specialty: string | null; potential: string | null; loyalty: string | null; brick: string; visitedOn: string | null };
+/** Arabic-friendly match: أ/إ/آ = ا, ة = ه, ى = ي, case and extra spaces ignored. */
+export const norm = (s: string) => s.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/\s+/g, " ").trim();
+
+/** Type part of a doctor's name, specialty or area and tap the doctor (a long drop-down is unusable on a phone). */
+function DoctorSearch({ doctors, value, onChange }: { doctors: PlanDoc[]; value: string; onChange: (id: string) => void }) {
+  const { t } = useI18n();
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(false);
+  const chosen = doctors.find((d) => d.id === value);
+  if (chosen) {
+    return (
+      <div className="doc-chosen">
+        <span><b>{chosen.name}</b> <ClassTag p={chosen.potential} l={chosen.loyalty} /> <span className="muted small">{chosen.specialty} · {chosen.brick} · {chosen.planned}/{chosen.required}</span></span>
+        <button type="button" className="tiny" onClick={() => onChange("")} aria-label={t("cancel")}>✕</button>
+      </div>
+    );
+  }
+  const k = norm(q);
+  const shown = doctors
+    .filter((d) => !k || norm(`${d.name} ${d.specialty} ${d.brick}`).includes(k))
+    .sort((a, b) => (b.required - b.planned) - (a.required - a.planned) || a.name.localeCompare(b.name))
+    .slice(0, 40);
+  return (
+    <div className="doc-search">
+      <input type="search" placeholder={`${t("chooseDoctor")} — ${t("search")}`} value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} />
+      {open && (
+        <ul className="visit-list compact doc-results">
+          {shown.map((d) => (
+            <li key={d.id} className="clickable" onClick={() => { onChange(d.id); setQ(""); setOpen(false); }}>
+              <div>
+                <div className="strong">{d.name} <ClassTag p={d.potential} l={d.loyalty} /></div>
+                <div className="muted small">{d.specialty} · {d.brick} · {d.planned}/{d.required}</div>
+              </div>
+            </li>
+          ))}
+          {!shown.length && <li className="muted">{t("noData")}</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 type PlanDoc = { id: string; name: string; specialty: string; potential: string; loyalty: string; brick: string; required: number; planned: number };
 type PlanView = {
   employee: { id: string; name: string } | null; month: string; plan: { id: string; status: string; returnNote: string | null; submittedAt: string | null; approvedAt: string | null } | null;
@@ -386,11 +436,8 @@ export function CrmPlan() {
 
             {editable && (
               <Card title={t("addToPlan")}>
-                <div className="toolbar">
-                  <select value={adding.doctorId} onChange={(e) => setAdding({ ...adding, doctorId: e.target.value })}>
-                    <option value="">{t("chooseDoctor")}</option>
-                    {p.doctors.map((d) => <option key={d.id} value={d.id}>{d.name} · {d.potential}/{t(LOY[d.loyalty])} ({d.planned}/{d.required})</option>)}
-                  </select>
+                <div className="plan-add">
+                  <DoctorSearch doctors={p.doctors} value={adding.doctorId} onChange={(id) => setAdding({ ...adding, doctorId: id })} />
                   <select value={adding.date} onChange={(e) => setAdding({ ...adding, date: e.target.value })}>
                     <option value="">{t("chooseDay")}</option>
                     {p.workingDays.map((d) => <option key={d} value={d}>{dayName(d)}</option>)}
@@ -669,6 +716,7 @@ export function CrmTeam() {
               />
             )}
           </Async>
+          {who && <UnlockCard employeeId={who.id} name={who.name} />}
           {who && (
             <Card title={`${t("visitsOf")} ${who.name} · ${month}`}>
               <Async q={visits}>{(rows) => <VisitTable rows={rows} showName />}</Async>
@@ -697,6 +745,54 @@ export function CrmTeam() {
         </Async>
       )}
     </>
+  );
+}
+
+/** Open a past day for a rep who missed logging visits in time. */
+function UnlockCard({ employeeId, name }: { employeeId: string; name: string }) {
+  const { t } = useI18n();
+  const { companyId } = useParams();
+  const base = `/c/${companyId}/crm/unlocks`;
+  const list = useApi<{ id: string; date: string; openUntil: string; openedBy: string | null; active: number }[]>(`${base}${qs({ employeeId })}`);
+  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const [date, setDate] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const errText = useFieldError();
+  const open = async () => {
+    setErr(null);
+    try {
+      await api(base, { body: { employeeId, date } });
+      setDate("");
+      list.reload();
+    } catch (e) {
+      setErr(errOf(e, errText));
+    }
+  };
+  const close = async (id: string) => {
+    if (!(await ask.confirm(t("unlockCloseConfirm")))) return;
+    await api(`${base}/${id}`, { method: "DELETE", body: {} }).catch(() => undefined);
+    list.reload();
+  };
+  const active = (list.data ?? []).filter((x) => x.active);
+  return (
+    <Card title={`${t("openDate")} · ${name}`}>
+      <p className="muted small">{t("openDateHint")}</p>
+      <div className="toolbar">
+        <DateInput value={date} max={yesterday} onChange={(e) => setDate(e.target.value)} />
+        <button className="primary" disabled={!date} onClick={open}>{t("openDayBtn")}</button>
+      </div>
+      {err && <div className="form-error">{err}</div>}
+      {active.length > 0 && (
+        <ul className="visit-list compact">
+          {active.map((x) => (
+            <li key={x.id}>
+              <div><b>{dmy(x.date)}</b> <span className="muted small">· {t("openUntil")} {dmy(x.openUntil)}{x.openedBy ? ` · ${x.openedBy}` : ""}</span></div>
+              <button className="small" onClick={() => close(x.id)}>{t("closeDayBtn")}</button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
   );
 }
 

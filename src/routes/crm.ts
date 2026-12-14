@@ -640,6 +640,18 @@ const VISIT_COLS = `v.id, v.date, v.doctor_id AS doctorId, v.customer_id AS cust
 const VISIT_FROM = `visits v JOIN employees e ON e.id = v.employee_id LEFT JOIN doctors d ON d.id = v.doctor_id LEFT JOIN customers cu ON cu.id = v.customer_id
   LEFT JOIN employees de ON de.id = v.double_employee_id`;
 
+/** Past days a manager opened for this person that are still open. */
+async function openedDays(db: D1Database, co: string, employeeId: string) {
+  const { results } = await db.prepare("SELECT date FROM visit_unlocks WHERE company_id = ? AND employee_id = ? AND open_until >= ? ORDER BY date")
+    .bind(co, employeeId, today()).all<{ date: string }>();
+  return results.map((r) => r.date);
+}
+/** A visit date the rep may still use: within the late window, or opened by a manager. */
+async function canLogOn(db: D1Database, co: string, employeeId: string, date: string, lateDays: number) {
+  if (date >= addDays(today(), -lateDays)) return true;
+  return (await openedDays(db, co, employeeId)).includes(date);
+}
+
 /** My day: what is planned, what I logged, and what the visit form needs. */
 crm.get("/crm/day", async (c) => {
   const db = c.env.DB;
@@ -671,6 +683,7 @@ crm.get("/crm/day", async (c) => {
     date,
     today: t,
     earliest: addDays(t, -s.lateDays),
+    opened: await openedDays(db, co, me.id),
     planned: planned.results,
     visits: visits.results,
     doctors: doctors.results,
@@ -695,7 +708,7 @@ crm.post("/crm/visits", async (c) => {
   const date = dateR.ok ? (val(dateR) as string) : "";
   if (!dateR.ok) errors.date = dateR.error;
   else if (date > t) errors.date = "future_date";
-  else if (date < addDays(t, -s.lateDays)) errors.date = "too_late";
+  else if (!(await canLogOn(db, co, me?.id ?? "", date, s.lateDays))) errors.date = "too_late";
   const doctorId = typeof body?.doctorId === "string" && body.doctorId ? body.doctorId : null;
   const customerId = typeof body?.customerId === "string" && body.customerId ? body.customerId : null;
   if (!!doctorId === !!customerId) errors.doctorId = "required";
@@ -782,6 +795,64 @@ crm.post("/crm/visits", async (c) => {
   return c.json({ id, locStatus, distance, planned: !!item }, 201);
 });
 
+// ───────────────────────── Open date: a manager reopens a past day ─────────────────────────
+
+const UNLOCK_DAYS = 2; // the rep has today plus this many days to use an opened day
+
+/** Opened days of someone in my reach. */
+crm.get("/crm/unlocks", async (c) => {
+  const emp = c.req.query("employeeId") ?? "";
+  if (!seesEmployee(c, emp)) return c.json([]);
+  const { results } = await c.env.DB.prepare(
+    `SELECT x.id, x.date, x.open_until AS openUntil, u.full_name AS openedBy, x.open_until >= ? AS active
+       FROM visit_unlocks x LEFT JOIN users u ON u.id = x.opened_by WHERE x.company_id = ? AND x.employee_id = ? ORDER BY x.date DESC LIMIT 30`,
+  ).bind(today(), c.get("companyId"), emp).all();
+  return c.json(results);
+});
+
+/** Open a past day for a rep (their manager, the owner, or a dotted-line lead; never yourself). */
+crm.post("/crm/unlocks", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const body = await readJson(c);
+  const emp = typeof body?.employeeId === "string" ? body.employeeId : "";
+  const date = typeof body?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.date) ? body.date : "";
+  const me = await myEmployee(c);
+  if (!emp || !seesEmployee(c, emp) || me?.id === emp || c.get("role") === "viewer") return c.json({ error: "forbidden" }, 403);
+  const target = await db.prepare("SELECT id FROM employees WHERE company_id = ? AND id = ? AND status = 'active'").bind(co, emp).first();
+  if (!target) return c.json({ error: "not_found" }, 404);
+  const t = today();
+  const s = await crmSettings(db, co);
+  if (!date) return invalid(c, { date: "invalid" });
+  if (date >= addDays(t, -s.lateDays)) return invalid(c, { date: "still_open" });
+  if (date < addDays(t, -62)) return invalid(c, { date: "too_old" });
+  const until = addDays(t, UNLOCK_DAYS);
+  const id = crypto.randomUUID();
+  await db.batch([
+    db.prepare(
+      `INSERT INTO visit_unlocks (id, company_id, employee_id, date, open_until, opened_by) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (company_id, employee_id, date) DO UPDATE SET open_until = excluded.open_until, opened_by = excluded.opened_by`,
+    ).bind(id, co, emp, date, until, c.get("user").id),
+    audit(c, "visit_unlocks", emp, "create", { date, until }),
+  ]);
+  return c.json({ ok: true, openUntil: until }, 201);
+});
+
+/** Close an opened day early. */
+crm.delete("/crm/unlocks/:id", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const x = await db.prepare("SELECT id, employee_id, date FROM visit_unlocks WHERE company_id = ? AND id = ?").bind(co, c.req.param("id"))
+    .first<{ id: string; employee_id: string; date: string }>();
+  const me = await myEmployee(c);
+  if (!x || !seesEmployee(c, x.employee_id) || me?.id === x.employee_id || c.get("role") === "viewer") return c.json({ error: "not_found" }, 404);
+  await db.batch([
+    db.prepare("DELETE FROM visit_unlocks WHERE id = ?").bind(x.id),
+    audit(c, "visit_unlocks", x.employee_id, "delete", { date: x.date }),
+  ]);
+  return c.json({ ok: true });
+});
+
 /** Undo a visit logged by mistake, while it can still be logged. */
 crm.post("/crm/visits/:id/void", async (c) => {
   const db = c.env.DB;
@@ -791,7 +862,7 @@ crm.post("/crm/visits/:id/void", async (c) => {
   const vr = await db.prepare("SELECT id, employee_id, date, status FROM visits WHERE company_id = ? AND id = ?").bind(co, c.req.param("id"))
     .first<{ id: string; employee_id: string; date: string; status: string }>();
   if (!vr || !me || vr.employee_id !== me.id) return c.json({ error: "not_found" }, 404);
-  if (vr.status !== "done" || vr.date < addDays(today(), -s.lateDays)) return c.json({ error: "conflict", detail: "too_late" }, 409);
+  if (vr.status !== "done" || !(await canLogOn(db, co, me.id, vr.date, s.lateDays))) return c.json({ error: "conflict", detail: "too_late" }, 409);
   await db.batch([
     db.prepare("UPDATE visits SET status = 'void', plan_item_id = NULL WHERE id = ?").bind(vr.id),
     audit(c, "visits", vr.id, "void"),

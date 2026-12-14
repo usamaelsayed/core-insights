@@ -8,6 +8,7 @@ import { useI18n } from "../i18n";
 import { useApi } from "../session";
 
 type Dash = {
+  reps: { id: string; name: string }[];
   kpis: { sales: number; collected: number; collectionRate: number | null; grossProfit: number | null; grossMargin: number | null; ar: number; over90: number; stockValue: number | null; activeCustomers: number };
   monthly: { m: string; sales: number; collected: number }[];
   byProduct: { name: string; units: number; sales: number }[];
@@ -21,13 +22,24 @@ export function Dashboard() {
   const { companyId } = useParams();
   const nav = useNavigate();
   const [range, setRange] = useState({ from: yearStart(), to: today() });
-  const q = useApi<Dash>(`/c/${companyId}/dashboard${qs(range)}`);
+  const [repId, setRepId] = useState("");
+  const q = useApi<Dash>(`/c/${companyId}/dashboard${qs({ ...range, repId })}`);
+  const reps = q.data?.reps ?? [];
 
   return (
     <>
       <PageHead title={t("dashboard")}>
         <DateRange from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
+        {(reps.length > 0 || repId) && (
+          <label>{t("rep")}{" "}
+            <select value={repId} onChange={(e) => setRepId(e.target.value)}>
+              <option value="">{t("rp_allReps")}</option>
+              {reps.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+            </select>
+          </label>
+        )}
       </PageHead>
+      {repId && <p className="muted small">{t("repFilterHint")}</p>}
       <Async q={q}>
         {(d) => {
           const k = d.kpis;

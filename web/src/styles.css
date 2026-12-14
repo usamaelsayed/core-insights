@@ -680,3 +680,10 @@ select { max-width: 100%; }
 .target-table .num-in { width: 90px; text-align: end; }
 .target-table select { min-width: 180px; }
 .good-text { color: var(--good); }
+
+/* Plan: add a doctor by searching */
+.plan-add { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: start; }
+@media (max-width: 760px) { .plan-add { grid-template-columns: minmax(0, 1fr); } .plan-add select, .plan-add button { width: 100%; } }
+.doc-search input { width: 100%; }
+.doc-results { max-height: 300px; overflow-y: auto; margin-top: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.doc-chosen { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--brand); border-radius: 8px; background: var(--brand-soft); }
