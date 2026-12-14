@@ -886,8 +886,49 @@ crm.get("/crm/visits", async (c) => {
   const emp = await planOwner(c, c.req.query("employeeId"));
   if (!emp || !isMonth(month)) return c.json([]);
   const { results } = await db.prepare(`SELECT ${VISIT_COLS} FROM ${VISIT_FROM} WHERE v.company_id = ? AND v.employee_id = ? AND v.date BETWEEN ? AND ? AND v.status = 'done' ORDER BY v.date DESC, v.created_at DESC`)
-    .bind(co, emp.id, `${month}-01`, lastDay(month)).all();
-  return c.json(results);
+    .bind(co, emp.id, `${month}-01`, lastDay(month)).all<{ id: string; date: string; doubleStatus: string | null }>();
+  // A manager above this person may add themselves to a recent visit the rep forgot to share.
+  const me = await myEmployee(c);
+  let joinFrom: string | null = null, opened: string[] = [];
+  if (me && me.id !== emp.id && (await managersAbove(db, co, emp.id)).some((m) => m.id === me.id)) {
+    joinFrom = addDays(today(), -(await crmSettings(db, co)).lateDays);
+    opened = await openedDays(db, co, emp.id);
+  }
+  return c.json(results.map((r) => ({
+    ...r,
+    joinable: joinFrom != null && (r.doubleStatus == null || r.doubleStatus === "denied") && (r.date >= joinFrom || opened.includes(r.date)),
+  })));
+});
+
+/**
+ * "I was with you on this visit": a manager above the rep joins a visit the rep logged without them.
+ * Same time limit as late logging (or a day opened for the rep); confirmed at once with the coaching rating.
+ */
+crm.post("/crm/visits/:id/join", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const me = await myEmployee(c);
+  const vr = await db.prepare("SELECT id, employee_id, date, double_employee_id, double_status FROM visits WHERE company_id = ? AND id = ? AND status = 'done'")
+    .bind(co, c.req.param("id"))
+    .first<{ id: string; employee_id: string; date: string; double_employee_id: string | null; double_status: string | null }>();
+  if (!vr || !me || vr.employee_id === me.id || !(await managersAbove(db, co, vr.employee_id)).some((m) => m.id === me.id)) return c.json({ error: "not_found" }, 404);
+  if (vr.double_status === "pending" || vr.double_status === "confirmed") return c.json({ error: "conflict", detail: "already_double" }, 409);
+  const s = await crmSettings(db, co);
+  if (!(await canLogOn(db, co, vr.employee_id, vr.date, s.lateDays))) return invalid(c, { _: "too_late" });
+  const body = await readJson(c);
+  const { values, errors } = readFields(body, {
+    rating: { col: "coach_rating", check: v.optInt(1, 5) },
+    note: { col: "coach_note", check: v.optText(500) },
+  }, "create");
+  if (values.coach_rating == null) errors.rating = "required";
+  if (Object.keys(errors).length) return invalid(c, errors);
+  const changes = { double_employee_id: me.id, double_status: "confirmed", coach_rating: values.coach_rating, coach_note: values.coach_note ?? null };
+  await db.batch([
+    db.prepare("UPDATE visits SET double_employee_id = ?, double_status = 'confirmed', coach_rating = ?, coach_note = ? WHERE id = ?")
+      .bind(me.id, changes.coach_rating, changes.coach_note, vr.id),
+    audit(c, "visits", vr.id, "update", changes),
+  ]);
+  return c.json({ ok: true });
 });
 
 // ───────────────────────── Manager: team, double visits, samples ─────────────────────────
@@ -959,7 +1000,10 @@ crm.get("/crm/summary", async (c) => {
         WHERE e.company_id = ?1 AND e.status = 'active' AND e.id <> ?6 AND ${employeeScope(c, "e")})`,
   ).bind(co, from, to, t, month, me?.id ?? "").first<{ reps: number; planned: number; visits: number; doctorsSeen: number; doctors: number }>();
   const pend = await db.prepare(`SELECT COUNT(*) AS n FROM doctors d WHERE d.company_id = ? AND d.status = 'pending' AND ${customerScope(c, "d").sql}`).bind(co).first<{ n: number }>();
-  return c.json({ month, mine, team: team && team.reps ? team : null, pendingDoctors: pend?.n ?? 0 });
+  const dbl = me
+    ? await db.prepare("SELECT COUNT(*) AS n FROM visits WHERE company_id = ? AND double_employee_id = ? AND double_status = 'pending' AND status = 'done'").bind(co, me.id).first<{ n: number }>()
+    : null;
+  return c.json({ month, mine, team: team && team.reps ? team : null, pendingDoctors: pend?.n ?? 0, pendingDoubles: dbl?.n ?? 0 });
 });
 
 /** Double visits waiting for me to confirm. */

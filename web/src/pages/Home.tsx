@@ -19,6 +19,7 @@ type Summary = {
   };
   team: null | { reps: number; planned: number; visits: number; doctorsSeen: number; doctors: number };
   pendingDoctors: number;
+  pendingDoubles?: number;
 };
 type MyTarget = {
   employeeId?: string; quarter?: string; month?: string;
@@ -182,6 +183,7 @@ function Snapshot({ s, hr, dash }: { s?: Summary; hr?: HrSummary; dash?: Dash })
       { text: `${n(tm.visits)} ${t("visitsWord")} / ${n(tm.planned)} ${t("planned")} (${Math.round(ratio(tm.visits, tm.planned) * 100)}%)` },
       { text: `${t("rp_coverage")} ${Math.round(ratio(tm.doctorsSeen, tm.doctors) * 100)}%` },
       { text: `${n(s.pendingDoctors)} ${t("pendingDoctors")}`, tone: s.pendingDoctors ? "warn" : undefined },
+      ...(s.pendingDoubles ? [{ text: `${n(s.pendingDoubles)} ${t("pendingDoubles")}`, tone: "warn" }] : []),
     ] });
   }
   if (hr) {

@@ -56,7 +56,7 @@ type DayItem = { id: string; doctorId: string | null; customerId: string | null;
 type Visit = {
   id: string; date: string; doctorId: string | null; customerId: string | null; name: string; specialty: string | null; potential: string | null; loyalty: string | null;
   unplanned: number; locStatus: string; distanceM: number | null; late: number; feedback: string | null; status: string; doubleWith: string | null; doubleStatus: string | null;
-  coachRating: number | null; coachNote: string | null; employee: string; products: string | null; samples: string | null;
+  coachRating: number | null; coachNote: string | null; employee: string; joinable?: boolean; products: string | null; samples: string | null;
 };
 type Day = {
   employee: { id: string; name: string } | null; date: string; today: string; earliest: string; opened?: string[]; planned: DayItem[]; visits: Visit[];
@@ -651,8 +651,9 @@ function DoctorCard({ id, onBack }: { id: string; onBack: () => void }) {
   );
 }
 
-function VisitTable({ rows, showEmployee, showName }: { rows: Visit[]; showEmployee?: boolean; showName?: boolean }) {
+function VisitTable({ rows, showEmployee, showName, onJoined }: { rows: Visit[]; showEmployee?: boolean; showName?: boolean; onJoined?: () => void }) {
   const { t } = useI18n();
+  const [joining, setJoining] = useState<Visit | null>(null);
   const cols: Col<Visit>[] = [
     { key: "date", label: t("date"), render: (v) => <>{fmtDate(v.date)}{v.late ? <span className="muted small"> ({t("lateLog")})</span> : null}</> },
     ...(showEmployee ? [{ key: "employee", label: t("rep") } as Col<Visit>] : []),
@@ -661,10 +662,15 @@ function VisitTable({ rows, showEmployee, showName }: { rows: Visit[]; showEmplo
     { key: "products", label: t("productsDiscussed"), render: (v) => v.products ?? "—" },
     { key: "samples", label: t("samples"), render: (v) => v.samples ?? "—" },
     { key: "loc", label: t("location"), render: (v) => <LocBadge s={v.locStatus} d={v.distanceM} /> },
-    { key: "doubleWith", label: t("doubleVisit"), render: (v) => (v.doubleWith ? <>{v.doubleWith} {v.doubleStatus && <Badge value={v.doubleStatus === "confirmed" ? "approved" : v.doubleStatus === "denied" ? "rejected" : "pending"} label={t(v.doubleStatus as Key)} />}{v.coachRating ? ` ${"★".repeat(v.coachRating)}` : ""}</> : "—") },
+    { key: "doubleWith", label: t("doubleVisit"), render: (v) => (v.joinable && onJoined && !(v.doubleWith && v.doubleStatus !== "denied") ? <button type="button" className="small" onClick={() => setJoining(v)}>{t("iWasThere")}</button> : v.doubleWith ? <>{v.doubleWith} {v.doubleStatus && <Badge value={v.doubleStatus === "confirmed" ? "approved" : v.doubleStatus === "denied" ? "rejected" : "pending"} label={t(v.doubleStatus as Key)} />}{v.coachRating ? ` ${"★".repeat(v.coachRating)}` : ""}</> : "—") },
     { key: "feedback", label: t("visitFeedback"), render: (v) => <span className="muted">{[v.feedback, v.coachNote].filter(Boolean).join(" · ")}</span> },
   ];
-  return <Table<Visit> rows={rows} cols={cols} empty={t("noVisitsYet")} />;
+  return (
+    <>
+      {joining && <CoachCard v={joining} join onDone={() => { setJoining(null); onJoined?.(); }} onCancel={() => setJoining(null)} />}
+      <Table<Visit> rows={rows} cols={cols} empty={t("noVisitsYet")} />
+    </>
+  );
 }
 
 // ───────────────────────── Team (managers) ─────────────────────────
@@ -719,7 +725,7 @@ export function CrmTeam() {
           {who && <UnlockCard employeeId={who.id} name={who.name} />}
           {who && (
             <Card title={`${t("visitsOf")} ${who.name} · ${month}`}>
-              <Async q={visits}>{(rows) => <VisitTable rows={rows} showName />}</Async>
+              <Async q={visits}>{(rows) => <VisitTable rows={rows} showName onJoined={() => visits.reload()} />}</Async>
             </Card>
           )}
         </>
@@ -796,11 +802,12 @@ function UnlockCard({ employeeId, name }: { employeeId: string; name: string }) 
   );
 }
 
-function CoachCard({ v, onDone }: { v: Visit; onDone: () => void }) {
+/** Confirm a double visit the rep shared, or (join) add yourself to one the rep logged without you. */
+function CoachCard({ v, onDone, join, onCancel }: { v: Visit; onDone: () => void; join?: boolean; onCancel?: () => void }) {
   const { t } = useI18n();
   const { companyId } = useParams();
   return (
-    <Card title={`${v.employee} · ${v.name}`} extra={<span className="muted small">{fmtDate(v.date)}</span>}>
+    <Card title={`${join ? t("joinVisitTitle") + ": " : ""}${v.employee} · ${v.name}`} extra={<span className="muted small">{fmtDate(v.date)}</span>}>
       <p className="muted small">{[v.products, v.feedback].filter(Boolean).join(" · ")}</p>
       <EntityForm
         fields={[
@@ -809,10 +816,14 @@ function CoachCard({ v, onDone }: { v: Visit; onDone: () => void }) {
         ]}
         submitLabel={t("confirmDoubleVisit")}
         onSubmit={async (x) => {
-          await api(`/c/${companyId}/crm/visits/${v.id}/coach`, { body: { decision: "confirmed", rating: x.rating ? Number(x.rating) : null, note: x.note ?? null } });
+          const rating = x.rating ? Number(x.rating) : null;
+          if (join) await api(`/c/${companyId}/crm/visits/${v.id}/join`, { body: { rating, note: x.note ?? null } });
+          else await api(`/c/${companyId}/crm/visits/${v.id}/coach`, { body: { decision: "confirmed", rating, note: x.note ?? null } });
           onDone();
         }}
-        extra={<button type="button" className="wide" onClick={async () => { await api(`/c/${companyId}/crm/visits/${v.id}/coach`, { body: { decision: "denied" } }); onDone(); }}>{t("wasNotThere")}</button>}
+        extra={join
+          ? <button type="button" className="wide" onClick={onCancel}>{t("cancel")}</button>
+          : <button type="button" className="wide" onClick={async () => { await api(`/c/${companyId}/crm/visits/${v.id}/coach`, { body: { decision: "denied" } }); onDone(); }}>{t("wasNotThere")}</button>}
       />
     </Card>
   );

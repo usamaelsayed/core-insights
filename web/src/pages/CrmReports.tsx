@@ -9,7 +9,7 @@ import { ClassTag } from "./Crm";
 
 /** CRM reports: visits, doctors and products, for the rep themself or a manager's team. */
 
-const KINDS = ["daily", "frequency", "plan", "notSeen", "coverage", "products", "samples", "loyalty", "quality"] as const;
+const KINDS = ["daily", "frequency", "plan", "notSeen", "coverage", "products", "samples", "loyalty", "quality", "coaching"] as const;
 type Kind = (typeof KINDS)[number];
 type Head = { kind: string; month: string; today: string; people: { id: string; name: string }[] };
 const thisMonth = () => new Date().toISOString().slice(0, 7);
@@ -252,6 +252,32 @@ function Rest({ kind, d }: { kind: Kind; d: Head & Record<string, any> }) {
           { key: "changedBy", label: t("rp_changedBy"), render: (r) => r.changedBy ?? "—" },
         ]} />
         <p className="muted small">{t(LOY.writer)} › {t(LOY.trial)} › {t(LOY.non)}</p>
+      </>
+    );
+  }
+
+  if (kind === "coaching") {
+    type R = { date: string; managerId: string; manager: string; rep: string; visits: number; confirmed: number; pending: number; rating: number | null };
+    const rows = d.rows as R[];
+    const days = new Set(rows.map((r) => r.managerId + r.date)).size;
+    const rated = rows.filter((r) => r.rating != null);
+    const avg = rated.length ? sum(rated, (r) => r.rating! * r.confirmed) / Math.max(1, sum(rated, (r) => r.confirmed)) : null;
+    return (
+      <>
+        <div className="kpis compact">
+          <Kpi label={t("rp_coachDays")} value={n(days)} />
+          <Kpi label={t("doubleVisits")} value={n(sum(rows, (r) => r.confirmed))} />
+          <Kpi label={t("rp_waiting")} value={n(sum(rows, (r) => r.pending))} />
+          <Kpi label={t("coachRating")} value={avg == null ? "—" : `${avg.toFixed(1)} ★`} />
+        </div>
+        <Table<R> rows={rows} cols={[
+          { key: "date", label: t("date"), className: "strong", render: (r) => fmtDate(r.date), total: () => t("total") },
+          { key: "manager", label: t("manager") },
+          { key: "rep", label: t("rep") },
+          { key: "confirmed", label: t("doubleVisits"), num: true, total: (x) => n(sum(x, (r) => r.confirmed)) },
+          { key: "pending", label: t("rp_waiting"), num: true, render: (r) => (r.pending ? <span className="warn-text">{n(r.pending)}</span> : "0"), total: (x) => n(sum(x, (r) => r.pending)) },
+          { key: "rating", label: t("coachRating"), num: true, render: (r) => (r.rating == null ? "—" : `${r.rating} ★`) },
+        ]} />
       </>
     );
   }

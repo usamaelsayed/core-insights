@@ -14,7 +14,7 @@ export const crmReports = new Hono<AppEnv>();
 type C = Context<AppEnv>;
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
 const inList = (ids: string[]) => (ids.length ? ids.map((i) => `'${i.replace(/'/g, "''")}'`).join(",") : "''");
-const KINDS = ["daily", "frequency", "plan", "notSeen", "coverage", "products", "samples", "loyalty", "quality"] as const;
+const KINDS = ["daily", "frequency", "plan", "notSeen", "coverage", "products", "samples", "loyalty", "quality", "coaching"] as const;
 type Kind = (typeof KINDS)[number];
 
 /** Field people the member can see, the ones chosen, and the doctors' areas. */
@@ -226,6 +226,19 @@ crmReports.get("/crm/reports/:kind", async (c) => {
            FROM employees e LEFT JOIN employees m ON m.id = e.manager_id
            LEFT JOIN visits v ON v.employee_id = e.id AND ${done}
           WHERE e.company_id = ?1 AND e.id IN (${f.emps}) GROUP BY e.id ORDER BY m.full_name, e.full_name`,
+      );
+      return c.json({ ...head, rows });
+    }
+
+    case "coaching": {
+      // Double visits with the chosen reps: one row per manager, day and rep, confirmed or still waiting.
+      const rows = await all(
+        `SELECT v.date, m.id AS managerId, m.full_name AS manager, e.full_name AS rep, COUNT(*) AS visits,
+                SUM(v.double_status = 'confirmed') AS confirmed, SUM(v.double_status = 'pending') AS pending,
+                ROUND(AVG(v.coach_rating), 1) AS rating
+           FROM visits v JOIN employees e ON e.id = v.employee_id JOIN employees m ON m.id = v.double_employee_id
+          WHERE ${done} AND v.double_status IN ('confirmed','pending')
+          GROUP BY v.date, m.id, e.id ORDER BY v.date DESC, m.full_name, e.full_name`,
       );
       return c.json({ ...head, rows });
     }
