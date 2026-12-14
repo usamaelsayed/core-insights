@@ -39,14 +39,22 @@ const seesBrick = (c: C, id: string) => {
 };
 
 /** The rep record and the bricks it covers on a date. */
+/**
+ * The areas a person works in the field: the areas assigned to them as a rep on that date,
+ * plus every area in a region they manage (a region manager visits doctors there too).
+ */
 async function fieldOf(db: D1Database, co: string, employeeId: string, date: string) {
   const rep = await db.prepare("SELECT id FROM reps WHERE company_id = ? AND employee_id = ?").bind(co, employeeId).first<{ id: string }>();
-  if (!rep) return { repId: null, bricks: [] as string[] };
   const { results } = await db
-    .prepare("SELECT brick_id FROM rep_brick_assignments WHERE company_id = ?1 AND rep_id = ?2 AND valid_from <= ?3 AND (valid_to IS NULL OR valid_to >= ?3)")
-    .bind(co, rep.id, date)
+    .prepare(
+      `SELECT brick_id FROM rep_brick_assignments WHERE company_id = ?1 AND rep_id = ?2 AND valid_from <= ?3 AND (valid_to IS NULL OR valid_to >= ?3)
+       UNION
+       SELECT b.id FROM bricks b JOIN territories t ON t.id = b.territory_id JOIN regions g ON g.id = t.region_id
+        WHERE b.company_id = ?1 AND g.manager_employee_id = ?4`,
+    )
+    .bind(co, rep?.id ?? "", date, employeeId)
     .all<{ brick_id: string }>();
-  return { repId: rep.id, bricks: results.map((r) => r.brick_id) };
+  return { repId: rep?.id ?? null, bricks: results.map((r) => r.brick_id) };
 }
 const inList = (ids: string[]) => (ids.length ? ids.map((i) => `'${i.replace(/'/g, "''")}'`).join(",") : "''");
 
@@ -918,7 +926,7 @@ crm.get("/crm/summary", async (c) => {
   let mine = null;
   if (me) {
     const field = await fieldOf(db, co, me.id, t);
-    if (field.repId) {
+    if (field.repId || field.bricks.length) {
       const [day, plan, done, area] = await db.batch([
         db.prepare(
           `SELECT i.id, COALESCE(d.name, cu.name) AS name, d.specialty, d.potential,

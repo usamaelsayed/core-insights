@@ -43,23 +43,29 @@ reports.get("/dashboard", async (c) => {
   const reps = await visibleReps(c);
   const repId = c.req.query("repId");
   const scope = repId ? await repScope(c, repId, from, to, reps) : customerScope(c);
+  // With a rep chosen, a document counts only if that rep covered its customer's area on the document's date.
+  const docScope = (a: string) =>
+    repId
+      ? `${scope.sql} AND EXISTS (SELECT 1 FROM rep_brick_assignments ra WHERE ra.company_id = ${a}.company_id AND ra.rep_id = ${quote([repId])}
+           AND ra.brick_id = cu.brick_id AND ra.valid_from <= ${a}.date AND (ra.valid_to IS NULL OR ra.valid_to >= ${a}.date))`
+      : scope.sql;
   const cost = canSeeCost(c);
 
   const k = await db
     .prepare(
       `SELECT
         (SELECT COALESCE(SUM(i.total),0) FROM sales_invoices i JOIN customers cu ON cu.id = i.customer_id
-          WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${scope.sql}) AS invoiced,
+          WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${docScope("i")}) AS invoiced,
         (SELECT COALESCE(SUM(n.total),0) FROM credit_notes n JOIN customers cu ON cu.id = n.customer_id
-          WHERE n.company_id = ?1 AND n.status = 'posted' AND n.date BETWEEN ?2 AND ?3 AND ${scope.sql}) AS returned,
+          WHERE n.company_id = ?1 AND n.status = 'posted' AND n.date BETWEEN ?2 AND ?3 AND ${docScope("n")}) AS returned,
         (SELECT COALESCE(SUM(l.net_amount - l.qty * l.unit_cost),0) FROM sales_invoice_lines l
            JOIN sales_invoices i ON i.id = l.invoice_id JOIN customers cu ON cu.id = i.customer_id
-          WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${scope.sql}) AS gp_sales,
+          WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${docScope("i")}) AS gp_sales,
         (SELECT COALESCE(SUM(nl.net_amount - nl.qty * nl.unit_cost),0) FROM credit_note_lines nl
            JOIN credit_notes n ON n.id = nl.credit_note_id JOIN customers cu ON cu.id = n.customer_id
-          WHERE n.company_id = ?1 AND n.status = 'posted' AND n.date BETWEEN ?2 AND ?3 AND ${scope.sql}) AS gp_returns,
+          WHERE n.company_id = ?1 AND n.status = 'posted' AND n.date BETWEEN ?2 AND ?3 AND ${docScope("n")}) AS gp_returns,
         (SELECT COALESCE(SUM(r.amount),0) FROM receipts r JOIN customers cu ON cu.id = r.customer_id
-          WHERE r.company_id = ?1 AND r.status = 'posted' AND r.date BETWEEN ?2 AND ?3 AND ${scope.sql}) AS collected,
+          WHERE r.company_id = ?1 AND r.status = 'posted' AND r.date BETWEEN ?2 AND ?3 AND ${docScope("r")}) AS collected,
         (SELECT COALESCE(SUM(stock_value),0) FROM v_batch_stock WHERE company_id = ?1) AS stock_value`,
     )
     .bind(co, from, to, ...scope.params, ...scope.params, ...scope.params, ...scope.params, ...scope.params)
@@ -73,11 +79,11 @@ reports.get("/dashboard", async (c) => {
     .prepare(
       `SELECT m, SUM(s) AS sales, SUM(col) AS collected FROM (
          SELECT substr(i.date,1,7) AS m, i.total AS s, 0 AS col FROM sales_invoices i JOIN customers cu ON cu.id = i.customer_id
-          WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${scope.sql}
+          WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${docScope("i")}
          UNION ALL SELECT substr(n.date,1,7), -n.total, 0 FROM credit_notes n JOIN customers cu ON cu.id = n.customer_id
-          WHERE n.company_id = ?1 AND n.status = 'posted' AND n.date BETWEEN ?2 AND ?3 AND ${scope.sql}
+          WHERE n.company_id = ?1 AND n.status = 'posted' AND n.date BETWEEN ?2 AND ?3 AND ${docScope("n")}
          UNION ALL SELECT substr(r.date,1,7), 0, r.amount FROM receipts r JOIN customers cu ON cu.id = r.customer_id
-          WHERE r.company_id = ?1 AND r.status = 'posted' AND r.date BETWEEN ?2 AND ?3 AND ${scope.sql}
+          WHERE r.company_id = ?1 AND r.status = 'posted' AND r.date BETWEEN ?2 AND ?3 AND ${docScope("r")}
        ) GROUP BY m ORDER BY m`,
     )
     .bind(co, from, to, ...scope.params, ...scope.params, ...scope.params)
@@ -87,7 +93,7 @@ reports.get("/dashboard", async (c) => {
     .prepare(
       `SELECT p.name, SUM(l.qty) AS units, SUM(l.net_amount) AS sales FROM sales_invoice_lines l
          JOIN sales_invoices i ON i.id = l.invoice_id JOIN customers cu ON cu.id = i.customer_id JOIN products p ON p.id = l.product_id
-        WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${scope.sql}
+        WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${docScope("i")}
         GROUP BY p.id ORDER BY sales DESC`,
     )
     .bind(co, from, to, ...scope.params)
@@ -97,7 +103,7 @@ reports.get("/dashboard", async (c) => {
     .prepare(
       `SELECT COALESCE(rp.name, '') AS name, SUM(i.total) AS sales FROM sales_invoices i
          JOIN customers cu ON cu.id = i.customer_id LEFT JOIN reps rp ON rp.id = i.rep_id
-        WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${scope.sql}
+        WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${docScope("i")}
         GROUP BY i.rep_id ORDER BY sales DESC`,
     )
     .bind(co, from, to, ...scope.params)
@@ -117,7 +123,7 @@ reports.get("/dashboard", async (c) => {
   const active = await db
     .prepare(
       `SELECT COUNT(DISTINCT i.customer_id) AS n FROM sales_invoices i JOIN customers cu ON cu.id = i.customer_id
-        WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${scope.sql}`,
+        WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${docScope("i")}`,
     )
     .bind(co, activeSince, to, ...scope.params)
     .first<{ n: number }>();
