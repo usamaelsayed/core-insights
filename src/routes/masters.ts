@@ -426,6 +426,34 @@ async function alignment(db: D1Database, co: string) {
   return { changes, conflicts };
 }
 
+/** Manager updates for these changes, or null if they would make a loop in the chart. */
+async function managerUpdates(db: D1Database, co: string, changes: { id: string; toId: string }[]) {
+  const { results } = await db.prepare("SELECT id, manager_id AS managerId FROM employees WHERE company_id = ?").bind(co).all<{ id: string; managerId: string | null }>();
+  const boss = new Map(results.map((e) => [e.id, e.managerId]));
+  for (const ch of changes) boss.set(ch.id, ch.toId);
+  for (const ch of changes) {
+    const seen = new Set<string>();
+    for (let at: string | null | undefined = ch.id; at; at = boss.get(at)) {
+      if (seen.has(at)) return null;
+      seen.add(at);
+    }
+  }
+  return changes.map((ch) => db.prepare("UPDATE employees SET manager_id = ? WHERE company_id = ? AND id = ?").bind(ch.toId, co, ch.id));
+}
+
+/**
+ * The rep covering this area reports to the area's region manager: the update to make, if any.
+ * Skipped when the region has no manager, the rep runs it, or it would make a loop.
+ */
+async function managerFromArea(db: D1Database, co: string, brickId: string, employeeId: string) {
+  const r = await db.prepare(
+    `SELECT g.manager_employee_id AS mgr, (SELECT manager_id FROM employees WHERE company_id = ?1 AND id = ?3) AS cur
+       FROM bricks b JOIN territories t ON t.id = b.territory_id JOIN regions g ON g.id = t.region_id WHERE b.company_id = ?1 AND b.id = ?2`,
+  ).bind(co, brickId, employeeId).first<{ mgr: string | null; cur: string | null }>();
+  if (!r?.mgr || r.mgr === employeeId || r.mgr === r.cur) return [];
+  return (await managerUpdates(db, co, [{ id: employeeId, toId: r.mgr }])) ?? [];
+}
+
 masters.get("/sales-structure/alignment", async (c) => c.json(await alignment(c.env.DB, c.get("companyId"))));
 
 /** Applies the alignment: each listed person gets the manager the map says. */
@@ -435,19 +463,11 @@ masters.post("/sales-structure/align", mapAdmin, async (c) => {
   const { changes } = await alignment(db, co);
   if (!changes.length) return c.json({ ok: true, changed: 0 });
   // Refuse a set of changes that would make a loop in the chart.
-  const { results } = await db.prepare("SELECT id, manager_id AS managerId FROM employees WHERE company_id = ?").bind(co).all<{ id: string; managerId: string | null }>();
-  const boss = new Map(results.map((e) => [e.id, e.managerId]));
-  for (const ch of changes) boss.set(ch.id, ch.toId);
-  for (const ch of changes) {
-    const seen = new Set<string>();
-    for (let at: string | null | undefined = ch.id; at; at = boss.get(at)) {
-      if (seen.has(at)) return invalid(c, { align: "cycle" });
-      seen.add(at);
-    }
-  }
+  const updates = await managerUpdates(db, co, changes);
+  if (!updates) return invalid(c, { align: "cycle" });
   const fail = await save(
     c,
-    changes.map((ch) => db.prepare("UPDATE employees SET manager_id = ? WHERE company_id = ? AND id = ?").bind(ch.toId, co, ch.id)),
+    updates,
     { companyId: co, userId: c.get("user").id, entity: "employees", entityId: co, action: "update", after: { alignToSalesMap: changes.map((ch) => ({ id: ch.id, from: ch.fromId, to: ch.toId })) } },
   );
   return fail ?? c.json({ ok: true, changed: changes.length });
@@ -469,7 +489,17 @@ masters.patch("/regions/:id", mapAdmin, async (c) => {
   if (Object.keys(errors).length) return invalid(c, errors);
   if (empty) return c.json({ ok: true });
   const fail = await save(c, [updateStmt(c.env.DB, "regions", values, co, c.req.param("id"))], { companyId: co, userId: c.get("user").id, entity: "regions", entityId: c.req.param("id"), action: "update", after: values }, { name: "name" });
-  return fail ?? c.json({ ok: true });
+  if (fail) return fail;
+  // A new region manager: the region's reps report to them, and they report to the sales head.
+  if (values.manager_employee_id) {
+    const db = c.env.DB;
+    const mgr = values.manager_employee_id as string;
+    const { changes } = await alignment(db, co);
+    const mine = changes.filter((ch) => ch.toId === mgr || ch.id === mgr);
+    const updates = mine.length ? await managerUpdates(db, co, mine) : null;
+    if (updates) await save(c, updates, { companyId: co, userId: c.get("user").id, entity: "employees", entityId: co, action: "update", after: { alignToSalesMap: mine.map((ch) => ({ id: ch.id, from: ch.fromId, to: ch.toId })) } });
+  }
+  return c.json({ ok: true });
 });
 
 const TERRITORY: Spec = { name: { col: "name", check: v.text(100) }, regionId: { col: "region_id", check: v.id() } };
@@ -554,6 +584,10 @@ masters.post("/bricks/:id/assign", mapAdmin, async (c) => {
       ? [db.prepare("INSERT INTO rep_brick_assignments (id, company_id, rep_id, brick_id, valid_from) VALUES (?, ?, ?, ?, ?)").bind(id, co, repId, brickId, fromDate)]
       : []),
   ];
+  if (repId) {
+    const emp = await db.prepare("SELECT employee_id FROM reps WHERE company_id = ? AND id = ?").bind(co, repId).first<{ employee_id: string | null }>();
+    if (emp?.employee_id) stmts.push(...(await managerFromArea(db, co, brickId, emp.employee_id)));
+  }
   const fail = await save(c, stmts, { companyId: co, userId: c.get("user").id, entity: "bricks", entityId: brickId, action: "update", after: { repId, from: fromDate } });
   return fail ?? c.json({ ok: true });
 });
@@ -601,6 +635,17 @@ masters.post("/reps", mapAdmin, async (c) => {
     if (!e || e.status !== "active") errors.employeeId = "not_found";
     else if (e.isRep) errors.employeeId = "already_used";
   }
+  // Optional: the area they cover and from when (the rep's first day if not given).
+  const brick = v.optId()(body?.brickId);
+  const from = v.optDate()(body?.from);
+  if (!brick.ok) errors.brickId = brick.error;
+  if (!from.ok) errors.from = from.error;
+  const brickId = brick.ok ? (brick.value as string | null) : null;
+  const fromDate = (from.ok && from.value ? from.value : values.hiring_date ?? new Date().toISOString().slice(0, 10)) as string;
+  if (brickId) {
+    if (!(await brickExists(db, co, brickId))) errors.brickId = "not_found";
+    else if (await db.prepare("SELECT 1 FROM rep_brick_assignments WHERE company_id = ? AND brick_id = ? AND valid_from >= ?").bind(co, brickId, fromDate).first()) errors.from = "must_be_after_current";
+  }
   if (Object.keys(errors).length) return invalid(c, errors);
   if (!values.code) {
     const r = await db.prepare("SELECT COALESCE(MAX(CAST(substr(code, 2) AS INTEGER)), 0) + 1 AS n FROM reps WHERE company_id = ? AND code GLOB 'r[0-9]*'").bind(co).first<{ n: number }>();
@@ -613,7 +658,17 @@ masters.post("/reps", mapAdmin, async (c) => {
   }
   const id = crypto.randomUUID();
   stmts.push(insertStmt(db, "reps", { id, company_id: co, employee_id: employeeId, ...values }));
-  const fail = await save(c, stmts, { companyId: co, userId: c.get("user").id, entity: "reps", entityId: id, action: "create", after: { ...values, employee_id: employeeId } }, { code: "code" });
+  if (brickId) {
+    const dayBefore = new Date(Date.parse(fromDate) - 86_400_000).toISOString().slice(0, 10);
+    stmts.push(
+      db.prepare("UPDATE rep_brick_assignments SET valid_to = ? WHERE company_id = ? AND brick_id = ? AND (valid_to IS NULL OR valid_to >= ?)").bind(dayBefore, co, brickId, fromDate),
+      db.prepare("INSERT INTO rep_brick_assignments (id, company_id, rep_id, brick_id, valid_from) VALUES (?, ?, ?, ?, ?)").bind(crypto.randomUUID(), co, id, brickId, fromDate),
+    );
+    // The rep reports to the area's region manager (a new employee has no manager yet, so no loop is possible).
+    const g = await db.prepare("SELECT g.manager_employee_id AS mgr FROM bricks b JOIN territories t ON t.id = b.territory_id JOIN regions g ON g.id = t.region_id WHERE b.company_id = ? AND b.id = ?").bind(co, brickId).first<{ mgr: string | null }>();
+    if (g?.mgr && g.mgr !== employeeId) stmts.push(...((await managerUpdates(db, co, [{ id: employeeId, toId: g.mgr }])) ?? []));
+  }
+  const fail = await save(c, stmts, { companyId: co, userId: c.get("user").id, entity: "reps", entityId: id, action: "create", after: { ...values, employee_id: employeeId, brickId, from: brickId ? fromDate : undefined } }, { code: "code" });
   return fail ?? c.json({ id, code: values.code, employeeId }, 201);
 });
 

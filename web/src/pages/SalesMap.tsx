@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useParams } from "react-router-dom";
-import { ApiError } from "../api";
+import { api, ApiError } from "../api";
 import { EntityForm, send, useFieldError, type Field } from "../components/form";
 import { Async, Badge, Card, PageHead, Table } from "../components/ui";
 import { date as fmtDate, n, today } from "../format";
@@ -39,6 +39,7 @@ export function SalesMap() {
   const [assignErr, setAssignErr] = useState("");
   const align = useApi<Alignment>(`${base}/sales-structure/alignment`);
   const [alignErr, setAlignErr] = useState("");
+  const [invite, setInvite] = useState<{ name: string; url: string; copied?: boolean } | null>(null);
   const reload = () => { geo.reload(); reps.reload(); emps.reload(); align.reload(); setForm(null); setAssign(null); };
   const people = (emps.data ?? []).filter((e) => e.status === "active").map((e) => ({ value: e.id, label: e.fullName }));
   const openAssign = (b: Brick) => { setAssign(b); setAssignTo({ repId: b.repId ?? "", from: today() }); setAssignErr(""); window.scrollTo({ top: 0, behavior: "smooth" }); };
@@ -77,7 +78,29 @@ export function SalesMap() {
     ...(form === "rep" ? [{ key: "employeeId", label: t("existingEmployee"), type: "select" as const, hint: t("existingEmployeeHint"),
       options: (emps.data ?? []).filter((e) => e.status === "active" && !e.repId).map((e) => ({ value: e.id, label: e.fullName })) }] : []),
     ...(form && typeof form === "object" ? [{ key: "active", label: t("active"), type: "checkbox" as const }] : []),
+    // One step: the area they cover and from when, and their login.
+    ...(form === "rep" ? [
+      { key: "brickId", label: t("brick"), type: "select" as const, hint: t("repAreaHint"),
+        options: (g?.bricks ?? []).map((b) => ({ value: b.id, label: b.rep ? `${b.code} (${b.rep})` : b.code })) },
+      { key: "from", label: t("fromDate"), type: "date" as const, hint: t("repFromHint") },
+    ] : []),
+    ...(role === "owner" && (form === "rep" || (form && typeof form === "object" && !form.login))
+      ? [{ key: "login", label: t("repLogin"), hint: t("repLoginHint"), wide: true }] : []),
   ];
+
+  /** Saves the rep, then invites their login if one was given. */
+  async function saveRep(v: Record<string, unknown>) {
+    const { login, ...rest } = v;
+    let repId = form && typeof form === "object" ? form.id : "";
+    if (form === "rep") repId = (await api<{ id: string }>(`${base}/reps`, { body: rest })).id;
+    else if (Object.keys(rest).length) await send(`${base}/reps/${repId}`, "PATCH", rest);
+    if (login) {
+      const name = String(v.name ?? (form && typeof form === "object" ? form.name : ""));
+      const res = await api<{ inviteUrl: string }>(`${base}/invitations`, { body: { login, role: "rep", repId } });
+      setInvite({ name, url: res.inviteUrl });
+    }
+    reload();
+  }
 
   async function doAssign() {
     if (!assign) return;
@@ -111,10 +134,20 @@ export function SalesMap() {
       )}
       {form && (form === "rep" || typeof form === "object") && (
         <Card title={form === "rep" ? t("newRep") : `${t("edit")}: ${form.name}`}>
-          <p className="muted small">{t("managerInOrgChart")}</p>
+          <p className="muted small">{t(form === "rep" ? "newRepHint" : "managerInOrgChart")}</p>
           <EntityForm key={form === "rep" ? "new" : form.id} fields={repFields} initial={form === "rep" ? undefined : form}
             submitLabel={form === "rep" ? t("create") : t("saveChanges")} onCancel={() => setForm(null)}
-            onSubmit={async (v) => { if (form === "rep") await send(`${base}/reps`, "POST", v); else await send(`${base}/reps/${form.id}`, "PATCH", v); reload(); }} />
+            onSubmit={saveRep} />
+        </Card>
+      )}
+      {invite && (
+        <Card title={`${t("repLoginReady")}: ${invite.name}`}>
+          <p className="muted small">{t("repLoginShare")}</p>
+          <div className="actions">
+            <input readOnly value={invite.url} style={{ flex: 1 }} />
+            <button onClick={() => navigator.clipboard.writeText(invite.url).then(() => setInvite({ ...invite, copied: true }))}>{invite.copied ? t("copied") : t("copy")}</button>
+            <button onClick={() => setInvite(null)}>{t("close")}</button>
+          </div>
         </Card>
       )}
 
