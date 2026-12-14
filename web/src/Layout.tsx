@@ -36,6 +36,7 @@ export const APPS: AppDef[] = [
         { to: "customers", key: "customers", icon: "M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM4 21a8 8 0 0 1 16 0" },
         { to: "invoices", key: "invoices", icon: "M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8" },
         { to: "receipts", key: "receipts", icon: "M3 6h18v12H3zM3 10h18M7 15h4" },
+        { to: "delivery-notes", key: "deliveryNotes", icon: "M3 7h11v10H3zM14 10h4l3 3v4h-7M7 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4z", roles: STAFF },
         { to: "returns", key: "returns", icon: "M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3" },
         { to: "ar", key: "ar", icon: "M4 20V10m6 10V4m6 16v-7m6 7V8" },
         { to: "sales-map", key: "salesMap", icon: "M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14m6-12v14", roles: STAFF },

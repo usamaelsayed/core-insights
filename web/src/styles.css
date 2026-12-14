@@ -687,3 +687,19 @@ select { max-width: 100%; }
 .doc-search input { width: 100%; }
 .doc-results { max-height: 300px; overflow-y: auto; margin-top: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
 .doc-chosen { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--brand); border-radius: 8px; background: var(--brand-soft); }
+
+/* Printed papers: logo, delivery notes */
+.inv-brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.inv-logo { max-height: 72px; max-width: 160px; object-fit: contain; }
+.dn-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.dn-form label, label.block { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-2); }
+label.block textarea { width: 100%; }
+.dn-lines { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+.dn-lines th, .dn-lines td { padding: 4px 6px; text-align: start; }
+.dn-lines th.num, .dn-lines td.num { width: 110px; }
+.dn-lines td:first-child { width: 2.5em; color: var(--muted); }
+.dn-lines input { width: 100%; }
+.dn-to { font-size: 17px; }
+.dn-sign { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-top: 28px; }
+.dn-sign .sign-line { margin-top: 26px; padding-bottom: 4px; border-bottom: 1px dotted #888; }
+@media print { .inv-logo { max-height: 64px; } .dn-sign { break-inside: avoid; } }

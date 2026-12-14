@@ -25,6 +25,7 @@ import { Account } from "./pages/Account";
 import { Transfers } from "./pages/Transfers";
 import { MyStock } from "./pages/MyStock";
 import { InvoiceView } from "./pages/InvoiceView";
+import { DeliveryNoteView, DeliveryNotes, NewDeliveryNote } from "./pages/DeliveryNotes";
 import { Invoices } from "./pages/Invoices";
 import { Login } from "./pages/Login";
 import { NewInvoice } from "./pages/NewInvoice";
@@ -68,6 +69,9 @@ createRoot(document.getElementById("root")!).render(
               <Route path="receipts/new" element={<NewReceipt />} />
               <Route path="receipts/:receiptId/edit" element={<NewReceipt />} />
               <Route path="invoices/:invoiceId" element={<InvoiceView />} />
+              <Route path="delivery-notes" element={<DeliveryNotes />} />
+              <Route path="delivery-notes/new" element={<NewDeliveryNote />} />
+              <Route path="delivery-notes/:noteId" element={<DeliveryNoteView />} />
               <Route path="receipts" element={<Receipts />} />
               <Route path="inventory" element={<Inventory />} />
               <Route path="returns" element={<Returns />} />

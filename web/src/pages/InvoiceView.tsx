@@ -3,16 +3,18 @@ import { Async, Badge } from "../components/ui";
 import { date, egp, n } from "../format";
 import { useI18n } from "../i18n";
 import { VoidButton } from "../components/entry";
-import { useCan } from "../Layout";
+import { useCan, useCompany } from "../Layout";
+import { PrintHead } from "./DeliveryNotes";
 import { useApi } from "../session";
 
 type Line = { lineNo: number; product: string; batchNo: string; expiryDate: string; qty: number; unitPrice: number; discountBp: number; net: number; vat: number };
 
 /** Printable invoice. Uses the company's details from settings. */
 export function InvoiceView() {
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   const { companyId, invoiceId } = useParams();
   const can = useCan();
+  const role = useCompany()?.role ?? "";
   const q = useApi<{ invoice: Record<string, any>; lines: Line[] }>(`/c/${companyId}/invoices/${invoiceId}`);
 
   return (
@@ -27,21 +29,13 @@ export function InvoiceView() {
               <div className="toolbar">
                 {can.invoice && i.status === "posted" && <Link className="button" to={`../returns/new?invoice=${invoiceId}`}>{t("newReturn")}</Link>}
                 {can.void && i.status === "posted" && <VoidButton path={`/c/${companyId}/invoices/${invoiceId}/void`} onDone={q.reload} />}
+                {["owner", "accountant", "sales_manager", "warehouse"].includes(role) && i.status === "posted" && <Link className="button" to={`../delivery-notes/new?invoice=${invoiceId}`}>{t("dnMake")}</Link>}
                 <button className="primary" onClick={() => window.print()}>{t("print")}</button>
               </div>
             </div>
             <article className="invoice">
-              <header className="inv-head">
-                <div>
-                  <div className="inv-co">{lang === "ar" ? i.companyAr : i.companyEn}</div>
-                  <div className="muted">{[i.companyAddress, i.companyPhone, i.companyEmail, i.companyWebsite].filter(Boolean).join(" · ")}</div>
-                </div>
-                <div className="inv-title">
-                  <h1>{t("taxInvoice")}</h1>
-                  <div className="num">#{i.number}</div>
-                  {i.status !== "posted" && <Badge value={i.status} />}
-                </div>
-              </header>
+              <PrintHead d={i} title={t("taxInvoice")} number={i.number} />
+              {i.status !== "posted" && <Badge value={i.status} />}
               <section className="inv-meta">
                 <div>
                   <div className="muted">{t("billTo")}</div>

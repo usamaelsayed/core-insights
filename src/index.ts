@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { myEmployee } from "./routes/nas";
 import { targets } from "./routes/targets";
+import { delivery } from "./routes/delivery";
 import { readSession } from "./auth/session";
 import { auth } from "./routes/auth";
 import { brand, brandForHost, normalHost } from "./routes/brand";
@@ -173,6 +174,7 @@ scoped.route("/", activities);
 scoped.route("/", crmReports);
 scoped.route("/", brand);
 scoped.route("/", targets);
+scoped.route("/", delivery);
 
 app.route("/api/c/:companyId", scoped);
 

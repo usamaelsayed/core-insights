@@ -104,7 +104,7 @@ sales.get("/invoices/:id", async (c) => {
       `SELECT i.*, cu.name AS customer, cu.code AS customerCode, cu.address AS customerAddress, cu.phone AS customerPhone,
               b.code AS brick, t.name AS territory, rg.name AS region, rp.name AS rep,
               co.name_ar AS companyAr, co.name_en AS companyEn, co.address AS companyAddress, co.phone AS companyPhone,
-              co.email AS companyEmail, co.website AS companyWebsite
+              co.email AS companyEmail, co.website AS companyWebsite, co.tax_id AS companyTaxId, co.brand_logo AS companyLogo
          FROM sales_invoices i JOIN customers cu ON cu.id = i.customer_id JOIN companies co ON co.id = i.company_id
          LEFT JOIN bricks b ON b.id = i.brick_id LEFT JOIN territories t ON t.id = b.territory_id
          LEFT JOIN regions rg ON rg.id = t.region_id LEFT JOIN reps rp ON rp.id = i.rep_id
