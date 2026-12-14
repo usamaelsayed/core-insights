@@ -88,8 +88,8 @@ sales.get("/invoices", async (c) => {
   const q = (c.req.query("q") ?? "").trim();
   const { results } = await c.env.DB.prepare(
     `SELECT i.id, i.number, i.date, i.due_date AS dueDate, i.status, i.total, cu.id AS customerId, cu.name AS customer,
-            rp.name AS rep, (SELECT COUNT(*) FROM sales_invoice_lines l WHERE l.invoice_id = i.id) AS lines
-       FROM sales_invoices i JOIN customers cu ON cu.id = i.customer_id LEFT JOIN reps rp ON rp.id = i.rep_id
+            b.code AS area, (SELECT COUNT(*) FROM sales_invoice_lines l WHERE l.invoice_id = i.id) AS lines
+       FROM sales_invoices i JOIN customers cu ON cu.id = i.customer_id LEFT JOIN bricks b ON b.id = cu.brick_id
       WHERE i.company_id = ? AND i.date BETWEEN ? AND ? AND ${scope.sql} AND (? = '' OR i.number = ? OR cu.name LIKE ?)
       ORDER BY i.date DESC, CAST(i.number AS INTEGER) DESC LIMIT ${LIMIT}`,
   )

@@ -66,10 +66,16 @@ reports.get("/dashboard", async (c) => {
           WHERE n.company_id = ?1 AND n.status = 'posted' AND n.date BETWEEN ?2 AND ?3 AND ${docScope("n")}) AS gp_returns,
         (SELECT COALESCE(SUM(r.amount),0) FROM receipts r JOIN customers cu ON cu.id = r.customer_id
           WHERE r.company_id = ?1 AND r.status = 'posted' AND r.date BETWEEN ?2 AND ?3 AND ${docScope("r")}) AS collected,
-        (SELECT COALESCE(SUM(stock_value),0) FROM v_batch_stock WHERE company_id = ?1) AS stock_value`,
+        (SELECT COALESCE(SUM(stock_value),0) FROM v_batch_stock WHERE company_id = ?1) AS stock_value,
+        (SELECT COALESCE(SUM(l.qty * l.unit_price),0) FROM sales_invoice_lines l
+           JOIN sales_invoices i ON i.id = l.invoice_id JOIN customers cu ON cu.id = i.customer_id
+          WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${docScope("i")}) AS list_value,
+        (SELECT COALESCE(SUM(l.net_amount),0) FROM sales_invoice_lines l
+           JOIN sales_invoices i ON i.id = l.invoice_id JOIN customers cu ON cu.id = i.customer_id
+          WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${docScope("i")}) AS line_net`,
     )
-    .bind(co, from, to, ...scope.params, ...scope.params, ...scope.params, ...scope.params, ...scope.params)
-    .first<{ invoiced: number; returned: number; gp_sales: number; gp_returns: number; collected: number; stock_value: number }>();
+    .bind(co, from, to, ...scope.params, ...scope.params, ...scope.params, ...scope.params, ...scope.params, ...scope.params, ...scope.params)
+    .first<{ list_value: number; line_net: number; invoiced: number; returned: number; gp_sales: number; gp_returns: number; collected: number; stock_value: number }>();
 
   const sales = (k?.invoiced ?? 0) - (k?.returned ?? 0);
   const gp = (k?.gp_sales ?? 0) - (k?.gp_returns ?? 0);
@@ -99,12 +105,13 @@ reports.get("/dashboard", async (c) => {
     .bind(co, from, to, ...scope.params)
     .all();
 
-  const byRep = await db
+  // Sales by the customer's area; each area stands for the rep who covers it.
+  const byArea = await db
     .prepare(
-      `SELECT COALESCE(rp.name, '') AS name, SUM(i.total) AS sales FROM sales_invoices i
-         JOIN customers cu ON cu.id = i.customer_id LEFT JOIN reps rp ON rp.id = i.rep_id
+      `SELECT COALESCE(b.code, '') AS name, SUM(i.total) AS sales FROM sales_invoices i
+         JOIN customers cu ON cu.id = i.customer_id LEFT JOIN bricks b ON b.id = cu.brick_id
         WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${docScope("i")}
-        GROUP BY i.rep_id ORDER BY sales DESC`,
+        GROUP BY cu.brick_id ORDER BY sales DESC`,
     )
     .bind(co, from, to, ...scope.params)
     .all();
@@ -149,11 +156,13 @@ reports.get("/dashboard", async (c) => {
     from, to, reps, repId: repId ?? null,
     kpis: {
       sales, collected: k?.collected ?? 0,
+      // Sales at public (list) price before discounts, and the average discount on it.
+      listValue: k?.list_value ?? 0, discountRate: k?.list_value ? 1 - (k.line_net ?? 0) / k.list_value : null,
       collectionRate: sales ? (k?.collected ?? 0) / sales : null,
       grossProfit: cost ? gp : null, grossMargin: cost && sales ? gp / sales : null,
       ar, over90, stockValue: cost ? k?.stock_value ?? 0 : null, activeCustomers: active?.n ?? 0,
     },
-    monthly: monthly.results, byProduct: byProduct.results, byRep: byRep.results, topDebtors,
+    monthly: monthly.results, byProduct: byProduct.results, byArea: byArea.results, topDebtors,
     alerts: { expiring: expiring.results, lowStock: lowStock.results, expiryCriticalDays: settings?.expiry_critical_days ?? 90 },
   });
 });

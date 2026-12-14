@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { qs } from "../api";
-import { RankBars, SalesCollectionsChart } from "../components/charts";
+import { PieChart, RankBars, SalesCollectionsChart } from "../components/charts";
 import { Async, Card, DateRange, Kpi, PageHead } from "../components/ui";
 import { date, egp, n, pct, today, yearStart } from "../format";
 import { useI18n } from "../i18n";
@@ -9,10 +9,10 @@ import { useApi } from "../session";
 
 type Dash = {
   reps: { id: string; name: string }[];
-  kpis: { sales: number; collected: number; collectionRate: number | null; grossProfit: number | null; grossMargin: number | null; ar: number; over90: number; stockValue: number | null; activeCustomers: number };
+  kpis: { sales: number; listValue: number; discountRate: number | null; collected: number; collectionRate: number | null; grossProfit: number | null; grossMargin: number | null; ar: number; over90: number; stockValue: number | null; activeCustomers: number };
   monthly: { m: string; sales: number; collected: number }[];
   byProduct: { name: string; units: number; sales: number }[];
-  byRep: { name: string; sales: number }[];
+  byArea: { name: string; sales: number }[];
   topDebtors: { id: string; name: string; balance: number; b90: number; rep: string | null }[];
   alerts: { expiring: { product: string; batch_no: string; expiry_date: string; on_hand: number }[]; lowStock: { product: string; on_hand: number | null; reorder_level: number }[]; expiryCriticalDays: number };
 };
@@ -47,6 +47,7 @@ export function Dashboard() {
           return (
             <>
               <div className="kpis">
+                <Kpi label={t("listSales")} value={egp(k.listValue, false)} sub={k.discountRate != null ? `${t("avgDiscount")}: ${pct(k.discountRate)}` : t("egp")} />
                 <Kpi label={t("sales")} value={egp(k.sales, false)} sub={t("egp")} />
                 <Kpi label={t("collected")} value={egp(k.collected, false)} sub={`${t("collectionRate")}: ${pct(k.collectionRate)}`}
                   tone={k.collectionRate != null && k.collectionRate < 0.8 ? "warn" : "good"} />
@@ -70,10 +71,10 @@ export function Dashboard() {
                 </Card>
                 <div className="stack">
                   <Card title={t("salesByProduct")}>
-                    <RankBars rows={d.byProduct.map((p) => ({ label: p.name, value: p.sales, sub: `${n(p.units)} ${t("units")}` }))} />
+                    <PieChart label={t("salesByProduct")} rows={d.byProduct.map((p) => ({ label: p.name, value: p.sales }))} />
                   </Card>
-                  <Card title={t("salesByRep")}>
-                    <RankBars rows={d.byRep.map((r) => ({ label: r.name || t("unassigned"), value: r.sales }))} />
+                  <Card title={t("salesByArea")}>
+                    <RankBars rows={d.byArea.map((r) => ({ label: r.name || t("noArea"), value: r.sales }))} />
                   </Card>
                 </div>
               </div>

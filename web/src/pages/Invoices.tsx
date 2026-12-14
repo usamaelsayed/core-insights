@@ -7,7 +7,7 @@ import { useI18n } from "../i18n";
 import { useCan } from "../Layout";
 import { useApi } from "../session";
 
-type Row = { id: string; number: string; date: string; dueDate: string; status: string; total: number; customerId: string; customer: string; rep: string | null; lines: number };
+type Row = { id: string; number: string; date: string; dueDate: string; status: string; total: number; customerId: string; customer: string; area: string | null; lines: number };
 
 export function Invoices() {
   const { t } = useI18n();
@@ -25,7 +25,7 @@ export function Invoices() {
     { key: "total", label: `${t("total")} (${t("egp")})`, num: true, render: (r) => egp(r.total), total: (rows) => egp(sum(rows.filter((r) => r.status === "posted"), (r) => r.total)) },
     { key: "status", label: t("status"), render: (r) => <Badge value={r.status} /> },
     { key: "date", label: t("date"), render: (r) => date(r.date) },
-    { key: "rep", label: t("rep"), render: (r) => r.rep ?? <span className="muted">{t("unassigned")}</span> },
+    { key: "area", label: t("area"), render: (r) => r.area ?? <span className="muted">{t("noArea")}</span> },
     { key: "dueDate", label: t("dueDate"), render: (r) => date(r.dueDate), className: "col-minor" },
     { key: "lines", label: t("lines"), num: true, className: "col-minor" },
   ];
