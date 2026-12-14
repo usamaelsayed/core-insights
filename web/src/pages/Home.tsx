@@ -70,7 +70,7 @@ export function Home() {
       )}
 
       {mine && <Workday m={mine} />}
-      {mine && myTarget.data && <TargetCard d={myTarget.data} />}
+      {mine && myTarget.data?.monthResult && <TargetCard d={myTarget.data} />}
 
       {!isRep && <Snapshot s={summary.data} hr={hrAdmin ? hr.data : undefined} dash={dash.data} />}
       {isRep && summary.data?.team && <Snapshot s={summary.data} dash={undefined} />}
