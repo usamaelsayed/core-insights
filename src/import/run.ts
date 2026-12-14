@@ -331,8 +331,17 @@ export async function runImport(
   const grIds = new Map<string, string>();
   const events: { date: string; order: number; batch: string; qty: number; where: string }[] = [];
   let grNo = 0;
-  p.batches.forEach((b, i) => {
+  // Old workbooks name the product with its batch on the end ("Spotical tab SPO2501"); match the plain name.
+  const productName = (name: string, batchNo: unknown) => {
+    const n = String(name ?? "").trim();
+    if (productIds.has(n)) return n;
+    const tail = ` ${String(batchNo ?? "").trim()}`;
+    const plain = n.endsWith(tail) ? n.slice(0, -tail.length).trim() : n;
+    return productIds.has(plain) ? plain : n;
+  };
+  p.batches.forEach((b0, i) => {
     const where = `Batch row ${i + 1}`;
+    const b = { ...b0, product: productName(b0.product, b0.batchNo), batchNo: String(b0.batchNo ?? "").trim() };
     const productId = productIds.get(b.product);
     if (!productId) return err(`${where}: product "${b.product}" is not in the product list`);
     if (!b.batchNo) return err(`${where}: missing batch number`);
@@ -381,7 +390,8 @@ export async function runImport(
     const repId = repFor(cust.brickId, inv.date);
     let subtotal = 0;
     let lineNo = 0;
-    inv.lines.forEach((l, i) => {
+    inv.lines.forEach((l0, i) => {
+      const l = { ...l0, product: productName(l0.product, l0.batchNo), batchNo: String(l0.batchNo ?? "").trim() };
       const batchKey = `${l.product}\u0000${l.batchNo}`;
       const bt = batchIds.get(batchKey);
       if (!bt) return err(`${where} line ${i + 1}: batch ${l.batchNo} of "${l.product}" not found`);
