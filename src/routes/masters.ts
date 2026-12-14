@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { insertStmt, readFields, uniqueError, updateStmt, v, type Spec } from "../lib/fields";
 import { auditStmt, requireRole } from "../lib/guard";
+import { customerScope } from "../lib/scope";
 import { readJson } from "../lib/validate";
 import type { AppEnv } from "../types";
 import { nextEmployeeCode } from "./hr";
@@ -165,6 +166,54 @@ masters.delete("/customers/:id", salesAdmin, async (c) => {
     return c.json({ error: "in_use" }, 409);
   }
   return c.json({ ok: true });
+});
+
+/** Customers with no history at all: no invoices, receipts, returns, opening balance, visits or plan rows. */
+export const UNUSED_CUSTOMER = `cu.opening_balance = 0
+  AND NOT EXISTS (SELECT 1 FROM sales_invoices x WHERE x.customer_id = cu.id)
+  AND NOT EXISTS (SELECT 1 FROM receipts x WHERE x.customer_id = cu.id)
+  AND NOT EXISTS (SELECT 1 FROM credit_notes x WHERE x.customer_id = cu.id)
+  AND NOT EXISTS (SELECT 1 FROM visits x WHERE x.customer_id = cu.id)
+  AND NOT EXISTS (SELECT 1 FROM plan_items x WHERE x.customer_id = cu.id)`;
+
+/** Delete many customers at once. Only those with no history go; the rest are reported back untouched. */
+masters.post("/customers/bulk-delete", salesAdmin, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const body = await readJson(c);
+  const ids = Array.isArray(body?.ids) ? [...new Set(body!.ids.filter((x): x is string => typeof x === "string"))] : [];
+  if (!ids.length || ids.length > 1000) return c.json({ error: "invalid", fields: { ids: "required" } }, 400);
+  const scope = customerScope(c);
+  const deleted: string[] = [];
+  const kept: { id: string; name: string }[] = [];
+  for (let i = 0; i < ids.length; i += 50) {
+    const chunk = ids.slice(i, i + 50);
+    const marks = chunk.map(() => "?").join(",");
+    const { results } = await db.prepare(
+      `SELECT cu.*, (${UNUSED_CUSTOMER}) AS unused FROM customers cu
+        WHERE cu.company_id = ? AND cu.id IN (${marks}) AND ${scope.sql}`,
+    ).bind(co, ...chunk, ...scope.params).all<Record<string, unknown> & { id: string; name: string; unused: number }>();
+    const go = results.filter((r) => r.unused);
+    results.filter((r) => !r.unused).forEach((r) => kept.push({ id: r.id, name: r.name }));
+    if (!go.length) continue;
+    const stmts = (r: (typeof go)[number]) => {
+      const { unused: _u, ...before } = r;
+      return [
+        db.prepare("DELETE FROM customers WHERE company_id = ? AND id = ?").bind(co, r.id),
+        auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "customers", entityId: r.id, action: "delete", before }),
+      ];
+    };
+    try {
+      await db.batch(go.flatMap(stmts));
+      go.forEach((r) => deleted.push(r.id));
+    } catch {
+      // Something else still points at one of them: try one by one.
+      for (const r of go) {
+        try { await db.batch(stmts(r)); deleted.push(r.id); } catch { kept.push({ id: r.id, name: r.name }); }
+      }
+    }
+  }
+  return c.json({ deleted: deleted.length, kept });
 });
 
 // ───────────────────────── Products ─────────────────────────

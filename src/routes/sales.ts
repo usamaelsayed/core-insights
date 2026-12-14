@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { canSeeCost, customerScope, isoDate } from "../lib/scope";
 import type { AppEnv } from "../types";
+import { UNUSED_CUSTOMER } from "./masters";
 
 // Read-only lists and detail pages for customers, invoices and receipts.
 export const sales = new Hono<AppEnv>();
@@ -13,7 +14,8 @@ sales.get("/customers", async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT cu.id, cu.code, cu.name, cu.type, cu.phone, cu.address, b.code AS brick, t.name AS territory, rg.name AS region,
             vb.balance, cu.credit_limit AS creditLimit,
-            (SELECT MAX(date) FROM sales_invoices i WHERE i.customer_id = cu.id AND i.status = 'posted') AS lastOrder
+            (SELECT MAX(date) FROM sales_invoices i WHERE i.customer_id = cu.id AND i.status = 'posted') AS lastOrder,
+            (${UNUSED_CUSTOMER}) AS unused
        FROM customers cu
        JOIN bricks b ON b.id = cu.brick_id JOIN territories t ON t.id = b.territory_id JOIN regions rg ON rg.id = t.region_id
        JOIN v_customer_balance vb ON vb.customer_id = cu.id
