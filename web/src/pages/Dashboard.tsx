@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { qs } from "../api";
-import { PieChart, RankBars, SalesCollectionsChart } from "../components/charts";
+import { PIE_COLORS, PieChart, RankBars, SalesCollectionsChart } from "../components/charts";
 import { Async, Card, DateRange, Kpi, PageHead } from "../components/ui";
 import { date, egp, n, pct, today, yearStart } from "../format";
 import { useI18n } from "../i18n";
@@ -16,6 +16,12 @@ type Dash = {
   collectedByArea: { name: string; collected: number }[];
   topDebtors: { id: string; name: string; balance: number; b90: number; rep: string | null }[];
   alerts: { expiring: { product: string; batch_no: string; expiry_date: string; on_hand: number }[]; lowStock: { product: string; on_hand: number | null; reorder_level: number }[]; expiryCriticalDays: number };
+};
+
+/** One colour per area, so it looks the same in the sales and the collections charts whatever its rank. */
+const areaColor = (d: Dash, name: string) => {
+  const names = [...new Set([...d.byArea, ...d.collectedByArea].map((r) => r.name))];
+  return PIE_COLORS[names.indexOf(name) % PIE_COLORS.length];
 };
 
 export function Dashboard() {
@@ -76,10 +82,10 @@ export function Dashboard() {
                     <PieChart label={t("salesByProduct")} rows={d.byProduct.map((p) => ({ label: p.name, value: p.sales }))} />
                   </Card>
                   <Card title={t("salesByArea")}>
-                    <RankBars rows={d.byArea.map((r) => ({ label: r.name || t("noArea"), value: r.sales }))} />
+                    <PieChart label={t("salesByArea")} rows={d.byArea.map((r) => ({ label: r.name || t("noArea"), value: r.sales, color: areaColor(d, r.name) }))} />
                   </Card>
                   <Card title={t("collectedByArea")}>
-                    <RankBars rows={d.collectedByArea.map((r) => ({ label: r.name || t("noArea"), value: r.collected }))} />
+                    <PieChart label={t("collectedByArea")} rows={d.collectedByArea.map((r) => ({ label: r.name || t("noArea"), value: r.collected, color: areaColor(d, r.name) }))} />
                   </Card>
                 </div>
               </div>

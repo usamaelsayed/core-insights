@@ -85,14 +85,14 @@ export function RankBars({ rows }: { rows: { label: string; value: number; sub?:
   );
 }
 
-const PIE_COLORS = ["#0f5f5c", "#d98a1c", "#3f7fbf", "#8a5cb8", "#c4504a", "#5a9e4b", "#b0892f", "#6b7a8f"];
+export const PIE_COLORS = ["#0f5f5c", "#d98a1c", "#3f7fbf", "#8a5cb8", "#c4504a", "#5a9e4b", "#b0892f", "#6b7a8f"];
 
 /** Share of a total as a donut with a legend (value and percent). Small slices beyond 7 are grouped as "other". */
-export function PieChart({ rows, label }: { rows: { label: string; value: number; sub?: string }[]; label: string }) {
+export function PieChart({ rows, label }: { rows: { label: string; value: number; sub?: string; color?: string }[]; label: string }) {
   const { t } = useI18n();
   const [hover, setHover] = useState<number | null>(null);
   const pos = rows.filter((r) => r.value > 0).sort((a, b) => b.value - a.value);
-  const items = pos.length > 8 ? [...pos.slice(0, 7), { label: t("other"), value: pos.slice(7).reduce((s, r) => s + r.value, 0) }] : pos;
+  const items: typeof rows = pos.length > 8 ? [...pos.slice(0, 7), { label: t("other"), value: pos.slice(7).reduce((s, r) => s + r.value, 0) }] : pos;
   const total = items.reduce((s, r) => s + r.value, 0);
   if (!total) return <div className="state">{t("noData")}</div>;
   // The centre is the true sum, including any row that returns pushed below zero (it has no slice).
@@ -108,7 +108,7 @@ export function PieChart({ rows, label }: { rows: { label: string; value: number
     const d = items.length === 1
       ? `M ${p(0, R)} A ${R} ${R} 0 1 1 ${p(Math.PI, R)} A ${R} ${R} 0 1 1 ${p(0, R)} M ${p(0, r0)} A ${r0} ${r0} 0 1 0 ${p(Math.PI, r0)} A ${r0} ${r0} 0 1 0 ${p(0, r0)} Z`
       : `M ${p(a0, R)} A ${R} ${R} 0 ${big} 1 ${p(a1, R)} L ${p(a1, r0)} A ${r0} ${r0} 0 ${big} 0 ${p(a0, r0)} Z`;
-    return { d, color: PIE_COLORS[i % PIE_COLORS.length], i };
+    return { d, color: it.color ?? PIE_COLORS[i % PIE_COLORS.length], i };
   });
   const h = hover == null ? null : items[hover];
   return (
@@ -124,7 +124,7 @@ export function PieChart({ rows, label }: { rows: { label: string; value: number
       <ul className="pie-legend">
         {items.map((it, i) => (
           <li key={i} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} className={hover === i ? "on" : undefined}>
-            <i style={{ background: PIE_COLORS[i % PIE_COLORS.length] }} />
+            <i style={{ background: arcs[i].color }} />
             <span className="pl-label">{it.label}</span>
             <span className="num">{egp(it.value, false)}</span>
             <span className="num muted">{Math.round((1000 * it.value) / total) / 10}%</span>
