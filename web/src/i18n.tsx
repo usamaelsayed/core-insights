@@ -244,6 +244,8 @@ const dict = {
   prob_bad_received_qty: ["السطر {line}: الكمية المستلمة بين ٠ و {max}", "Line {line}: the received quantity must be 0 to {max}"],
   prob_short_note_required: ["اكتب سبب النقص", "Enter the reason for the shortfall"],
   prob_not_pending: ["التحويل لم يعد في انتظار الاستلام", "This transfer is no longer awaiting acceptance"],
+  prob_already_cancelled: ["التحويل ملغى بالفعل", "This transfer is already cancelled"],
+  prob_transfer_used: ["{product} ({batchNo}): التحويل فيه {needed} والموجود دلوقتي عند المستلم {available}. اعمل تحويل مرتجع بالباقي بدل الإلغاء", "{product} ({batchNo}): the transfer had {needed} but the receiver now holds {available}. Send the rest back with a new transfer instead"],
   prob_stock_changed: ["تغير المخزون أثناء الحفظ، راجع الكميات وحاول مرة أخرى", "Stock changed while saving; check the quantities and try again"],
   prob_bad_method: ["اختر طريقة الدفع", "Choose the payment method"],
   prob_bad_amount: ["المبلغ يجب أن يكون أكبر من صفر", "The amount must be above zero"],

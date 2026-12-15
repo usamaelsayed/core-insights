@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
+import { VoidButton } from "../components/entry";
 import { mainStoreId, useStoreLabel, useStores } from "../components/stores";
 import { Async, Badge, Card, PageHead, Table } from "../components/ui";
 import { date as fmtDate, n, today } from "../format";
@@ -80,7 +81,8 @@ export function Transfers() {
             { key: "received", label: t("trReceivedQty"), num: true, render: (x) => (x.received == null ? "—" : n(x.received)) },
             { key: "status", label: t("status"), render: (x) => <TransferStatus t={x} /> },
             { key: "receiveNote", label: t("notes"), render: (x) => <span className="muted small">{[x.notes, x.receiveNote].filter(Boolean).join(" · ")}</span> },
-            ...(canSend ? [{ key: "x", label: "", render: (x: Transfer) => (x.status === "sent" ? <button className="small" onClick={() => cancel(x)}>{t("trCancel")}</button> : null) }] : []),
+            ...(canSend ? [{ key: "x", label: "", render: (x: Transfer) => (x.status === "sent" ? <button className="small" onClick={() => cancel(x)}>{t("trCancel")}</button>
+              : x.status === "received" ? <VoidButton label={t("trCancel")} path={`${base}/transfers/${x.id}/cancel`} onDone={() => { list.reload(); stores.reload(); }} /> : null) }] : []),
           ]} />
         )}
       </Async>

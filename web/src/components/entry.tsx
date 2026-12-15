@@ -67,13 +67,13 @@ export const toPiastres = (s: string) => {
 };
 
 /** "Void" with a required reason, shown inline. */
-export function VoidButton({ path, onDone }: { path: string; onDone: () => void }) {
+export function VoidButton({ path, onDone, label }: { path: string; onDone: () => void; label?: string }) {
   const { t } = useI18n();
   const problemText = useProblems();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [err, setErr] = useState("");
-  if (!open) return <button type="button" className="small danger" onClick={(e) => { e.stopPropagation(); setOpen(true); }}>{t("voidDoc")}</button>;
+  if (!open) return <button type="button" className="small danger" onClick={(e) => { e.stopPropagation(); setOpen(true); }}>{label ?? t("voidDoc")}</button>;
   return (
     <span className="void-box" onClick={(e) => e.stopPropagation()}>
       <input autoFocus placeholder={t("voidReason")} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} />

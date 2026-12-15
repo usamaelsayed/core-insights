@@ -217,21 +217,48 @@ stores.post("/transfers", sender, async (c) => {
   return c.json({ id, number: row?.number, status: row?.status }, 201);
 });
 
-/** Take back a transfer the rep has not accepted yet: the goods return to the sending store. */
+/**
+ * Cancel a transfer: the goods return to the sending store. One already received needs
+ * a reason, and only works while the receiving store still holds everything it got.
+ */
 stores.post("/transfers/:id/cancel", sender, async (c) => {
   const db = c.env.DB;
   const co = c.get("companyId");
   const t = await db.prepare("SELECT id, from_store, to_store, status FROM stock_transfers WHERE company_id = ? AND id = ?").bind(co, c.req.param("id")).first<{ id: string; from_store: string; to_store: string; status: string }>();
   if (!t) return c.json({ error: "not_found" }, 404);
-  if (t.status !== "sent") return c.json({ error: "invalid", problems: [{ code: "not_pending" }] }, 409);
+  if (t.status === "cancelled") return c.json({ error: "invalid", problems: [{ code: "already_cancelled" }] }, 409);
+  const received = t.status === "received";
+  const reason = str((await readJson(c))?.reason, 300);
+  if (received && !reason) return c.json({ error: "invalid", problems: [{ code: "reason_required" }] }, 422);
   const to = await loadStore(db, co, t.to_store);
   if (!to || !storeInReach(c, to)) return c.json({ error: "forbidden" }, 403);
-  const { results: lines } = await db.prepare("SELECT batch_id, qty_sent FROM stock_transfer_lines WHERE transfer_id = ?").bind(t.id).all<{ batch_id: string; qty_sent: number }>();
-  const d = todayStr();
+  if (received) {
+    // Say exactly what is missing instead of a general refusal.
+    const { results: missing } = await db
+      .prepare(
+        `SELECT p.name AS product, b.batch_no AS batchNo, l.got AS needed,
+                COALESCE((SELECT SUM(m.qty) FROM stock_movements m WHERE m.company_id = ?1 AND m.store_id = ?3 AND m.batch_id = l.batch_id), 0) AS available
+           FROM (SELECT batch_id, SUM(qty_received) AS got FROM stock_transfer_lines WHERE transfer_id = ?2 GROUP BY batch_id) l
+           JOIN batches b ON b.id = l.batch_id JOIN products p ON p.id = b.product_id`,
+      )
+      .bind(co, t.id, t.to_store)
+      .all<{ product: string; batchNo: string; needed: number; available: number }>();
+    const used = missing.filter((m) => m.available < m.needed);
+    if (used.length) return c.json({ error: "invalid", problems: used.map((m) => ({ code: "transfer_used", ...m })) }, 409);
+  }
   const fail = await runBatch(c, [
-    db.prepare("UPDATE stock_transfers SET status = 'cancelled' WHERE id = ? AND status = 'sent'").bind(t.id),
-    ...lines.flatMap((l) => [move(db, co, l.batch_id, d, -l.qty_sent, t.id, transitStore(co)), move(db, co, l.batch_id, d, l.qty_sent, t.id, t.from_store)]),
-    auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "stock_transfers", entityId: t.id, action: "void", after: { cancelled: true } }),
+    db.prepare("UPDATE stock_transfers SET status = 'cancelled', notes = CASE WHEN ?2 IS NULL THEN notes ELSE COALESCE(notes || ' | ', '') || ?2 END WHERE id = ?1 AND status <> 'cancelled'")
+      .bind(t.id, reason ? `إلغاء: ${reason}` : null),
+    // Undo whatever the transfer has moved so far, store by store (nothing left to undo if it was just cancelled elsewhere).
+    db
+      .prepare(
+        `INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id, store_id)
+         SELECT lower(hex(randomblob(16))), company_id, batch_id, ?3, -SUM(qty), 'adjustment', 'stock_transfer', source_id, store_id
+           FROM stock_movements WHERE company_id = ?1 AND source_type = 'stock_transfer' AND source_id = ?2
+          GROUP BY batch_id, store_id HAVING SUM(qty) <> 0`,
+      )
+      .bind(co, t.id, todayStr()),
+    auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "stock_transfers", entityId: t.id, action: "void", before: { status: t.status }, after: { cancelled: true, reason } }),
   ]);
   return fail ?? c.json({ ok: true });
 });
