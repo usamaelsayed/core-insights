@@ -71,9 +71,13 @@ sales.get("/customers/:id", async (c) => {
 
   const { results: products } = await db
     .prepare(
-      `SELECT p.name, SUM(l.qty) AS units, SUM(l.net_amount) AS amount, MAX(i.date) AS lastDate FROM sales_invoice_lines l
-         JOIN sales_invoices i ON i.id = l.invoice_id JOIN products p ON p.id = l.product_id
-        WHERE i.customer_id = ? AND i.status = 'posted' AND i.date BETWEEN ? AND ? GROUP BY p.id ORDER BY amount DESC`,
+      // Net of returns; the last date is the last purchase, not the last return.
+      `SELECT p.name, SUM(x.q) AS units, SUM(x.v) AS amount, MAX(x.d) AS lastDate FROM (
+         SELECT l.product_id, l.qty AS q, l.net_amount AS v, i.date AS d FROM sales_invoice_lines l JOIN sales_invoices i ON i.id = l.invoice_id
+          WHERE i.customer_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3
+         UNION ALL SELECT nl.product_id, -nl.qty, -nl.net_amount, NULL FROM credit_note_lines nl JOIN credit_notes n ON n.id = nl.credit_note_id
+          WHERE n.customer_id = ?1 AND n.status = 'posted' AND n.date BETWEEN ?2 AND ?3
+       ) x JOIN products p ON p.id = x.product_id GROUP BY p.id ORDER BY amount DESC`,
     )
     .bind(c.req.param("id"), from, to)
     .all();
