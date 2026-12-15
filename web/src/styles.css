@@ -95,6 +95,8 @@ button.link:hover { text-decoration: underline; background: none; }
 .menu-btn { display: none; }
 .content { padding: 20px 24px 40px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; max-width: 1400px; width: 100%; }
 .content > * { min-width: 0; }
+/* Loaded data sits in one wrapper, so the page's own gap does not reach its blocks. */
+.loaded > * + :is(.card, .kpis, .grid2, .table-wrap, .stack), .loaded > :is(.card, .kpis, .grid2, .table-wrap, .stack) + * { margin-top: 16px; }
 
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -464,6 +466,7 @@ table.matrix input { width: 64px; text-align: center; }
 .apps-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 8px; color: var(--brand); }
 .apps-btn:hover { background: var(--brand-soft, #e6f0ef); }
 .apps-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.snapshot + .app-tiles { margin-top: 16px; }
 .app-tiles.big .app-tile { padding: 22px 18px; justify-items: start; }
 .app-tiles.big .app-tile svg { width: 36px; height: 36px; }
 .app-tiles.big .app-name { font-size: 17px; font-weight: 700; }

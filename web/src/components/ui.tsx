@@ -16,7 +16,7 @@ export function ErrorBox({ error }: { error?: Error }) {
 export function Async<T>({ q, children }: { q: { data?: T; error?: Error; loading: boolean }; children: (d: T) => ReactNode }) {
   if (q.error) return <ErrorBox error={q.error} />;
   if (q.data === undefined) return <Loading />;
-  return <div className={q.loading ? "refreshing" : undefined}>{children(q.data)}</div>;
+  return <div className={`loaded ${q.loading ? "refreshing" : ""}`}>{children(q.data)}</div>;
 }
 
 export function Card({ title, extra, children, className }: { title?: ReactNode; extra?: ReactNode; children: ReactNode; className?: string }) {
