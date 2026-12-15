@@ -34,9 +34,8 @@ async function repScope(c: Context<AppEnv>, repId: string, from: string, to: str
   return { sql: `cu.brick_id IN (${quote(bricks)})`, params: [] as (string | number)[] };
 }
 
-reports.get("/dashboard", async (c) => {
-  const db = c.env.DB;
-  const co = c.get("companyId");
+/** The period, rep filter and customer reach shared by the dashboard and its detailed sections. */
+export async function dashScope(c: Context<AppEnv>) {
   const from = isoDate(c.req.query("from"), yearStart());
   const to = isoDate(c.req.query("to"), today());
   // A manager may narrow everything to one rep's area.
@@ -49,6 +48,13 @@ reports.get("/dashboard", async (c) => {
       ? `${scope.sql} AND EXISTS (SELECT 1 FROM rep_brick_assignments ra WHERE ra.company_id = ${a}.company_id AND ra.rep_id = ${quote([repId])}
            AND ra.brick_id = cu.brick_id AND ra.valid_from <= ${a}.date AND (ra.valid_to IS NULL OR ra.valid_to >= ${a}.date))`
       : scope.sql;
+  return { from, to, reps, repId, scope, docScope };
+}
+
+reports.get("/dashboard", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const { from, to, reps, repId, scope, docScope } = await dashScope(c);
   const cost = canSeeCost(c);
 
   const k = await db
