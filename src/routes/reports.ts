@@ -118,25 +118,32 @@ reports.get("/dashboard", async (c) => {
     .bind(co, from, to, ...scope.params, ...scope.params, ...scope.params)
     .all<{ m: string; sales: number; collected: number }>();
 
+  // Net of returns, so it adds up to the net sales figure.
   const byProduct = await db
     .prepare(
-      `SELECT p.name, SUM(l.qty) AS units, SUM(l.net_amount) AS sales FROM sales_invoice_lines l
-         JOIN sales_invoices i ON i.id = l.invoice_id JOIN customers cu ON cu.id = i.customer_id JOIN products p ON p.id = l.product_id
-        WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${docScope("i")}
-        GROUP BY p.id ORDER BY sales DESC`,
+      `SELECT p.name, SUM(x.q) AS units, SUM(x.v) AS sales FROM (
+         SELECT l.product_id, l.qty AS q, l.net_amount AS v FROM sales_invoice_lines l
+           JOIN sales_invoices i ON i.id = l.invoice_id JOIN customers cu ON cu.id = i.customer_id
+          WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${docScope("i")}
+         UNION ALL SELECT nl.product_id, -nl.qty, -nl.net_amount FROM credit_note_lines nl
+           JOIN credit_notes n ON n.id = nl.credit_note_id JOIN customers cu ON cu.id = n.customer_id
+          WHERE n.company_id = ?1 AND n.status = 'posted' AND n.date BETWEEN ?2 AND ?3 AND ${docScope("n")}
+       ) x JOIN products p ON p.id = x.product_id GROUP BY p.id ORDER BY sales DESC`,
     )
-    .bind(co, from, to, ...scope.params)
+    .bind(co, from, to, ...scope.params, ...scope.params)
     .all();
 
-  // Sales by the customer's area; each area stands for the rep who covers it.
+  // Sales, net of returns, by the customer's area; each area stands for the rep who covers it.
   const byArea = await db
     .prepare(
-      `SELECT COALESCE(b.code, '') AS name, SUM(i.total) AS sales FROM sales_invoices i
-         JOIN customers cu ON cu.id = i.customer_id LEFT JOIN bricks b ON b.id = cu.brick_id
-        WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${docScope("i")}
-        GROUP BY cu.brick_id ORDER BY sales DESC`,
+      `SELECT COALESCE(b.code, '') AS name, SUM(x.v) AS sales FROM (
+         SELECT cu.brick_id, i.total AS v FROM sales_invoices i JOIN customers cu ON cu.id = i.customer_id
+          WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${docScope("i")}
+         UNION ALL SELECT cu.brick_id, -n.total FROM credit_notes n JOIN customers cu ON cu.id = n.customer_id
+          WHERE n.company_id = ?1 AND n.status = 'posted' AND n.date BETWEEN ?2 AND ?3 AND ${docScope("n")}
+       ) x LEFT JOIN bricks b ON b.id = x.brick_id GROUP BY x.brick_id ORDER BY sales DESC`,
     )
-    .bind(co, from, to, ...scope.params)
+    .bind(co, from, to, ...scope.params, ...scope.params)
     .all();
 
   // Collections by the same areas, so the two cards can be read side by side.
@@ -294,10 +301,14 @@ reports.get("/area-numbers", async (c) => {
        ) x JOIN customers cu ON cu.id = x.id WHERE ${scope.sql} GROUP BY cu.id`,
     ).bind(co, from, to),
     db.prepare(
-      `SELECT p.name, SUM(l.qty) AS units, SUM(l.net_amount) AS sales FROM sales_invoice_lines l
-         JOIN sales_invoices i ON i.id = l.invoice_id JOIN customers cu ON cu.id = i.customer_id JOIN products p ON p.id = l.product_id
-        WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${scope.sql}
-        GROUP BY p.id ORDER BY sales DESC`,
+      `SELECT p.name, SUM(x.q) AS units, SUM(x.v) AS sales FROM (
+         SELECT l.product_id, l.qty AS q, l.net_amount AS v FROM sales_invoice_lines l
+           JOIN sales_invoices i ON i.id = l.invoice_id JOIN customers cu ON cu.id = i.customer_id
+          WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${scope.sql}
+         UNION ALL SELECT nl.product_id, -nl.qty, -nl.net_amount FROM credit_note_lines nl
+           JOIN credit_notes n ON n.id = nl.credit_note_id JOIN customers cu ON cu.id = n.customer_id
+          WHERE n.company_id = ?1 AND n.status = 'posted' AND n.date BETWEEN ?2 AND ?3 AND ${scope.sql}
+       ) x JOIN products p ON p.id = x.product_id GROUP BY p.id ORDER BY sales DESC`,
     ).bind(co, from, to),
   ]);
   const aging = await loadAging(db, co, to, scope);

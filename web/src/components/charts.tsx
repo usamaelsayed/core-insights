@@ -95,6 +95,8 @@ export function PieChart({ rows, label }: { rows: { label: string; value: number
   const items = pos.length > 8 ? [...pos.slice(0, 7), { label: t("other"), value: pos.slice(7).reduce((s, r) => s + r.value, 0) }] : pos;
   const total = items.reduce((s, r) => s + r.value, 0);
   if (!total) return <div className="state">{t("noData")}</div>;
+  // The centre is the true sum, including any row that returns pushed below zero (it has no slice).
+  const net = rows.reduce((s, r) => s + r.value, 0);
   const R = 80, r0 = 48, C = 90;
   let a = -Math.PI / 2;
   const arcs = items.map((it, i) => {
@@ -116,7 +118,7 @@ export function PieChart({ rows, label }: { rows: { label: string; value: number
           <path key={s.i} d={s.d} fill={s.color} fillRule="evenodd" opacity={hover == null || hover === s.i ? 1 : 0.45}
             onMouseEnter={() => setHover(s.i)} onMouseLeave={() => setHover(null)} />
         ))}
-        <text x={C} y={C - 4} textAnchor="middle" className="pie-total num">{h ? `${Math.round((100 * h.value) / total)}%` : egpShort(total)}</text>
+        <text x={C} y={C - 4} textAnchor="middle" className="pie-total num">{h ? `${Math.round((100 * h.value) / total)}%` : egpShort(net)}</text>
         <text x={C} y={C + 14} textAnchor="middle" className="axis">{h ? h.label : t("egp")}</text>
       </svg>
       <ul className="pie-legend">
