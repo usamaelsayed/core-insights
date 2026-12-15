@@ -80,21 +80,28 @@ reports.get("/dashboard", async (c) => {
   const sales = (k?.invoiced ?? 0) - (k?.returned ?? 0);
   const gp = (k?.gp_sales ?? 0) - (k?.gp_returns ?? 0);
 
-  // "Trade off": what the stock on hand should sell for, at list price less the company's average
-  // discount in the period (all time if the period has no sales). Like the stock itself, it ignores the rep filter.
+  // "Trade off": what the stock on hand should sell for, each product at list price less its own
+  // average discount in the period. A product not sold in the period uses its all-time average, and one
+  // never sold uses the company's. Like the stock itself, it ignores the rep filter.
   const trade = cost
-    ? await db
+    ? (await db
         .prepare(
-          `SELECT (SELECT COALESCE(SUM(on_hand * sale_price),0) FROM v_batch_stock WHERE company_id = ?1) AS stock_list,
-                  SUM(CASE WHEN i.date BETWEEN ?2 AND ?3 THEN l.qty * l.unit_price END) AS list, SUM(CASE WHEN i.date BETWEEN ?2 AND ?3 THEN l.net_amount END) AS net,
-                  SUM(l.qty * l.unit_price) AS list_all, SUM(l.net_amount) AS net_all
-             FROM sales_invoice_lines l JOIN sales_invoices i ON i.id = l.invoice_id
-            WHERE i.company_id = ?1 AND i.status = 'posted'`,
+          `SELECT s.stock_list, d.list, d.net, d.list_all, d.net_all
+             FROM (SELECT product_id, SUM(on_hand * sale_price) AS stock_list FROM v_batch_stock WHERE company_id = ?1 GROUP BY product_id) s
+             LEFT JOIN (SELECT l.product_id,
+                               SUM(CASE WHEN i.date BETWEEN ?2 AND ?3 THEN l.qty * l.unit_price END) AS list,
+                               SUM(CASE WHEN i.date BETWEEN ?2 AND ?3 THEN l.net_amount END) AS net,
+                               SUM(l.qty * l.unit_price) AS list_all, SUM(l.net_amount) AS net_all
+                          FROM sales_invoice_lines l JOIN sales_invoices i ON i.id = l.invoice_id
+                         WHERE i.company_id = ?1 AND i.status = 'posted' GROUP BY l.product_id) d ON d.product_id = s.product_id`,
         )
         .bind(co, from, to)
-        .first<{ stock_list: number; list: number | null; net: number | null; list_all: number | null; net_all: number | null }>()
+        .all<{ stock_list: number; list: number | null; net: number | null; list_all: number | null; net_all: number | null }>()).results
     : null;
-  const tradeRate = trade?.list ? 1 - (trade.net ?? 0) / trade.list : trade?.list_all ? 1 - (trade.net_all ?? 0) / trade.list_all : 0;
+  const total = (k: "stock_list" | "list_all" | "net_all") => (trade ?? []).reduce((n, r) => n + (r[k] ?? 0), 0);
+  const companyKeep = total("list_all") ? total("net_all") / total("list_all") : 1;
+  const tradeValue = (trade ?? []).reduce(
+    (n, r) => n + r.stock_list * (r.list ? (r.net ?? 0) / r.list : r.list_all ? (r.net_all ?? 0) / r.list_all : companyKeep), 0);
 
   // Monthly sales vs collections for the chart.
   const monthly = await db
@@ -188,7 +195,7 @@ reports.get("/dashboard", async (c) => {
       collectionRate: sales ? (k?.collected ?? 0) / sales : null,
       grossProfit: cost ? gp : null, grossMargin: cost && sales ? gp / sales : null,
       ar, over90, stockValue: cost ? k?.stock_value ?? 0 : null,
-      tradeOff: trade ? { value: Math.round(trade.stock_list * (1 - tradeRate)), listValue: trade.stock_list, discountRate: tradeRate } : null, activeCustomers: active?.n ?? 0,
+      tradeOff: trade ? { value: Math.round(tradeValue), listValue: total("stock_list"), discountRate: total("stock_list") ? 1 - tradeValue / total("stock_list") : 0 } : null, activeCustomers: active?.n ?? 0,
     },
     monthly: monthly.results, byProduct: byProduct.results, byArea: byArea.results, collectedByArea: collectedByArea.results, topDebtors,
     alerts: { expiring: expiring.results, lowStock: lowStock.results, expiryCriticalDays: settings?.expiry_critical_days ?? 90 },
