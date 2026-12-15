@@ -719,3 +719,27 @@ td.pick-col input:disabled { cursor: not-allowed; opacity: .35; }
 .pie-legend li.on { background: var(--brand-soft); }
 .pie-legend i { width: 12px; height: 12px; border-radius: 3px; }
 .pie-legend .muted { text-align: end; }
+
+/* ---------- phone polish (Dec 2026) ---------- */
+.topbar-co { line-height: 1.7; padding-block: 2px; }
+@media (max-width: 760px) {
+  /* dates side by side */
+  .daterange { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
+  .daterange label { display: grid; gap: 3px; min-width: 0; font-size: 12px; }
+  .daterange input { width: 100%; min-width: 0; }
+
+  /* table cards: title row, then fields two per line (label above value) */
+  .stacked tbody tr, .stacked tfoot tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; padding: 6px 12px 8px; }
+  .stacked tbody td { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 0; padding: 5px 0; border-bottom: 0; text-align: start; }
+  .stacked tbody td::before { max-width: none; font-size: 11.5px; font-weight: 500; }
+  [dir="rtl"] .stacked tbody td.num { flex-direction: column; }
+  .stacked tbody td:first-child { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; border-bottom: 1px dashed var(--line); padding: 7px 0; margin-bottom: 2px; font-size: 15px; }
+  .stacked tbody td:first-child::before { font-size: 12px; }
+  .stacked tbody td:has(button), .stacked tbody td[colspan], .stacked tbody td.wide { grid-column: 1 / -1; }
+  .stacked tbody td:has(button) { flex-direction: row; justify-content: flex-end; border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 2px; }
+  .stacked tbody td:has(button)::before { display: none; }
+
+  /* visit plan: empty days two per line, days with visits full width */
+  .plan-days { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plan-day:has(.plan-item) { grid-column: 1 / -1; }
+}
