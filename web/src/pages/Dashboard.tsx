@@ -13,6 +13,7 @@ type Dash = {
   monthly: { m: string; sales: number; collected: number }[];
   byProduct: { name: string; units: number; sales: number }[];
   byArea: { name: string; sales: number }[];
+  collectedByArea: { name: string; collected: number }[];
   topDebtors: { id: string; name: string; balance: number; b90: number; rep: string | null }[];
   alerts: { expiring: { product: string; batch_no: string; expiry_date: string; on_hand: number }[]; lowStock: { product: string; on_hand: number | null; reorder_level: number }[]; expiryCriticalDays: number };
 };
@@ -75,6 +76,9 @@ export function Dashboard() {
                   </Card>
                   <Card title={t("salesByArea")}>
                     <RankBars rows={d.byArea.map((r) => ({ label: r.name || t("noArea"), value: r.sales }))} />
+                  </Card>
+                  <Card title={t("collectedByArea")}>
+                    <RankBars rows={d.collectedByArea.map((r) => ({ label: r.name || t("noArea"), value: r.collected }))} />
                   </Card>
                 </div>
               </div>

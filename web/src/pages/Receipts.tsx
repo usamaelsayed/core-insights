@@ -9,7 +9,7 @@ import { useCan } from "../Layout";
 import { useApi } from "../session";
 import { DateInput } from "../components/DateInput";
 
-type Row = { id: string; number: string; date: string; method: string; amount: number; reference: string | null; notes: string | null; chequeStatus: string | null; customerId: string; customer: string; rep: string | null };
+type Row = { id: string; number: string; date: string; method: string; amount: number; reference: string | null; notes: string | null; chequeStatus: string | null; customerId: string; customer: string; area: string | null; rep: string | null };
 
 export function Receipts() {
   const { t } = useI18n();
@@ -25,6 +25,7 @@ export function Receipts() {
     { key: "number", label: t("number"), className: "strong" },
     { key: "date", label: t("date"), render: (r) => date(r.date) },
     { key: "customer", label: t("customer"), render: (r) => <Link to={`../customers/${r.customerId}`}>{r.customer}</Link> },
+    { key: "area", label: t("area"), render: (r) => r.area ?? <span className="muted">{t("noArea")}</span> },
     { key: "rep", label: t("rep"), render: (r) => r.rep ?? <span className="muted">{t("unassigned")}</span> },
     { key: "method", label: t("method"), render: (r) => label(r.method) },
     { key: "reference", label: t("reference"), render: (r) => r.reference ?? "" },

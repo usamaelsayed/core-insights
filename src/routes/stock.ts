@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { auditStmt, requireRole } from "../lib/guard";
 import { customerScope } from "../lib/scope";
 import { readJson, str } from "../lib/validate";
@@ -46,7 +46,7 @@ async function runBatch(c: any, stmts: D1PreparedStatement[]) {
 stock.get("/goods-receipts", staff, async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT g.id, g.number, g.date, g.status, g.is_opening AS isOpening, g.notes, s.name AS supplier,
-            (SELECT COUNT(*) FROM batches b WHERE b.goods_receipt_id = g.id) AS batches,
+            (SELECT COUNT(DISTINCT m.batch_id) FROM stock_movements m WHERE m.source_type = 'goods_receipt' AND m.source_id = g.id AND m.type = 'receipt') AS batches,
             (SELECT COALESCE(SUM(m.qty), 0) FROM stock_movements m WHERE m.source_type = 'goods_receipt' AND m.source_id = g.id AND m.type = 'receipt') AS units,
             (SELECT COALESCE(SUM(m.qty * b.unit_cost), 0) FROM stock_movements m JOIN batches b ON b.id = m.batch_id
               WHERE m.source_type = 'goods_receipt' AND m.source_id = g.id AND m.type = 'receipt') AS value
@@ -63,7 +63,8 @@ stock.get("/goods-receipts/:id", staff, async (c) => {
   const co = c.get("companyId");
   const g = await db
     .prepare(
-      `SELECT g.*, s.name AS supplier, (SELECT number FROM supplier_bills sb WHERE sb.goods_receipt_id = g.id AND sb.status = 'posted') AS billNumber
+      `SELECT g.*, s.name AS supplier, (SELECT number FROM supplier_bills sb WHERE sb.goods_receipt_id = g.id AND sb.status = 'posted') AS billNumber,
+              (SELECT supplier_ref FROM supplier_bills sb WHERE sb.goods_receipt_id = g.id AND sb.status = 'posted') AS billRef
          FROM goods_receipts g LEFT JOIN suppliers s ON s.id = g.supplier_id WHERE g.company_id = ? AND g.id = ?`,
     )
     .bind(co, c.req.param("id"))
@@ -71,7 +72,7 @@ stock.get("/goods-receipts/:id", staff, async (c) => {
   if (!g) return c.json({ error: "not_found" }, 404);
   const { results: lines } = await db
     .prepare(
-      `SELECT p.name AS product, b.batch_no AS batchNo, b.expiry_date AS expiryDate, m.qty, b.unit_cost AS unitCost, b.sale_price AS salePrice
+      `SELECT b.product_id AS productId, b.id AS batchId, p.name AS product, b.batch_no AS batchNo, b.expiry_date AS expiryDate, m.qty, b.unit_cost AS unitCost, b.sale_price AS salePrice
          FROM stock_movements m JOIN batches b ON b.id = m.batch_id JOIN products p ON p.id = b.product_id
         WHERE m.company_id = ? AND m.source_type = 'goods_receipt' AND m.source_id = ? AND m.type = 'receipt' ORDER BY p.name`,
     )
@@ -85,7 +86,16 @@ stock.get("/goods-receipts/:id", staff, async (c) => {
  * the same cost and price). With a supplier, a supplier bill can be raised at the
  * same time for the stock's cost.
  */
-stock.post("/goods-receipts", stockAdmin, async (c) => {
+stock.post("/goods-receipts", stockAdmin, (c) => receiveStock(c, null));
+
+type OldReceipt = { id: string; number: string; reason: string; moves: { batch_id: string; date: string; qty: number; store_id: string }[] };
+
+/**
+ * Post a receipt, or (with `old`) post its corrected copy and reverse the old one in
+ * the same batch. The new stock goes in before the old comes out, so a receipt that
+ * was partly sold can still be corrected as long as what was sold stays covered.
+ */
+async function receiveStock(c: Context<AppEnv>, old: OldReceipt | null) {
   const db = c.env.DB;
   const co = c.get("companyId");
   const user = c.get("user");
@@ -112,9 +122,25 @@ stock.post("/goods-receipts", stockAdmin, async (c) => {
     ? (await db.prepare(`SELECT id, product_id, batch_no, unit_cost, sale_price, expiry_date FROM batches WHERE company_id = ? AND product_id IN (${productIds.map(() => "?").join(",")})`).bind(co, ...productIds).all<{ id: string; product_id: string; batch_no: string; unit_cost: number; sale_price: number; expiry_date: string }>()).results
     : [];
 
-  type L = { productId: string; batchId: string; isNew: boolean; batchNo: string; expiry: string; qty: number; unitCost: number; salePrice: number };
+  // Correcting: which of the old batches are also used elsewhere, so their details cannot all change.
+  const oldIds = [...new Set(old?.moves.map((m) => m.batch_id) ?? [])];
+  const marks = oldIds.map(() => "?").join(",");
+  const shared = new Set<string>(); // another receipt also added to this batch
+  const costed = new Set<string>(); // its cost is already frozen in invoices, returns or adjustments
+  if (old && oldIds.length) {
+    const { results } = await db
+      .prepare(`SELECT DISTINCT m.batch_id, m.source_type FROM stock_movements m
+                 WHERE m.company_id = ? AND m.batch_id IN (${marks}) AND m.source_id <> ? AND m.source_type <> 'stock_transfer'
+                   AND NOT (m.source_type = 'goods_receipt' AND EXISTS (SELECT 1 FROM goods_receipts x WHERE x.id = m.source_id AND x.status = 'void'))`)
+      .bind(co, ...oldIds, old.id)
+      .all<{ batch_id: string; source_type: string }>();
+    for (const r of results) (r.source_type === "goods_receipt" ? shared : costed).add(r.batch_id);
+  }
+
+  type L = { productId: string; batchId: string; isNew: boolean; fixed?: boolean; batchNo: string; expiry: string; qty: number; unitCost: number; salePrice: number };
   const lines: L[] = [];
   const seen = new Set<string>();
+  const usedOwn = new Set<string>();
   raw.forEach((l, i) => {
     const line = i + 1;
     if (!products.some((p) => p.id === l?.productId)) return problems.push({ code: "product_not_found", line });
@@ -128,7 +154,22 @@ stock.post("/goods-receipts", stockAdmin, async (c) => {
     const key = `${l.productId}|${batchNo.toLowerCase()}`;
     if (seen.has(key)) return problems.push({ code: "duplicate_batch", line, batchNo });
     seen.add(key);
-    const ex = existing.find((b) => b.product_id === l.productId && b.batch_no.toLowerCase() === batchNo.toLowerCase());
+    const named = existing.find((b) => b.product_id === l.productId && b.batch_no.toLowerCase() === batchNo.toLowerCase());
+    // Correcting: the line keeps its batch (so past sales stay attached) even if the number was mistyped.
+    const own = old ? existing.find((b) => b.id === l.batchId && b.product_id === l.productId && oldIds.includes(b.id)) ?? (named && oldIds.includes(named.id) ? named : undefined) : undefined;
+    if (own) {
+      if (named && named.id !== own.id) return problems.push({ code: "batch_exists_different", line, batchNo });
+      if (usedOwn.has(own.id)) return problems.push({ code: "duplicate_batch", line, batchNo });
+      usedOwn.add(own.id);
+      const next = { batchNo, expiry: expiry ?? own.expiry_date, unitCost: unitCost ?? own.unit_cost, salePrice: salePrice ?? own.sale_price };
+      const changed = next.batchNo !== own.batch_no || next.expiry !== own.expiry_date || next.unitCost !== own.unit_cost || next.salePrice !== own.sale_price;
+      if (changed && shared.has(own.id)) return problems.push({ code: "batch_shared", line, batchNo });
+      if (next.unitCost !== own.unit_cost && costed.has(own.id)) return problems.push({ code: "batch_cost_used", line, batchNo });
+      if (next.expiry !== own.expiry_date && next.expiry <= date) return problems.push({ code: "already_expired", line });
+      lines.push({ productId: own.product_id, batchId: own.id, isNew: false, fixed: true, ...next, qty });
+      return;
+    }
+    const ex = named;
     if (ex) {
       // Receiving more of a batch we already have: cost, price and expiry must match.
       if ((unitCost != null && unitCost !== ex.unit_cost) || (salePrice != null && salePrice !== ex.sale_price) || (expiry && expiry !== ex.expiry_date))
@@ -146,6 +187,7 @@ stock.post("/goods-receipts", stockAdmin, async (c) => {
   const value = lines.reduce((s, l) => s + l.qty * l.unitCost, 0);
   const wantBill = !!supplier && body?.createBill === true && value > 0;
   const supplierRef = str(body?.supplierRef, 60);
+  const oldQty = (batchId: string) => old?.moves.filter((m) => m.batch_id === batchId).reduce((s, m) => s + m.qty, 0) ?? 0;
   if (problems.length) return c.json({ error: "invalid", problems }, 422);
 
   const id = crypto.randomUUID();
@@ -153,16 +195,35 @@ stock.post("/goods-receipts", stockAdmin, async (c) => {
   const dueDate = new Date(Date.parse(date) + (supplier?.terms_days ?? 0) * 86_400_000).toISOString().slice(0, 10);
   const stmts: D1PreparedStatement[] = [
     db.prepare(`INSERT INTO goods_receipts (id, company_id, number, date, supplier_id, is_opening, status, notes, created_by, store_id) VALUES (?1, ?2, ${nextNo("goods_receipt")}, ?3, ?4, ?5, 'posted', ?6, ?7, ?8)`)
-      .bind(id, co, date, supplier?.id ?? null, supplier ? 0 : 1, notes, user.id, store!.id),
+      .bind(id, co, date, supplier?.id ?? null, supplier ? 0 : 1, old ? [notes, `تصحيح ${old.number}`].filter(Boolean).join(" | ") : notes, user.id, store!.id),
     bump(db, co, "goods_receipt"),
     ...lines.flatMap((l) => [
       l.isNew
         ? db.prepare("INSERT INTO batches (id, company_id, product_id, batch_no, expiry_date, unit_cost, sale_price, goods_receipt_id, qty_received) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(l.batchId, co, l.productId, l.batchNo, l.expiry, l.unitCost, l.salePrice, id, l.qty)
-        : db.prepare("UPDATE batches SET qty_received = qty_received + ? WHERE id = ?").bind(l.qty, l.batchId),
+        : l.fixed
+          ? db.prepare(`UPDATE batches SET batch_no = ?, expiry_date = ?, unit_cost = ?, sale_price = ?, qty_received = MAX(1, qty_received + ?),
+                                goods_receipt_id = CASE WHEN goods_receipt_id = ? THEN ? ELSE goods_receipt_id END WHERE id = ? AND company_id = ?`)
+              .bind(l.batchNo, l.expiry, l.unitCost, l.salePrice, l.qty - oldQty(l.batchId), old!.id, id, l.batchId, co)
+          : db.prepare("UPDATE batches SET qty_received = qty_received + ? WHERE id = ?").bind(l.qty, l.batchId),
       db.prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id, store_id) VALUES (?, ?, ?, ?, ?, 'receipt', 'goods_receipt', ?, ?)")
         .bind(crypto.randomUUID(), co, l.batchId, date, l.qty, id, store!.id),
     ]),
+    // The old receipt leaves on its own dates, so stock history reads as if it was right from the start.
+    ...(old
+      ? [
+          db.prepare("UPDATE goods_receipts SET status = 'void', notes = COALESCE(notes || ' | ', '') || ? WHERE id = ?").bind(`تم التصحيح: ${old.reason}`, old.id),
+          db.prepare("UPDATE supplier_bills SET status = 'void' WHERE goods_receipt_id = ? AND status = 'posted'").bind(old.id),
+          ...old.moves.map((m) =>
+            db.prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id, store_id) VALUES (?, ?, ?, ?, ?, 'void', 'goods_receipt', ?, ?)")
+              .bind(crypto.randomUUID(), co, m.batch_id, m.date, -m.qty, old.id, m.store_id)),
+          auditStmt(db, {
+            companyId: co, userId: user.id, entity: "goods_receipts", entityId: old.id, action: "void",
+            before: { batches: existing.filter((b) => oldIds.includes(b.id)).map((b) => ({ id: b.id, batchNo: b.batch_no, expiry: b.expiry_date, cost: b.unit_cost, price: b.sale_price, qty: oldQty(b.id) })) },
+            after: { reason: old.reason, correctedBy: id },
+          }),
+        ]
+      : []),
     ...(wantBill
       ? [
           db.prepare(`INSERT INTO supplier_bills (id, company_id, number, supplier_ref, supplier_id, goods_receipt_id, date, due_date, amount, status) VALUES (?1, ?2, ${nextNo("supplier_bill")}, ?3, ?4, ?5, ?6, ?7, ?8, 'posted')`)
@@ -172,10 +233,34 @@ stock.post("/goods-receipts", stockAdmin, async (c) => {
       : []),
     auditStmt(db, { companyId: co, userId: user.id, entity: "goods_receipts", entityId: id, action: "post", after: { lines: lines.length, value, bill: wantBill } }),
   ];
-  await db.batch(stmts);
+  const fail = await runBatch(c, stmts);
+  if (fail) return old ? c.json({ error: "invalid", problems: [{ code: "correct_below_sold" }] }, 409) : fail;
   const row = await db.prepare("SELECT number FROM goods_receipts WHERE id = ?").bind(id).first<{ number: string }>();
   return c.json({ id, number: row?.number, value }, 201);
+}
+
+/** Correct a posted receipt in one step: the old one is voided and the corrected copy gets a new number. */
+stock.post("/goods-receipts/:id/correct", voider, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const reason = str((await readJson(c))?.reason, 300);
+  if (!reason) return c.json({ error: "invalid", problems: [{ code: "reason_required" }] }, 422);
+  const g = await db.prepare("SELECT id, number, status FROM goods_receipts WHERE company_id = ? AND id = ?").bind(co, c.req.param("id")).first<{ id: string; number: string; status: string }>();
+  if (!g) return c.json({ error: "not_found" }, 404);
+  if (g.status !== "posted") return c.json({ error: "invalid", problems: [{ code: "not_posted" }] }, 409);
+  if (await billPaid(db, g.id)) return c.json({ error: "invalid", problems: [{ code: "bill_paid" }] }, 409);
+  const { results: moves } = await db
+    .prepare("SELECT batch_id, date, qty, store_id FROM stock_movements WHERE company_id = ? AND source_type = 'goods_receipt' AND source_id = ?")
+    .bind(co, g.id)
+    .all<OldReceipt["moves"][number]>();
+  return receiveStock(c, { id: g.id, number: g.number, reason, moves });
 });
+
+const billPaid = (db: D1Database, receiptId: string) =>
+  db
+    .prepare("SELECT 1 FROM supplier_bills b JOIN supplier_payment_allocations a ON a.bill_id = b.id JOIN supplier_payments p ON p.id = a.payment_id WHERE b.goods_receipt_id = ? AND b.status = 'posted' AND p.status = 'posted'")
+    .bind(receiptId)
+    .first();
 
 stock.post("/goods-receipts/:id/void", voider, async (c) => {
   const db = c.env.DB;
@@ -185,11 +270,7 @@ stock.post("/goods-receipts/:id/void", voider, async (c) => {
   const g = await db.prepare("SELECT id, status FROM goods_receipts WHERE company_id = ? AND id = ?").bind(co, c.req.param("id")).first<{ id: string; status: string }>();
   if (!g) return c.json({ error: "not_found" }, 404);
   if (g.status !== "posted") return c.json({ error: "invalid", problems: [{ code: "not_posted" }] }, 409);
-  const paid = await db
-    .prepare("SELECT 1 FROM supplier_bills b JOIN supplier_payment_allocations a ON a.bill_id = b.id JOIN supplier_payments p ON p.id = a.payment_id WHERE b.goods_receipt_id = ? AND b.status = 'posted' AND p.status = 'posted'")
-    .bind(g.id)
-    .first();
-  if (paid) return c.json({ error: "invalid", problems: [{ code: "bill_paid" }] }, 409);
+  if (await billPaid(db, g.id)) return c.json({ error: "invalid", problems: [{ code: "bill_paid" }] }, 409);
   const { results: moves } = await db
     .prepare("SELECT batch_id, qty, store_id FROM stock_movements WHERE company_id = ? AND source_type = 'goods_receipt' AND source_id = ?")
     .bind(co, g.id)

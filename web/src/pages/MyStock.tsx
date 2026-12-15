@@ -6,7 +6,7 @@ import { Async, Card, PageHead, Table } from "../components/ui";
 import { date as fmtDate, n } from "../format";
 import { useI18n, useProblems } from "../i18n";
 import { useApi } from "../session";
-import { TransferStatus, type Transfer } from "./Transfers";
+import { TransferItems, TransferStatus, type Transfer } from "./Transfers";
 
 type Line = { id: string; product: string; batchNo: string; expiryDate: string; qtySent: number };
 type Data = {
@@ -45,7 +45,7 @@ export function MyStock() {
                   { key: "date", label: t("date"), render: (x) => fmtDate(x.date) },
                   { key: "fromName", label: t("trFrom"), render: (x) => label({ name: x.fromName, kind: x.fromKind as never }) },
                   { key: "toName", label: t("trTo"), render: (x) => label({ name: x.toName, kind: x.toKind as never }) },
-                  { key: "detail", label: t("lines"), render: (x) => <span className="small">{x.detail}</span> },
+                  { key: "items", label: t("lines"), className: "wide", render: (x) => <TransferItems items={x.items} /> },
                   { key: "status", label: t("status"), render: (x) => <TransferStatus t={x} /> },
                 ]} />
               </Card>

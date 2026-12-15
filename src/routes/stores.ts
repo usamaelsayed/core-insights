@@ -130,8 +130,8 @@ const transferListSql = `
          uc.full_name AS createdBy, ur.full_name AS receivedBy,
          (SELECT SUM(l.qty_sent) FROM stock_transfer_lines l WHERE l.transfer_id = t.id) AS sent,
          (SELECT SUM(l.qty_received) FROM stock_transfer_lines l WHERE l.transfer_id = t.id) AS received,
-         (SELECT GROUP_CONCAT(p.name || ' ' || b.batch_no || ' (' || l.qty_sent || COALESCE('→' || l.qty_received, '') || ')', ', ')
-            FROM stock_transfer_lines l JOIN batches b ON b.id = l.batch_id JOIN products p ON p.id = b.product_id WHERE l.transfer_id = t.id) AS detail
+         (SELECT json_group_array(json_object('product', p.name, 'batchNo', b.batch_no, 'sent', l.qty_sent, 'received', l.qty_received))
+            FROM stock_transfer_lines l JOIN batches b ON b.id = l.batch_id JOIN products p ON p.id = b.product_id WHERE l.transfer_id = t.id) AS items
     FROM stock_transfers t
     JOIN stores f ON f.id = t.from_store LEFT JOIN reps rf ON rf.id = f.rep_id
     JOIN stores d ON d.id = t.to_store LEFT JOIN reps rt ON rt.id = d.rep_id

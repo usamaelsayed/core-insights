@@ -13,9 +13,25 @@ import { DateInput } from "../components/DateInput";
 export type Transfer = {
   id: string; number: string; date: string; status: "sent" | "received" | "cancelled"; short: number; notes: string | null; receiveNote: string | null;
   fromId: string; fromName: string; fromKind: string; toId: string; toName: string; toKind: string;
-  createdBy: string | null; receivedBy: string | null; receivedAt: string | null; sent: number; received: number | null; detail: string;
+  createdBy: string | null; receivedBy: string | null; receivedAt: string | null; sent: number; received: number | null; items: string;
 };
 type StockRow = { batchId: string; product: string; batchNo: string; expiryDate: string; onHand: number };
+
+/** What a transfer carried: one product per line with its quantity (and what arrived, when it differs). */
+export function TransferItems({ items }: { items: string }) {
+  const { t } = useI18n();
+  const rows = JSON.parse(items || "[]") as { product: string; batchNo: string; sent: number; received: number | null }[];
+  return (
+    <ul className="item-lines">
+      {rows.map((r, i) => (
+        <li key={i}>
+          <span>{r.product} <span className="muted small" dir="ltr">{r.batchNo}</span></span>
+          <b className="num">{n(r.sent)}{r.received != null && r.received !== r.sent && <span className="warn-text"> ({t("trReceivedQty")}: {n(r.received)})</span>}</b>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /** Status of a transfer as a badge: waiting for the rep, received (short or in full), or cancelled. */
 export function TransferStatus({ t: tr }: { t: Pick<Transfer, "status" | "short"> }) {
@@ -59,7 +75,7 @@ export function Transfers() {
             { key: "date", label: t("date"), render: (x) => fmtDate(x.date) },
             { key: "fromName", label: t("trFrom"), render: (x) => name(x, "from") },
             { key: "toName", label: t("trTo"), render: (x) => name(x, "to") },
-            { key: "detail", label: t("lines"), render: (x) => <span className="small">{x.detail}</span> },
+            { key: "items", label: t("lines"), className: "wide", render: (x) => <TransferItems items={x.items} /> },
             { key: "sent", label: t("trSentQty"), num: true, render: (x) => n(x.sent) },
             { key: "received", label: t("trReceivedQty"), num: true, render: (x) => (x.received == null ? "—" : n(x.received)) },
             { key: "status", label: t("status"), render: (x) => <TransferStatus t={x} /> },

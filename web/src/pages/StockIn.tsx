@@ -8,10 +8,15 @@ import { date as fmtDate, egp, n, today } from "../format";
 import { useI18n, useProblems, type Key } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi } from "../session";
+import { ask } from "../components/dialog";
 import { DateInput } from "../components/DateInput";
 
 type GR = { id: string; number: string; date: string; status: string; isOpening: number; notes: string | null; supplier: string | null; batches: number; units: number; value: number };
-type Line = { key: number; productId: string; batchNo: string; expiryDate: string; qty: string; unitCost: string; salePrice: string };
+type Detail = {
+  receipt: { id: string; number: string; date: string; supplier_id: string | null; store_id: string | null; notes: string | null; billNumber: string | null; billRef: string | null };
+  lines: { productId: string; batchId: string; batchNo: string; expiryDate: string; qty: number; unitCost: number; salePrice: number }[];
+};
+type Line = { key: number; batchId?: string; productId: string; batchNo: string; expiryDate: string; qty: string; unitCost: string; salePrice: string };
 let k = 1;
 const blank = (): Line => ({ key: k++, productId: "", batchNo: "", expiryDate: "", qty: "", unitCost: "", salePrice: "" });
 
@@ -23,15 +28,27 @@ export function StockIn() {
   const base = `/c/${companyId}`;
   const list = useApi<GR[]>(`${base}/goods-receipts`);
   const [open, setOpen] = useState(false);
+  const [fix, setFix] = useState<Detail | null>(null);
   const canPost = ["owner", "accountant", "warehouse"].includes(role);
   const canVoid = ["owner", "accountant"].includes(role);
+
+  async function correct(r: GR) {
+    try {
+      setFix(await api<Detail>(`${base}/goods-receipts/${r.id}`));
+      setOpen(false);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch {
+      ask.alert(t("genericError"));
+    }
+  }
 
   return (
     <>
       <PageHead title={t("stockIn")}>
-        {canPost && !open && <button className="primary" onClick={() => setOpen(true)}>{t("newStockIn")}</button>}
+        {canPost && !open && !fix && <button className="primary" onClick={() => setOpen(true)}>{t("newStockIn")}</button>}
       </PageHead>
       {open && <StockInForm base={base} onDone={() => { setOpen(false); list.reload(); }} onCancel={() => setOpen(false)} />}
+      {fix && <StockInForm key={fix.receipt.id} base={base} fix={fix} onDone={() => { setFix(null); list.reload(); }} onCancel={() => setFix(null)} />}
       <Async q={list}>
         {(rows) => (
           <Table rows={rows} cols={[
@@ -43,7 +60,7 @@ export function StockIn() {
             { key: "value", label: t("value"), num: true, render: (r) => egp(r.value) },
             { key: "notes", label: t("notes"), render: (r) => <span className="muted">{r.notes ?? ""}</span> },
             { key: "status", label: t("status"), render: (r) => <Badge value={r.status} /> },
-            ...(canVoid ? [{ key: "x", label: "", render: (r: GR) => (r.status === "posted" ? <VoidButton path={`${base}/goods-receipts/${r.id}/void`} onDone={list.reload} /> : null) }] : []),
+            ...(canVoid ? [{ key: "x", label: "", render: (r: GR) => (r.status === "posted" ? <span className="row-actions"><button type="button" className="small" onClick={() => correct(r)}>{t("correctDoc")}</button><VoidButton path={`${base}/goods-receipts/${r.id}/void`} onDone={list.reload} /></span> : null) }] : []),
           ]} />
         )}
       </Async>
@@ -51,19 +68,23 @@ export function StockIn() {
   );
 }
 
-function StockInForm({ base, onDone, onCancel }: { base: string; onDone: () => void; onCancel: () => void }) {
+/** New receipt, or (with `fix`) a posted one opened for correction. */
+function StockInForm({ base, fix, onDone, onCancel }: { base: string; fix?: Detail; onDone: () => void; onCancel: () => void }) {
   const { t } = useI18n();
   const problemText = useProblems();
   const products = useApi<{ id: string; name: string; active: number }[]>(`${base}/products`);
   const suppliers = useApi<{ id: string; name: string }[]>(`${base}/suppliers`);
   const stores = useStores(base);
-  const [storeId, setStoreId] = useState(mainStoreId(base.split("/")[2]));
-  const [date, setDate] = useState(today());
-  const [supplierId, setSupplierId] = useState("");
-  const [createBill, setCreateBill] = useState(true);
-  const [supplierRef, setSupplierRef] = useState("");
-  const [notes, setNotes] = useState("");
-  const [lines, setLines] = useState<Line[]>([blank()]);
+  const [storeId, setStoreId] = useState(fix?.receipt.store_id ?? mainStoreId(base.split("/")[2]));
+  const [date, setDate] = useState(fix?.receipt.date ?? today());
+  const [supplierId, setSupplierId] = useState(fix?.receipt.supplier_id ?? "");
+  const [createBill, setCreateBill] = useState(fix ? !!fix.receipt.billNumber : true);
+  const [supplierRef, setSupplierRef] = useState(fix?.receipt.billRef ?? "");
+  const [notes, setNotes] = useState(fix?.receipt.notes ?? "");
+  const [reason, setReason] = useState("");
+  const [lines, setLines] = useState<Line[]>(() => fix
+    ? fix.lines.map((l) => ({ key: k++, batchId: l.batchId, productId: l.productId, batchNo: l.batchNo, expiryDate: l.expiryDate, qty: String(l.qty), unitCost: String(l.unitCost / 100), salePrice: String(l.salePrice / 100) }))
+    : [blank()]);
   const [problems, setProblems] = useState<{ code: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const set = (key: number, p: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...p } : l)));
@@ -73,11 +94,11 @@ function StockInForm({ base, onDone, onCancel }: { base: string; onDone: () => v
     setBusy(true);
     setProblems([]);
     try {
-      await api(`${base}/goods-receipts`, {
+      await api(fix ? `${base}/goods-receipts/${fix.receipt.id}/correct` : `${base}/goods-receipts`, {
         body: {
-          date, storeId, supplierId: supplierId || null, createBill: !!supplierId && createBill, supplierRef: supplierRef || undefined, notes: notes || undefined,
+          reason: fix ? reason : undefined, date, storeId, supplierId: supplierId || null, createBill: !!supplierId && createBill, supplierRef: supplierRef || undefined, notes: notes || undefined,
           lines: lines.filter((l) => l.productId).map((l) => ({
-            productId: l.productId, batchNo: l.batchNo, expiryDate: l.expiryDate || undefined, qty: Number(l.qty),
+            productId: l.productId, batchId: l.batchId, batchNo: l.batchNo, expiryDate: l.expiryDate || undefined, qty: Number(l.qty),
             unitCost: l.unitCost ? toPiastres(l.unitCost) : undefined, salePrice: l.salePrice ? toPiastres(l.salePrice) : undefined,
           })),
         },
@@ -91,7 +112,8 @@ function StockInForm({ base, onDone, onCancel }: { base: string; onDone: () => v
   }
 
   return (
-    <Card title={t("newStockIn")}>
+    <Card title={fix ? `${t("correctDoc")} ${fix.receipt.number}` : t("newStockIn")}>
+      {fix && <p className="muted small">{t("correctStockHint")}</p>}
       <div className="entity-form">
         <label><span>{t("date")}</span><DateInput value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
         <StorePicker stores={stores.data} kinds={["main", "branch"]} value={storeId} onChange={setStoreId} label={t("intoStore")} />
@@ -110,7 +132,7 @@ function StockInForm({ base, onDone, onCancel }: { base: string; onDone: () => v
           <div className="gl-row" key={l.key}>
             <select value={l.productId} onChange={(e) => set(l.key, { productId: e.target.value })}>
               <option value="">{t("choose")}</option>
-              {products.data?.filter((p) => p.active).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              {products.data?.filter((p) => p.active || p.id === l.productId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
             <input value={l.batchNo} onChange={(e) => set(l.key, { batchNo: e.target.value })} dir="ltr" />
             <DateInput value={l.expiryDate} onChange={(e) => set(l.key, { expiryDate: e.target.value })} />
@@ -123,11 +145,12 @@ function StockInForm({ base, onDone, onCancel }: { base: string; onDone: () => v
       </div>
       <button type="button" className="link add-line" onClick={() => setLines((ls) => [...ls, blank()])}>{t("addLine")}</button>
       <label className="notes">{t("notes")}<input value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
+      {fix && <label className="notes">{t("correctReason")}<input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} /></label>}
       {problems.length > 0 && <ul className="problems">{problemText(problems).map((p) => <li key={p}>{p}</li>)}</ul>}
       <div className="entry-actions">
         <span className="muted">{t("value")}: <b className="num">{egp(value)}</b> {t("egp")}</span>
         <button type="button" onClick={onCancel}>{t("cancel")}</button>
-        <button className="primary" disabled={busy} onClick={submit}>{busy ? t("posting") : t("receiveStock")}</button>
+        <button className="primary" disabled={busy || (!!fix && !reason.trim())} onClick={submit}>{busy ? t("posting") : fix ? t("saveCorrection") : t("receiveStock")}</button>
       </div>
     </Card>
   );

@@ -29,7 +29,7 @@ async function loadCustomer(c: Context<AppEnv>, customerId: unknown, date: strin
   if (typeof customerId !== "string") return null;
   const scope = customerScope(c);
   return c.env.DB.prepare(
-    `SELECT cu.id, cu.name, cu.code, cu.brick_id, cu.active, vb.balance,
+    `SELECT cu.id, cu.name, cu.code, cu.address, cu.phone, (SELECT code FROM bricks WHERE id = cu.brick_id) AS area, cu.brick_id, cu.active, vb.balance,
             COALESCE(cu.credit_limit, co.default_credit_limit) AS credit_limit,
             COALESCE(cu.terms_days, co.default_terms_days) AS terms_days,
             co.near_limit_bp, co.default_vat_bp, co.expiry_critical_days,
@@ -41,7 +41,7 @@ async function loadCustomer(c: Context<AppEnv>, customerId: unknown, date: strin
   )
     .bind(date, date, c.get("companyId"), customerId, ...scope.params)
     .first<{
-      id: string; name: string; code: string; brick_id: string; active: number; balance: number; credit_limit: number;
+      id: string; name: string; code: string; address: string | null; phone: string | null; area: string | null; brick_id: string; active: number; balance: number; credit_limit: number;
       terms_days: number; near_limit_bp: number; default_vat_bp: number; expiry_critical_days: number; rep_id: string | null;
     }>();
 }
@@ -115,7 +115,7 @@ posting.get("/entry/customers/:id", async (c) => {
   const open = await openInvoices(c.env.DB, c.get("companyId"), cu.id, cu.balance);
   const rep = cu.rep_id ? await c.env.DB.prepare("SELECT name FROM reps WHERE id = ?").bind(cu.rep_id).first<{ name: string }>() : null;
   return c.json({
-    id: cu.id, name: cu.name, code: cu.code, balance: cu.balance, creditLimit: cu.credit_limit, termsDays: cu.terms_days,
+    id: cu.id, name: cu.name, code: cu.code, address: cu.address, phone: cu.phone, area: cu.area, balance: cu.balance, creditLimit: cu.credit_limit, termsDays: cu.terms_days,
     rep: rep?.name ?? null, openInvoices: open,
   });
 });

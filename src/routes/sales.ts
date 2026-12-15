@@ -136,8 +136,8 @@ sales.get("/receipts", async (c) => {
   const q = (c.req.query("q") ?? "").trim();
   const { results } = await c.env.DB.prepare(
     `SELECT r.id, r.number, r.date, r.method, r.amount, r.reference, r.notes, r.cheque_status AS chequeStatus,
-            cu.id AS customerId, cu.name AS customer, rp.name AS rep
-       FROM receipts r JOIN customers cu ON cu.id = r.customer_id LEFT JOIN reps rp ON rp.id = r.rep_id
+            cu.id AS customerId, cu.name AS customer, b.code AS area, rp.name AS rep
+       FROM receipts r JOIN customers cu ON cu.id = r.customer_id LEFT JOIN bricks b ON b.id = cu.brick_id LEFT JOIN reps rp ON rp.id = r.rep_id
       WHERE r.company_id = ? AND r.status = 'posted' AND r.date BETWEEN ? AND ? AND ${scope.sql}
         AND (? = '' OR cu.name LIKE ? OR r.number = ?)
       ORDER BY r.date DESC, r.number DESC LIMIT ${LIMIT}`,

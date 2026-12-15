@@ -116,6 +116,17 @@ reports.get("/dashboard", async (c) => {
     .bind(co, from, to, ...scope.params)
     .all();
 
+  // Collections by the same areas, so the two cards can be read side by side.
+  const collectedByArea = await db
+    .prepare(
+      `SELECT COALESCE(b.code, '') AS name, SUM(r.amount) AS collected FROM receipts r
+         JOIN customers cu ON cu.id = r.customer_id LEFT JOIN bricks b ON b.id = cu.brick_id
+        WHERE r.company_id = ?1 AND r.status = 'posted' AND r.date BETWEEN ?2 AND ?3 AND ${docScope("r")}
+        GROUP BY cu.brick_id ORDER BY collected DESC`,
+    )
+    .bind(co, from, to, ...scope.params)
+    .all();
+
   const aging = await loadAging(db, co, to, scope);
   const ar = aging.reduce((s, a) => s + a.balance, 0);
   const over90 = aging.reduce((s, a) => s + a.b90, 0);
@@ -162,7 +173,7 @@ reports.get("/dashboard", async (c) => {
       grossProfit: cost ? gp : null, grossMargin: cost && sales ? gp / sales : null,
       ar, over90, stockValue: cost ? k?.stock_value ?? 0 : null, activeCustomers: active?.n ?? 0,
     },
-    monthly: monthly.results, byProduct: byProduct.results, byArea: byArea.results, topDebtors,
+    monthly: monthly.results, byProduct: byProduct.results, byArea: byArea.results, collectedByArea: collectedByArea.results, topDebtors,
     alerts: { expiring: expiring.results, lowStock: lowStock.results, expiryCriticalDays: settings?.expiry_critical_days ?? 90 },
   });
 });

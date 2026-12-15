@@ -5,7 +5,7 @@ import { useI18n, useProblems } from "../i18n";
 import { useApi } from "../session";
 
 export type EntryCustomer = {
-  id: string; name: string; code: string; balance: number; creditLimit: number; termsDays: number; rep: string | null;
+  id: string; name: string; code: string; address: string | null; phone: string | null; area: string | null; balance: number; creditLimit: number; termsDays: number; rep: string | null;
   openInvoices: { id: string; number: string; date: string; dueDate: string; total: number; open: number }[];
 };
 
@@ -14,13 +14,18 @@ export function CustomerPicker({ base, value, onChange }: { base: string; value:
   const { t } = useI18n();
   const [q, setQ] = useState("");
   const dq = useDeferredValue(q.trim());
-  const list = useApi<{ id: string; code: string; name: string; balance: number; brick: string }[]>(dq.length >= 1 && !value ? `${base}/customers${qs({ q: dq })}` : null);
+  const list = useApi<{ id: string; code: string; name: string; balance: number; brick: string; address: string | null }[]>(dq.length >= 1 && !value ? `${base}/customers${qs({ q: dq })}` : null);
 
   if (value)
     return (
       <div className="picked">
         <div>
           <b>{value.name}</b> <span className="muted">({value.code})</span>
+          <div className="picked-address">
+            {t("address")}: {value.address?.trim() ? <b>{value.address}</b> : <b className="warn-text">{t("noAddress")}</b>}
+            {value.area && <> · {t("brick")}: {value.area}</>}
+            {value.phone && <> · {t("phone")}: <span dir="ltr">{value.phone}</span></>}
+          </div>
           <div className="muted small">
             {t("balance")}: <span className="num">{egp(value.balance)}</span> · {t("creditLimit")}: <span className="num">{egp(value.creditLimit, false)}</span> · {t("rep")}: {value.rep ?? t("unassigned")}
           </div>
@@ -44,7 +49,7 @@ export function CustomerPicker({ base, value, onChange }: { base: string; value:
         <ul className="picker-list">
           {list.data.slice(0, 12).map((c) => (
             <li key={c.id} onClick={() => pick(c.id)}>
-              <span>{c.name} <span className="muted">· {c.code} · {c.brick}</span></span>
+              <span>{c.name} <span className="muted">· {c.code} · {c.brick}{c.address ? ` · ${c.address}` : ""}</span></span>
               <span className="num muted">{egp(c.balance)}</span>
             </li>
           ))}

@@ -743,3 +743,13 @@ td.pick-col input:disabled { cursor: not-allowed; opacity: .35; }
   .plan-days { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .plan-day:has(.plan-item) { grid-column: 1 / -1; }
 }
+
+/* one item per line inside a table cell; customer address on entry forms */
+.item-lines { list-style: none; margin: 0; padding: 0; min-width: 230px; }
+.item-lines li { display: flex; justify-content: space-between; gap: 16px; padding: 3px 0; }
+.item-lines li + li { border-top: 1px solid var(--line); }
+.item-lines li > span { white-space: normal; }
+.item-lines li > b { white-space: nowrap; }
+.picked-address { margin: 4px 0; font-size: 14px; }
+.warn-text { color: var(--bad); }
+@media (max-width: 760px) { .item-lines { width: 100%; min-width: 0; } }
