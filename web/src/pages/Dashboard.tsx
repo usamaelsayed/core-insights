@@ -9,7 +9,7 @@ import { useApi } from "../session";
 
 type Dash = {
   reps: { id: string; name: string }[];
-  kpis: { sales: number; listValue: number; discountRate: number | null; collected: number; collectionRate: number | null; grossProfit: number | null; grossMargin: number | null; ar: number; over90: number; stockValue: number | null; activeCustomers: number };
+  kpis: { sales: number; listValue: number; discountRate: number | null; collected: number; collectionRate: number | null; grossProfit: number | null; grossMargin: number | null; ar: number; over90: number; stockValue: number | null; tradeOff: { value: number; listValue: number; discountRate: number } | null; activeCustomers: number };
   monthly: { m: string; sales: number; collected: number }[];
   byProduct: { name: string; units: number; sales: number }[];
   byArea: { name: string; sales: number }[];
@@ -55,6 +55,7 @@ export function Dashboard() {
                 {k.grossProfit != null && <Kpi label={t("grossProfit")} value={egp(k.grossProfit, false)} sub={`${t("grossMargin")}: ${pct(k.grossMargin)}`} />}
                 <Kpi label={t("arTotal")} value={egp(k.ar, false)} sub={`${t("over90")}: ${egp(k.over90, false)}`} tone={k.over90 > 0 ? "bad" : undefined} />
                 {k.stockValue != null && <Kpi label={t("stockValue")} value={egp(k.stockValue, false)} sub={t("egp")} />}
+                {k.tradeOff && <Kpi label={t("tradeOff")} value={egp(k.tradeOff.value, false)} sub={`${t("tradeOffSub")} ${pct(k.tradeOff.discountRate)}`} />}
                 <Kpi label={t("activeCustomers")} value={n(k.activeCustomers)} />
               </div>
 

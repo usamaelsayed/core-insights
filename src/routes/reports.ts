@@ -80,6 +80,22 @@ reports.get("/dashboard", async (c) => {
   const sales = (k?.invoiced ?? 0) - (k?.returned ?? 0);
   const gp = (k?.gp_sales ?? 0) - (k?.gp_returns ?? 0);
 
+  // "Trade off": what the stock on hand should sell for, at list price less the company's average
+  // discount in the period (all time if the period has no sales). Like the stock itself, it ignores the rep filter.
+  const trade = cost
+    ? await db
+        .prepare(
+          `SELECT (SELECT COALESCE(SUM(on_hand * sale_price),0) FROM v_batch_stock WHERE company_id = ?1) AS stock_list,
+                  SUM(CASE WHEN i.date BETWEEN ?2 AND ?3 THEN l.qty * l.unit_price END) AS list, SUM(CASE WHEN i.date BETWEEN ?2 AND ?3 THEN l.net_amount END) AS net,
+                  SUM(l.qty * l.unit_price) AS list_all, SUM(l.net_amount) AS net_all
+             FROM sales_invoice_lines l JOIN sales_invoices i ON i.id = l.invoice_id
+            WHERE i.company_id = ?1 AND i.status = 'posted'`,
+        )
+        .bind(co, from, to)
+        .first<{ stock_list: number; list: number | null; net: number | null; list_all: number | null; net_all: number | null }>()
+    : null;
+  const tradeRate = trade?.list ? 1 - (trade.net ?? 0) / trade.list : trade?.list_all ? 1 - (trade.net_all ?? 0) / trade.list_all : 0;
+
   // Monthly sales vs collections for the chart.
   const monthly = await db
     .prepare(
@@ -171,7 +187,8 @@ reports.get("/dashboard", async (c) => {
       listValue: k?.list_value ?? 0, discountRate: k?.list_value ? 1 - (k.line_net ?? 0) / k.list_value : null,
       collectionRate: sales ? (k?.collected ?? 0) / sales : null,
       grossProfit: cost ? gp : null, grossMargin: cost && sales ? gp / sales : null,
-      ar, over90, stockValue: cost ? k?.stock_value ?? 0 : null, activeCustomers: active?.n ?? 0,
+      ar, over90, stockValue: cost ? k?.stock_value ?? 0 : null,
+      tradeOff: trade ? { value: Math.round(trade.stock_list * (1 - tradeRate)), listValue: trade.stock_list, discountRate: tradeRate } : null, activeCustomers: active?.n ?? 0,
     },
     monthly: monthly.results, byProduct: byProduct.results, byArea: byArea.results, collectedByArea: collectedByArea.results, topDebtors,
     alerts: { expiring: expiring.results, lowStock: lowStock.results, expiryCriticalDays: settings?.expiry_critical_days ?? 90 },

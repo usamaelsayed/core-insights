@@ -48,6 +48,8 @@ const dict = {
   grossMargin: ["هامش الربح", "Gross margin"],
   arTotal: ["إجمالي المديونية", "Total receivables"],
   over90: ["أكثر من ٩٠ يوم", "Over 90 days"],
+  tradeOff: ["Trade off (المخزون بسعر البيع)", "Trade off (stock at selling price)"],
+  tradeOffSub: ["سعر الجمهور بعد خصم", "List price less"],
   stockValue: ["قيمة المخزون (بالتكلفة)", "Stock value (at cost)"],
   activeCustomers: ["عملاء نشطون", "Active customers"],
   salesVsCollections: ["المبيعات مقابل التحصيل شهرياً", "Monthly sales vs collections"],
