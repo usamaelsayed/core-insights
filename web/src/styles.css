@@ -798,6 +798,7 @@ td.pick-col input:disabled { cursor: not-allowed; opacity: .35; }
   .dash-nav .chip.cur { background: var(--brand); border-color: var(--brand); color: #fff; }
 }
 .position { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 16px; }
+.position:has(> :nth-child(4)) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
 .sumlist { list-style: none; margin: 0; padding: 0; }
 .sumlist li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .sumlist li.sum { font-weight: 700; font-size: 16px; border-bottom: 0; border-top: 2px solid var(--line); margin-top: -1px; }

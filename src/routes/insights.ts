@@ -297,8 +297,16 @@ insights.get("/insights", async (c) => {
               + (SELECT COALESCE(SUM(amount),0) FROM supplier_bills WHERE company_id = ?1 AND status = 'posted')
               - (SELECT COALESCE(SUM(amount),0) FROM supplier_payments WHERE company_id = ?1 AND status = 'posted') AS payables,
                 (SELECT COALESCE(SUM(e.amount),0) FROM cash_entries e JOIN cash_categories k ON k.id = e.category_id
-                  WHERE e.company_id = ?1 AND e.status = 'posted' AND k.flow = 'in' AND k.pnl_treatment = 'not_in_pnl') AS funding`,
-      ).bind(co).first<{ cash: number; cheques: number; receivables: number; stock: number; payables: number; funding: number }>()
+                  WHERE e.company_id = ?1 AND e.status = 'posted' AND k.flow = 'in' AND k.pnl_treatment = 'not_in_pnl') AS funding,
+                -- Everything put into the company: what it started with, plus partners' money less what they took back.
+                (SELECT opening FROM co)
+              + (SELECT COALESCE(SUM(CASE WHEN k.flow = 'in' THEN e.amount ELSE -e.amount END),0) FROM cash_entries e JOIN cash_categories k ON k.id = e.category_id
+                  WHERE e.company_id = ?1 AND e.status = 'posted' AND k.pnl_treatment = 'not_in_pnl' AND e.date >= (SELECT start FROM co))
+              + (SELECT COALESCE(SUM(opening_balance),0) FROM customers WHERE company_id = ?1)
+              - (SELECT COALESCE(SUM(opening_balance),0) FROM suppliers WHERE company_id = ?1)
+              + (SELECT COALESCE(SUM(m.qty * b.unit_cost),0) FROM stock_movements m JOIN batches b ON b.id = m.batch_id
+                  WHERE m.company_id = ?1 AND m.source_type = 'goods_receipt' AND m.date <= (SELECT start FROM co)) AS invested`,
+      ).bind(co).first<{ cash: number; cheques: number; receivables: number; stock: number; payables: number; funding: number; invested: number }>()
     : null;
   // Sales needed each month for gross profit to cover expenses; a short period says too little.
   const months = (daysBetween(from, to) + 1) / (365 / 12);
@@ -343,7 +351,7 @@ insights.get("/insights", async (c) => {
     from, to, trendFrom: hasBefore ? nowFrom : null, prevFrom, prevTo, quarter: q, decisions, position, pulse,
     totals: {
       sales, collected, invoices: inv.length, avgInvoice: inv.length ? total(inv, (d) => d.amount) / inv.length : null, returned,
-      returnRate: sales + returned ? returned / (sales + returned) : null, newCustomers: [...hist.values()].filter((h) => inPeriod(h.first)).length,
+      grossProfit: finance ? profitOf(L) : null, returnRate: sales + returned ? returned / (sales + returned) : null, newCustomers: [...hist.values()].filter((h) => inPeriod(h.first)).length,
       dso, expenses: finance ? expensesTotal : null, net, netMargin: finance && sales ? net! / sales : null,
     },
     monthly, products: byProduct, batches, areas, matrix, debt, groups,

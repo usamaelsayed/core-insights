@@ -29,9 +29,9 @@ type Person = {
 export type InsightsData = {
   trendFrom: string | null; prevFrom: string; prevTo: string; to: string; quarter: string;
   decisions: { kind: string; tone: Tone; count?: number; amount?: number | null; rate?: number; names?: string[]; to: string }[];
-  position: { cash: number; cheques: number; receivables: number; stock: number; payables: number; funding: number; total: number; slowStock: number; newStock: number; monthlyExpenses: number | null; monthlySales: number | null; breakEven: number | null } | null;
+  position: { cash: number; cheques: number; receivables: number; stock: number; payables: number; funding: number; invested: number; total: number; slowStock: number; newStock: number; monthlyExpenses: number | null; monthlySales: number | null; breakEven: number | null } | null;
   pulse: { now: Pulse; before: Pulse };
-  totals: { invoices: number; avgInvoice: number | null; returned: number; returnRate: number | null; newCustomers: number; dso: number | null; expenses: number | null; net: number | null; netMargin: number | null };
+  totals: { invoices: number; avgInvoice: number | null; returned: number; returnRate: number | null; grossProfit: number | null; newCustomers: number; dso: number | null; expenses: number | null; net: number | null; netMargin: number | null };
   monthly: Month[]; products: Product[]; areas: Area[]; people: Person[];
   batches: { product: string; batch: string; expiry: string; days: number; onHand: number; left: number; tooNew: boolean; value: number | null; atRisk: number | null }[];
   matrix: { products: { id: string; name: string }[]; cells: { area: string; values: number[] }[] };
@@ -73,7 +73,7 @@ const counted = (k: string, v: number, lang: string) => {
 };
 const NOUN: Record<string, string> = { oldDebt: "customer", stopped: "customer", late: "customer", runningOut: "product", expiryRisk: "batch", noTarget: "rep" };
 
-export function Decisions({ x }: { x: InsightsData }) {
+export function Decisions({ x, worth }: { x: InsightsData; worth: number | null }) {
   const { t, lang } = useI18n();
   const nav = useNavigate();
   const [all, setAll] = useState(false);
@@ -82,7 +82,17 @@ export function Decisions({ x }: { x: InsightsData }) {
     .replace("{amt}", d.amount != null ? egp(Math.abs(d.amount), false) : "—")
     .replace("{rate}", d.rate != null ? `${Math.round(Math.abs(d.rate) * 100)}%` : "")
     .replace("{names}", (d.names ?? []).join(lang === "ar" ? "، " : ", "));
-  const rows = all ? x.decisions : x.decisions.slice(0, 8);
+  // Expenses above gross profit: say so plainly, then set it against the profit still inside the stock.
+  const inStock = x.position && worth != null ? worth - x.position.stock : null;
+  const isLoss = (d: InsightsData["decisions"][number]) => d.kind === "loss";
+  const covered = (d: InsightsData["decisions"][number]) => inStock != null && inStock >= Math.abs(d.amount ?? 0);
+  const order = { bad: 0, warn: 1, info: 2 };
+  const list = x.decisions.map((d) => (isLoss(d) && covered(d) ? { ...d, tone: "warn" as const } : d)).sort((a, b) => order[a.tone] - order[b.tone]);
+  const lossText = (d: InsightsData["decisions"][number]) => [
+    t("in_d_loss_do").replace("{gross}", egp(x.totals.grossProfit, false)).replace("{exp}", egp(x.totals.expenses, false)),
+    inStock != null && inStock > 0 ? t(covered(d) ? "in_d_loss_covered" : "in_d_loss_partly").replace("{hid}", egp(inStock, false)) : "",
+  ].join(" ");
+  const rows = all ? list : list.slice(0, 8);
   return (
     <Card title={`${t("in_decisions")} (${x.decisions.length})`}>
       {!x.decisions.length && <div className="state">{t("in_allGood")}</div>}
@@ -92,7 +102,7 @@ export function Decisions({ x }: { x: InsightsData }) {
             <span className={`badge ${d.tone === "info" ? "" : d.tone}`}>{t(`in_tone_${d.tone}` as Key)}</span>
             <div>
               <b>{fill(`in_d_${d.kind}`, d)}</b>
-              <p>{fill(d.kind === "expiryRisk" && d.amount == null ? "in_d_expiryRisk_noCost" : `in_d_${d.kind}_do`, d)}</p>
+              <p>{isLoss(d) ? lossText(d) : fill(d.kind === "expiryRisk" && d.amount == null ? "in_d_expiryRisk_noCost" : `in_d_${d.kind}_do`, d)}</p>
             </div>
           </li>
         ))}
@@ -125,6 +135,7 @@ function Position({ x, worth }: { x: InsightsData; worth: number | null }) {
   const line = (label: string, v: number, cls = "") => (
     <li className={cls}><span>{label}</span><span className="num">{egp(v, false)}</span></li>
   );
+  const back = worth != null ? p.total + worth - p.stock - p.invested : null;
   const gap = p.breakEven != null && p.monthlySales != null ? p.breakEven - p.monthlySales : null;
   return (
     <div className="position">
@@ -136,7 +147,6 @@ function Position({ x, worth }: { x: InsightsData; worth: number | null }) {
           {line(t("in_pos_stock"), p.stock)}
           {p.payables !== 0 && line(t("in_pos_pay"), -p.payables)}
           {line(t("in_pos_total"), p.total, "sum")}
-          {p.funding > 0 && line(t("in_pos_funding"), p.funding, "muted")}
         </ul>
         <p className="muted small">{t("in_pos_nowHint")}</p>
       </Card>
@@ -150,6 +160,18 @@ function Position({ x, worth }: { x: InsightsData; worth: number | null }) {
             {p.slowStock > 0 && line(t("in_pos_slow"), p.slowStock, "warn-text")}
           </ul>
           <p className="muted small">{t("in_pos_hiddenHint")}</p>
+        </Card>
+      )}
+      {worth != null && p.invested > 0 && (
+        <Card title={t("in_pos_capital")}>
+          <ul className="sumlist">
+            {line(t("in_pos_invested"), p.invested)}
+            {line(t("in_pos_total_now"), p.total)}
+            {line(t("in_pos_profit_plus"), worth - p.stock)}
+            {line(t("in_pos_ifSold"), p.total + worth - p.stock, "strong")}
+            {line(t(back! < 0 ? "in_pos_left" : "in_pos_above"), Math.abs(back!), `sum ${back! < 0 ? "bad-text" : "good-text"}`)}
+          </ul>
+          <p className="muted small">{t("in_pos_capitalHint")}</p>
         </Card>
       )}
       <Card title={t("in_pos_even")}>
@@ -469,7 +491,7 @@ export function Insights({ x, charts, critical, worth }: {
         ? <>{t("in_trendNote")} <span className="num">{x.trendFrom} → {x.to}</span> {t("in_against")} <span className="num">{x.prevFrom} → {x.prevTo}</span></>
         : t("in_noTrend")}</p>
 
-      <Section id="decisions" cur={cur}><Decisions x={x} /></Section>
+      <Section id="decisions" cur={cur}><Decisions x={x} worth={worth} /></Section>
       {x.position && <Section id="position" cur={cur}><Position x={x} worth={worth} /></Section>}
       <Section id="time" cur={cur}><PulseCard x={x} />{charts.monthly}<MonthTable x={x} /></Section>
       <Section id="products" cur={cur}><ProductTable x={x} /><div className="grid2">{charts.byProduct}<Matrix x={x} /></div></Section>
