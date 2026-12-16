@@ -11,7 +11,7 @@ type Tone = "bad" | "warn" | "info";
 type Pulse = { from: string; to: string; sales: number; collected: number; invoices: number; customers: number; avgInvoice: number; profit: number | null; newCustomers: number };
 type Product = {
   id: string; name: string; units: number; sales: number; share: number; trend: number | null; avgPrice: number | null; discount: number | null;
-  profit: number | null; margin: number | null; customers: number; onHand: number; perMonth: number; cover: number | null; reorderLevel: number; value: number | null; runsOut: string | null;
+  profit: number | null; margin: number | null; customers: number; onHand: number; perMonth: number; isNew: boolean; stockDays: number; cover: number | null; reorderLevel: number; value: number | null; runsOut: string | null;
 };
 type Area = {
   id: string; area: string; rep: string | null; sales: number; share: number; trend: number | null; collected: number; collectionRate: number | null; balance: number; over90: number;
@@ -29,11 +29,11 @@ type Person = {
 export type InsightsData = {
   trendFrom: string | null; prevFrom: string; prevTo: string; to: string; quarter: string;
   decisions: { kind: string; tone: Tone; count?: number; amount?: number | null; rate?: number; names?: string[]; to: string }[];
-  position: { cash: number; cheques: number; receivables: number; stock: number; payables: number; funding: number; total: number; slowStock: number; monthlyExpenses: number | null; monthlySales: number | null; breakEven: number | null } | null;
+  position: { cash: number; cheques: number; receivables: number; stock: number; payables: number; funding: number; total: number; slowStock: number; newStock: number; monthlyExpenses: number | null; monthlySales: number | null; breakEven: number | null } | null;
   pulse: { now: Pulse; before: Pulse };
   totals: { invoices: number; avgInvoice: number | null; returned: number; returnRate: number | null; newCustomers: number; dso: number | null; expenses: number | null; net: number | null; netMargin: number | null };
   monthly: Month[]; products: Product[]; areas: Area[]; people: Person[];
-  batches: { product: string; batch: string; expiry: string; days: number; onHand: number; left: number; value: number | null; atRisk: number | null }[];
+  batches: { product: string; batch: string; expiry: string; days: number; onHand: number; left: number; tooNew: boolean; value: number | null; atRisk: number | null }[];
   matrix: { products: { id: string; name: string }[]; cells: { area: string; values: number[] }[] };
   debt: { balance: number; b0_30: number; b31_60: number; b61_90: number; b90: number; overdue: number };
   groups: { state: string; count: number; sales: number }[];
@@ -146,6 +146,7 @@ function Position({ x, worth }: { x: InsightsData; worth: number | null }) {
             {line(t("in_pos_worth"), worth)}
             {line(t("in_pos_costLine"), -p.stock)}
             {line(t("in_pos_profit"), worth - p.stock, "sum")}
+            {p.newStock > 0 && line(t("in_pos_new"), p.newStock)}
             {p.slowStock > 0 && line(t("in_pos_slow"), p.slowStock, "warn-text")}
           </ul>
           <p className="muted small">{t("in_pos_hiddenHint")}</p>
@@ -368,7 +369,7 @@ function Stock({ x, critical }: { x: InsightsData; critical: number }) {
   const { t } = useI18n();
   const cost = x.products.some((p) => p.value != null);
   const state = (p: Product) =>
-    p.onHand <= 0 ? ["bad", "in_s_out"] : p.perMonth <= 0 ? ["warn", "in_s_still"] : p.cover! < 1.5 ? ["bad", "in_s_order"] : p.cover! > 12 ? ["warn", "in_s_slow"] : ["good", "in_s_ok"];
+    p.onHand <= 0 ? ["bad", "in_s_out"] : p.isNew && !(p.perMonth > 0 && p.cover! < 1.5) ? ["", "in_s_new"] : p.perMonth <= 0 ? ["warn", "in_s_still"] : p.cover! < 1.5 ? ["bad", "in_s_order"] : p.cover! > 12 ? ["warn", "in_s_slow"] : ["good", "in_s_ok"];
   return (
     <>
       <Card title={t("in_stock")}>
@@ -377,7 +378,8 @@ function Stock({ x, critical }: { x: InsightsData; critical: number }) {
           { key: "name", label: t("product"), className: "strong" },
           { key: "onHand", label: t("onHand"), num: true, render: (r) => n(r.onHand) },
           { key: "perMonth", label: t("in_perMonth"), num: true, render: (r) => n(Math.round(r.perMonth)) },
-          { key: "cover", label: t("monthsCover"), num: true, render: (r) => (r.cover == null ? "—" : n(r.cover)) },
+          { key: "stockDays", label: t("in_stockDays"), num: true },
+          { key: "cover", label: t("monthsCover"), num: true, render: (r) => (r.cover == null ? "—" : r.isNew ? <span className="muted">~{n(r.cover)}</span> : n(r.cover)) },
           { key: "runsOut", label: t("in_runsOut"), render: (r) => date(r.runsOut) },
           { key: "state", label: t("in_state"), value: (r) => r.cover ?? 999, render: (r) => { const [c, k] = state(r); return <span className={`badge ${c}`}>{t(k as Key)}</span>; } },
           ...(cost ? [{ key: "value", label: t("in_stockCost"), num: true, render: (r: Product) => egp(r.value, false), total: (a: Product[]) => egp(sum(a, (r) => r.value), false) }] : []),
@@ -391,7 +393,7 @@ function Stock({ x, critical }: { x: InsightsData; critical: number }) {
           { key: "expiry", label: t("expiry"), render: (r) => <span className={r.days <= critical ? "bad-text" : ""}>{date(r.expiry)}</span> },
           { key: "days", label: t("in_daysLeft"), num: true, render: (r) => n(r.days) },
           { key: "onHand", label: t("onHand"), num: true, render: (r) => n(r.onHand) },
-          { key: "left", label: t("in_left"), num: true, render: (r) => (r.left ? <strong className="bad-text">{n(r.left)}</strong> : "0") },
+          { key: "left", label: t("in_left"), num: true, render: (r) => r.tooNew ? <span className="muted">{t("in_s_new")}</span> : (r.left ? <strong className="bad-text">{n(r.left)}</strong> : "0") },
           ...(cost ? [{ key: "atRisk", label: t("in_atRisk"), num: true, render: (r: InsightsData["batches"][number]) => (r.atRisk ? <span className="bad-text">{egp(r.atRisk, false)}</span> : "0"), total: (a: InsightsData["batches"]) => egp(sum(a, (r) => r.atRisk), false) }] : []),
         ]} />
       </Card>

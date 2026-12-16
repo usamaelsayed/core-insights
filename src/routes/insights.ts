@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { loadAging } from "../lib/aging";
+import { loadPace } from "../lib/pace";
 import { canSeeCost, employeeScope } from "../lib/scope";
 import type { AppEnv } from "../types";
 import { dashScope } from "./reports";
@@ -35,7 +36,7 @@ insights.get("/insights", async (c) => {
   const nowFrom = addDays(to, 1 - TREND), prevFrom = addDays(to, 1 - 2 * TREND), prevTo = addDays(nowFrom, -1);
   const start = from < prevFrom ? from : prevFrom;
 
-  const [docsQ, linesQ, histQ, stockQ, soldQ, prodQ, monthCostQ, catQ, repQ, areaQ, fieldQ, compQ] = await db.batch([
+  const [docsQ, linesQ, histQ, stockQ, prodQ, monthCostQ, catQ, repQ, areaQ, fieldQ, compQ] = await db.batch([
     db.prepare(
       `SELECT i.id, 'inv' AS kind, i.date, i.customer_id AS customer, i.total AS amount FROM sales_invoices i JOIN customers cu ON cu.id = i.customer_id
         WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND ${docScope("i")}
@@ -59,11 +60,6 @@ insights.get("/insights", async (c) => {
         WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date <= ?2 AND ${docScope("i")} GROUP BY i.customer_id`,
     ).bind(co, to),
     db.prepare("SELECT product_id AS product, batch_no AS batch, expiry_date AS expiry, on_hand AS onHand, stock_value AS value FROM v_batch_stock WHERE company_id = ? AND on_hand > 0 ORDER BY expiry_date").bind(co),
-    // Stock serves the whole company, so its selling speed ignores the rep filter (same as the stock page).
-    db.prepare(
-      `SELECT l.product_id AS product, SUM(l.qty) AS qty FROM sales_invoice_lines l JOIN sales_invoices i ON i.id = l.invoice_id
-        WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 GROUP BY l.product_id`,
-    ).bind(co, addDays(to, -90), to),
     db.prepare("SELECT p.id, p.name, p.active, COALESCE(p.reorder_level, co.default_reorder_level) AS reorderLevel FROM products p JOIN companies co ON co.id = p.company_id WHERE p.company_id = ?").bind(co),
     // Costs that never pass through an invoice line: stock written off, samples, and returned goods not put back.
     db.prepare(
@@ -170,7 +166,8 @@ insights.get("/insights", async (c) => {
 
   // ── Products, with what is left of them ──
   const stock = stockQ.results as { product: string; batch: string; expiry: string; onHand: number; value: number }[];
-  const sold90 = new Map((soldQ.results as { product: string; qty: number }[]).map((x) => [x.product, x.qty]));
+  // Stock serves the whole company, so its selling speed ignores the rep filter (same as the stock page).
+  const speed = await loadPace(db, co, to);
   const byProduct = products.map((p) => {
     const ls = L.filter((l) => l.product === p.id);
     const inv = ls.filter((l) => l.kind === "inv");
@@ -180,7 +177,8 @@ insights.get("/insights", async (c) => {
     const all = lines.filter((l) => l.product === p.id);
     const span = (f: (d: string) => boolean) => total(all, (l) => (f(l.date) ? sign(l.kind) * l.net : 0));
     const onHand = total(stock, (s) => (s.product === p.id ? s.onHand : 0));
-    const perMonth = (sold90.get(p.id) ?? 0) / 3;
+    const sp = speed.get(p.id);
+    const perMonth = sp?.perMonth ?? 0;
     const cover = perMonth > 0 ? onHand / perMonth : null;
     return {
       id: p.id, name: p.name, active: p.active, units: total(ls, (l) => sign(l.kind) * l.qty), sales: value, share: sales ? value / sales : 0,
@@ -188,21 +186,25 @@ insights.get("/insights", async (c) => {
       avgPrice: unitsInv ? netInv / unitsInv : null, discount: list ? 1 - netInv / list : null,
       profit: cost ? profit : null, margin: cost && value > 0 ? profit / value : null,
       customers: new Set(inv.map((l) => l.customer)).size,
-      onHand, perMonth, cover, reorderLevel: p.reorderLevel, value: cost ? total(stock, (s) => (s.product === p.id ? s.value : 0)) : null,
-      runsOut: cover != null && onHand > 0 ? addDays(to, Math.round(cover * 30)) : null,
+      onHand, perMonth, isNew: sp?.isNew ?? false, since: sp?.since ?? null, stockDays: sp?.days ?? 0, cover, reorderLevel: p.reorderLevel, value: cost ? total(stock, (s) => (s.product === p.id ? s.value : 0)) : null,
+      runsOut: cover != null && onHand > 0 && !sp?.isNew ? addDays(to, Math.round(cover * 30)) : null,
     };
   }).filter((p) => p.active || p.sales || p.onHand).sort((a, b) => b.sales - a.sales);
 
   // ── Batches: at today's selling speed, what will still be on the shelf when it expires? Oldest goes first. ──
   const used = new Map<string, number>();
   const batches = stock.map((s) => {
-    const perDay = (sold90.get(s.product) ?? 0) / 90;
+    const sp = speed.get(s.product);
+    const perDay = (sp?.perMonth ?? 0) / 30;
     const days = daysBetween(to, s.expiry);
     const already = used.get(s.product) ?? 0;
     const canSell = Math.max(0, Math.min(s.onHand, perDay * Math.max(0, days) - already));
     used.set(s.product, already + canSell);
-    const left = Math.round(s.onHand - canSell);
+    // Too new to project: its speed says nothing yet about the years ahead.
+    const tooNew = sp?.isNew ?? false;
+    const left = tooNew ? 0 : Math.round(s.onHand - canSell);
     return {
+      tooNew,
       product: products.find((p) => p.id === s.product)?.name ?? "", batch: s.batch, expiry: s.expiry, days, onHand: s.onHand,
       left, value: cost ? s.value : null, atRisk: cost ? Math.round((s.value * left) / s.onHand) : null,
     };
@@ -303,7 +305,8 @@ insights.get("/insights", async (c) => {
   const grossMargin = sales > 0 ? profitOf(L) / sales : 0;
   const position = pos && {
     ...pos, total: pos.cash + pos.cheques + pos.receivables + pos.stock - pos.payables,
-    slowStock: total(byProduct.filter((p) => p.onHand > 0 && (p.cover == null || p.cover > 12)), (p) => p.value ?? 0),
+    slowStock: total(byProduct.filter((p) => p.onHand > 0 && !p.isNew && (p.cover == null || p.cover > 12)), (p) => p.value ?? 0),
+    newStock: total(byProduct.filter((p) => p.onHand > 0 && p.isNew), (p) => p.value ?? 0),
     monthlyExpenses: months >= 2 ? expensesTotal / months : null, monthlySales: months >= 2 ? sales / months : null,
     breakEven: months >= 2 && grossMargin > 0 ? expensesTotal / months / grossMargin : null,
   };

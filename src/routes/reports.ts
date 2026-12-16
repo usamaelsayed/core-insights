@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { loadAging } from "../lib/aging";
+import { loadPace } from "../lib/pace";
 import { canSeeCost, customerScope, employeeScope, isoDate } from "../lib/scope";
 import type { AppEnv } from "../types";
 import { myEmployee } from "./nas";
@@ -254,24 +255,26 @@ reports.get("/inventory", async (c) => {
     status: b.onHand <= 0 ? "sold_out" : b.daysToExpiry < 0 ? "expired" : b.daysToExpiry <= crit ? "critical" : b.daysToExpiry <= warn ? "expiring" : "ok",
   }));
 
-  const since = new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10);
+  // Selling speed over the days each product was on the shelf, the same as on the dashboard.
+  const speed = await loadPace(db, co, t);
   const products = await db
     .prepare(
       `SELECT p.id, p.name, COALESCE(p.reorder_level, ?3) AS reorderLevel,
-              COALESCE((SELECT SUM(on_hand) FROM ${source} s WHERE s.product_id = p.id), 0) AS onHand,
-              COALESCE((SELECT SUM(l.qty) FROM sales_invoice_lines l JOIN sales_invoices i ON i.id = l.invoice_id
-                         WHERE l.product_id = p.id AND i.status = 'posted' AND i.date >= ?2), 0) / 3.0 AS avgMonthly
+              COALESCE((SELECT SUM(on_hand) FROM ${source} s WHERE s.product_id = p.id), 0) AS onHand
          FROM products p WHERE p.company_id = ?1 AND p.active = 1 ORDER BY p.name`,
     )
-    .bind(...(storeId ? [co, since, settings?.default_reorder_level ?? 200, null, null, null, null, null, storeId] : [co, since, settings?.default_reorder_level ?? 200]))
-    .all<{ onHand: number; reorderLevel: number; avgMonthly: number }>();
+    .bind(...(storeId ? [co, null, settings?.default_reorder_level ?? 200, null, null, null, null, null, storeId] : [co, null, settings?.default_reorder_level ?? 200]))
+    .all<{ id: string; onHand: number; reorderLevel: number }>();
   return c.json({
     batches: rows,
-    products: products.results.map((p) => ({
-      ...p,
-      monthsCover: p.avgMonthly > 0 ? p.onHand / p.avgMonthly : null,
-      status: p.onHand <= 0 ? "out" : p.onHand < p.reorderLevel ? "reorder" : "ok",
-    })),
+    products: products.results.map((p) => {
+      const avgMonthly = speed.get(p.id)?.perMonth ?? 0;
+      return {
+        ...p, avgMonthly, isNew: speed.get(p.id)?.isNew ?? false,
+        monthsCover: avgMonthly > 0 ? p.onHand / avgMonthly : null,
+        status: p.onHand <= 0 ? "out" : p.onHand < p.reorderLevel ? "reorder" : "ok",
+      };
+    }),
   });
 });
 

@@ -7,7 +7,7 @@ import { useI18n } from "../i18n";
 import { useApi } from "../session";
 
 type Batch = { id: string; product: string; batchNo: string; expiryDate: string; onHand: number; unitCost: number | null; salePrice: number; value: number | null; daysToExpiry: number; status: string };
-type Product = { id: string; name: string; reorderLevel: number; onHand: number; avgMonthly: number; monthsCover: number | null; status: string };
+type Product = { id: string; name: string; reorderLevel: number; onHand: number; avgMonthly: number; isNew: boolean; monthsCover: number | null; status: string };
 
 export function Inventory() {
   const { t } = useI18n();
@@ -40,7 +40,7 @@ export function Inventory() {
                   { key: "onHand", label: t("onHand"), num: true, render: (p) => n(p.onHand) },
                   { key: "reorderLevel", label: t("reorderLevel"), num: true, render: (p) => n(p.reorderLevel) },
                   { key: "avgMonthly", label: t("avgMonthly"), num: true, render: (p) => n(p.avgMonthly) },
-                  { key: "monthsCover", label: t("monthsCover"), num: true, render: (p) => n(p.monthsCover) },
+                  { key: "monthsCover", label: t("monthsCover"), num: true, render: (p) => (p.isNew && p.monthsCover != null ? <>{n(p.monthsCover)} <span className="badge" title={t("in_s_newHint")}>{t("in_s_new")}</span></> : n(p.monthsCover)) },
                   { key: "status", label: t("status"), render: (p) => <Badge value={p.status} /> },
                 ]} />
               </Card>
