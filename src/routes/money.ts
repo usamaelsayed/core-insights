@@ -355,3 +355,28 @@ money.get("/cashflow", financeRead, async (c) => {
   const outflow = months.reduce((s, m) => s + m.outflow, 0);
   return c.json({ from, to, startDate: start, openingBalance, inCols, outCols, months, inflow, outflow, net: inflow - outflow, closingBalance: openingBalance + inflow - outflow });
 });
+
+/** Every line behind /cashflow for the same dates and by the same rules, uncapped: the Excel export must add up to the page. */
+money.get("/cashflow/lines", financeRead, async (c) => {
+  if (!canSeeCost(c)) return c.json({ error: "forbidden" }, 403);
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const comp = await db.prepare("SELECT COALESCE(cash_start_date, '2000-01-01') AS start FROM companies WHERE id = ?").bind(co).first<{ start: string }>();
+  const to = isoDate(c.req.query("to"), "2999-12-31");
+  const from = [isoDate(c.req.query("from"), comp!.start), comp!.start].sort()[1];
+  const { results } = await db.prepare(
+    `SELECT r.date, 'in' AS flow, '_collections' AS key, NULL AS category, cu.name AS party, r.notes AS description, r.number, r.reference, r.method, rp.name AS rep, r.amount
+       FROM receipts r JOIN customers cu ON cu.id = r.customer_id LEFT JOIN reps rp ON rp.id = r.rep_id
+      WHERE r.company_id = ?1 AND r.status = 'posted' AND (r.method <> 'cheque' OR r.cheque_status = 'cleared') AND r.date BETWEEN ?2 AND ?3
+     UNION ALL
+     SELECT e.date, k.flow, k.id, k.name, e.counterparty, e.description, NULL, e.reference, e.method, rp.name, e.amount
+       FROM cash_entries e JOIN cash_categories k ON k.id = e.category_id LEFT JOIN reps rp ON rp.id = e.rep_id
+      WHERE e.company_id = ?1 AND e.status = 'posted' AND e.date BETWEEN ?2 AND ?3
+     UNION ALL
+     SELECT p.date, 'out', '_suppliers', NULL, s.name, NULL, p.number, p.reference, p.method, NULL, p.amount
+       FROM supplier_payments p JOIN suppliers s ON s.id = p.supplier_id
+      WHERE p.company_id = ?1 AND p.status = 'posted' AND p.date BETWEEN ?2 AND ?3
+      ORDER BY 1`,
+  ).bind(co, from, to).all();
+  return c.json(results);
+});

@@ -1,5 +1,7 @@
 import { Fragment, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { api } from "../api";
+import { cashflowWorkbook, saveXlsx, type Flow, type FlowLine } from "../cashflowExcel";
 import { Async, Card, DateRange, Kpi, PageHead } from "../components/ui";
 import { date as fmtDate, egp, today, yearStart } from "../format";
 import { useI18n, useLabel } from "../i18n";
@@ -7,9 +9,6 @@ import { useCompany } from "../Layout";
 import { useApi } from "../session";
 import { ProfitLoss } from "./Money";
 
-type Col = { key: string; name: string | null; total: number };
-type Month = { month: string; cells: Record<string, number>; inflow: number; outflow: number; net: number; balance: number };
-type Flow = { from: string; to: string; startDate: string; openingBalance: number; inCols: Col[]; outCols: Col[]; months: Month[]; inflow: number; outflow: number; net: number; closingBalance: number };
 
 /** The menu's "Income & expenses": the statement first, profit and loss as a second tab. */
 export function Finance() {
@@ -51,7 +50,9 @@ function IncomeExpenses() {
   const { t, lang } = useI18n();
   const { companyId } = useParams();
   const base = `/c/${companyId}`;
-  const role = useCompany()?.role ?? "";
+  const label = useLabel();
+  const company = useCompany();
+  const role = company?.role ?? "";
   const canAdd = role === "owner" || role === "accountant";
   const [range, setRange] = useState({ from: yearStart(), to: today() });
   const [openMonth, setOpenMonth] = useState<string | null>(null);
@@ -59,7 +60,29 @@ function IncomeExpenses() {
 
   const monthName = (ym: string) =>
     new Date(`${ym}-01T00:00:00Z`).toLocaleDateString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
-  const colName = (c: Col) => (c.key === "_collections" ? t("collections") : c.key === "_suppliers" ? t("supplierPayments") : c.name ?? "");
+  const colName = (c: { key: string; name: string | null }) => (c.key === "_collections" ? t("collections") : c.key === "_suppliers" ? t("supplierPayments") : c.name ?? "");
+  const [exporting, setExporting] = useState(false);
+  const [exportErr, setExportErr] = useState(false);
+  async function exportExcel() {
+    setExporting(true);
+    setExportErr(false);
+    try {
+      const span = `from=${range.from}&to=${range.to}`;
+      const [flow, lines] = await Promise.all([api<Flow>(`${base}/cashflow?${span}`), api<FlowLine[]>(`${base}/cashflow/lines?${span}`)]);
+      const buf = await cashflowWorkbook({
+        flow, lines, rtl: lang === "ar", company: (lang === "ar" ? company?.nameAr : company?.nameEn) ?? "", colName, monthName, method: label,
+        labels: {
+          title: t("incomeExpenses"), period: t("period"), month: t("month"), opening: t("openingBalance"), net: t("net"), balance: t("balance"), total: t("total"), in: t("moneyIn"), out: t("moneyOut"),
+          date: t("date"), category: t("category"), party: t("flowParty"), description: t("description"), reference: t("reference"), method: t("method"), rep: t("rep"), back: t("flowBack"),
+        },
+      });
+      saveXlsx(buf, `income-expenses_${flow.from}_${flow.to}.xlsx`);
+    } catch {
+      setExportErr(true);
+    } finally {
+      setExporting(false);
+    }
+  }
   const cell = (v: number | undefined) => (v ? egp(v) : <span className="muted">—</span>);
 
   return (
@@ -72,8 +95,10 @@ function IncomeExpenses() {
         </div>
         <DateRange from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
         {canAdd && <Link className="button primary" to="../cash-book">{t("newEntry")}</Link>}
+        <button onClick={exportExcel} disabled={exporting || !q.data?.months.length}>{t(exporting ? "exporting" : "exportExcel")}</button>
         <button onClick={() => window.print()}>{t("print")}</button>
       </PageHead>
+      {exportErr && <div className="state error">{t("exportFailed")}</div>}
       <Async q={q}>
         {(f) => (
           <>
