@@ -81,7 +81,7 @@ export function Dashboard() {
               </div>
 
               <Async q={more}>
-                {(x) => <Insights x={x} critical={d.alerts.expiryCriticalDays} charts={{
+                {(x) => <Insights x={x} critical={d.alerts.expiryCriticalDays} worth={k.tradeOff?.value ?? null} charts={{
                   monthly: <Card title={t("salesVsCollections")}><SalesCollectionsChart data={d.monthly} /></Card>,
                   byProduct: (
                     <Card title={t("salesByProduct")}>

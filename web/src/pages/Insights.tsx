@@ -29,6 +29,7 @@ type Person = {
 export type InsightsData = {
   trendFrom: string | null; prevFrom: string; prevTo: string; to: string; quarter: string;
   decisions: { kind: string; tone: Tone; count?: number; amount?: number | null; rate?: number; names?: string[]; to: string }[];
+  position: { cash: number; cheques: number; receivables: number; stock: number; payables: number; funding: number; total: number; slowStock: number; monthlyExpenses: number | null; monthlySales: number | null; breakEven: number | null } | null;
   pulse: { now: Pulse; before: Pulse };
   totals: { invoices: number; avgInvoice: number | null; returned: number; returnRate: number | null; newCustomers: number; dso: number | null; expenses: number | null; net: number | null; netMargin: number | null };
   monthly: Month[]; products: Product[]; areas: Area[]; people: Person[];
@@ -113,6 +114,57 @@ export function MoreKpis({ x }: { x: InsightsData }) {
       <Kpi label={t("in_newCustomers")} value={n(k.newCustomers)} sub={t("in_newCustomersSub")} />
       <Kpi label={t("in_returns")} value={egp(k.returned, false)} sub={`${t("in_ofSales")}: ${pct(k.returnRate)}`} />
     </>
+  );
+}
+
+/** What the company owns beside the loss: cash, debts, goods, the profit still in the goods, and the sales that cover expenses. */
+function Position({ x, worth }: { x: InsightsData; worth: number | null }) {
+  const { t } = useI18n();
+  const p = x.position;
+  if (!p) return null;
+  const line = (label: string, v: number, cls = "") => (
+    <li className={cls}><span>{label}</span><span className="num">{egp(v, false)}</span></li>
+  );
+  const gap = p.breakEven != null && p.monthlySales != null ? p.breakEven - p.monthlySales : null;
+  return (
+    <div className="position">
+      <Card title={t("in_pos_now")}>
+        <ul className="sumlist">
+          {line(t("in_pos_cash"), p.cash)}
+          {p.cheques !== 0 && line(t("in_pos_cheques"), p.cheques)}
+          {line(t("in_pos_recv"), p.receivables)}
+          {line(t("in_pos_stock"), p.stock)}
+          {p.payables !== 0 && line(t("in_pos_pay"), -p.payables)}
+          {line(t("in_pos_total"), p.total, "sum")}
+          {p.funding > 0 && line(t("in_pos_funding"), p.funding, "muted")}
+        </ul>
+        <p className="muted small">{t("in_pos_nowHint")}</p>
+      </Card>
+      {worth != null && (
+        <Card title={t("in_pos_hidden")}>
+          <ul className="sumlist">
+            {line(t("in_pos_worth"), worth)}
+            {line(t("in_pos_costLine"), -p.stock)}
+            {line(t("in_pos_profit"), worth - p.stock, "sum")}
+            {p.slowStock > 0 && line(t("in_pos_slow"), p.slowStock, "warn-text")}
+          </ul>
+          <p className="muted small">{t("in_pos_hiddenHint")}</p>
+        </Card>
+      )}
+      <Card title={t("in_pos_even")}>
+        {gap == null ? <p className="muted">{t("in_pos_short")}</p> : (
+          <>
+            <ul className="sumlist">
+              {line(t("in_pos_exp"), p.monthlyExpenses!)}
+              {line(t("in_pos_need"), p.breakEven!, "strong")}
+              {line(t("in_pos_avg"), p.monthlySales!)}
+              {line(t(gap > 0 ? "in_pos_gap" : "in_pos_over"), Math.abs(gap), `sum ${gap > 0 ? "bad-text" : "good-text"}`)}
+            </ul>
+            <p className="muted small">{t("in_pos_evenHint")}</p>
+          </>
+        )}
+      </Card>
+    </div>
   );
 }
 
@@ -382,7 +434,7 @@ function Long<T>({ rows, children }: { rows: T[]; children: (rows: T[]) => React
   );
 }
 
-const SECTIONS = ["decisions", "time", "products", "areas", "customers", "debt", "stock", "money", "team"] as const;
+const SECTIONS = ["decisions", "position", "time", "products", "areas", "customers", "debt", "stock", "money", "team"] as const;
 export type SectionId = (typeof SECTIONS)[number];
 
 function Section({ id, cur, children }: { id: SectionId; cur: SectionId; children: ReactNode }) {
@@ -391,8 +443,8 @@ function Section({ id, cur, children }: { id: SectionId; cur: SectionId; childre
 }
 
 /** Everything under the headline figures. The older charts are passed in so each sits beside its details. */
-export function Insights({ x, charts, critical }: {
-  x: InsightsData; critical: number;
+export function Insights({ x, charts, critical, worth }: {
+  x: InsightsData; critical: number; worth: number | null; // worth: stock on hand at selling price after discount
   charts: { monthly: ReactNode; byProduct: ReactNode; salesByArea: ReactNode; collectedByArea: ReactNode; debtors: ReactNode; alerts: ReactNode };
 }) {
   const { t } = useI18n();
@@ -405,7 +457,7 @@ export function Insights({ x, charts, critical }: {
     row.scrollBy({ left: a.left + a.width / 2 - b.left - b.width / 2 });
     requestAnimationFrame(() => document.getElementById(`s-${s}`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
-  const shown = SECTIONS.filter((s) => (s === "money" ? x.expenses?.length : s === "team" ? x.people.length : true));
+  const shown = SECTIONS.filter((s) => (s === "position" ? x.position : s === "money" ? x.expenses?.length : s === "team" ? x.people.length : true));
   return (
     <>
       <nav className="dash-nav" aria-label={t("in_jump")}>
@@ -416,6 +468,7 @@ export function Insights({ x, charts, critical }: {
         : t("in_noTrend")}</p>
 
       <Section id="decisions" cur={cur}><Decisions x={x} /></Section>
+      {x.position && <Section id="position" cur={cur}><Position x={x} worth={worth} /></Section>}
       <Section id="time" cur={cur}><PulseCard x={x} />{charts.monthly}<MonthTable x={x} /></Section>
       <Section id="products" cur={cur}><ProductTable x={x} /><div className="grid2">{charts.byProduct}<Matrix x={x} /></div></Section>
       <Section id="areas" cur={cur}><AreaTable x={x} /><div className="grid2">{charts.salesByArea}{charts.collectedByArea}</div></Section>

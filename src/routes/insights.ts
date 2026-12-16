@@ -278,6 +278,36 @@ insights.get("/insights", async (c) => {
     return { id: r.repId, name: r.name, ...f, target, quarterSales: done.sales, quarterCollected: done.collected } as Record<string, any> & { id: string; name: string; target: number | null; quarterSales: number };
   }));
 
+  // ── Where the company stands today: what it owns and owes, whatever period is chosen. ──
+  // Cash follows /cash-position (a cheque counts once cleared); goods on hand count at cost, never as profit.
+  const pos = finance
+    ? await db.prepare(
+        `WITH co AS (SELECT opening_cash AS opening, COALESCE(cash_start_date, '2000-01-01') AS start FROM companies WHERE id = ?1)
+         SELECT (SELECT opening FROM co)
+              + (SELECT COALESCE(SUM(amount),0) FROM receipts WHERE company_id = ?1 AND status = 'posted' AND date >= (SELECT start FROM co) AND (method <> 'cheque' OR cheque_status = 'cleared'))
+              + (SELECT COALESCE(SUM(CASE WHEN k.flow = 'in' THEN e.amount ELSE -e.amount END),0) FROM cash_entries e JOIN cash_categories k ON k.id = e.category_id
+                  WHERE e.company_id = ?1 AND e.status = 'posted' AND e.date >= (SELECT start FROM co))
+              - (SELECT COALESCE(SUM(amount),0) FROM supplier_payments WHERE company_id = ?1 AND status = 'posted' AND date >= (SELECT start FROM co)) AS cash,
+                (SELECT COALESCE(SUM(amount),0) FROM receipts WHERE company_id = ?1 AND status = 'posted' AND method = 'cheque' AND cheque_status IN ('received','deposited')) AS cheques,
+                (SELECT COALESCE(SUM(balance),0) FROM v_customer_balance WHERE company_id = ?1) AS receivables,
+                (SELECT COALESCE(SUM(stock_value),0) FROM v_batch_stock WHERE company_id = ?1) AS stock,
+                (SELECT COALESCE(SUM(opening_balance),0) FROM suppliers WHERE company_id = ?1)
+              + (SELECT COALESCE(SUM(amount),0) FROM supplier_bills WHERE company_id = ?1 AND status = 'posted')
+              - (SELECT COALESCE(SUM(amount),0) FROM supplier_payments WHERE company_id = ?1 AND status = 'posted') AS payables,
+                (SELECT COALESCE(SUM(e.amount),0) FROM cash_entries e JOIN cash_categories k ON k.id = e.category_id
+                  WHERE e.company_id = ?1 AND e.status = 'posted' AND k.flow = 'in' AND k.pnl_treatment = 'not_in_pnl') AS funding`,
+      ).bind(co).first<{ cash: number; cheques: number; receivables: number; stock: number; payables: number; funding: number }>()
+    : null;
+  // Sales needed each month for gross profit to cover expenses; a short period says too little.
+  const months = (daysBetween(from, to) + 1) / (365 / 12);
+  const grossMargin = sales > 0 ? profitOf(L) / sales : 0;
+  const position = pos && {
+    ...pos, total: pos.cash + pos.cheques + pos.receivables + pos.stock - pos.payables,
+    slowStock: total(byProduct.filter((p) => p.onHand > 0 && (p.cover == null || p.cover > 12)), (p) => p.value ?? 0),
+    monthlyExpenses: months >= 2 ? expensesTotal / months : null, monthlySales: months >= 2 ? sales / months : null,
+    breakEven: months >= 2 && grossMargin > 0 ? expensesTotal / months / grossMargin : null,
+  };
+
   // ── What needs a decision, worst first ──
   const top = (rows: { name: string }[]) => rows.slice(0, 3).map((x) => x.name);
   const decisions: { kind: string; tone: "bad" | "warn" | "info"; count?: number; amount?: number | null; rate?: number; names?: string[]; to: string }[] = [];
@@ -307,7 +337,7 @@ insights.get("/insights", async (c) => {
 
   const inv = invoices(P);
   return c.json({
-    from, to, trendFrom: hasBefore ? nowFrom : null, prevFrom, prevTo, quarter: q, decisions, pulse,
+    from, to, trendFrom: hasBefore ? nowFrom : null, prevFrom, prevTo, quarter: q, decisions, position, pulse,
     totals: {
       sales, collected, invoices: inv.length, avgInvoice: inv.length ? total(inv, (d) => d.amount) / inv.length : null, returned,
       returnRate: sales + returned ? returned / (sales + returned) : null, newCustomers: [...hist.values()].filter((h) => inPeriod(h.first)).length,
