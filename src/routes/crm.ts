@@ -416,6 +416,57 @@ crm.patch("/crm/doctors/:id", async (c) => {
   return c.json({ ok: true });
 });
 
+/**
+ * Sets or clears a clinic's spot (managers and the owner, never reps: theirs are the visits being checked).
+ * Body: { reset: true } | { visitId } (a located visit of this doctor) | { lat, lng, accuracy } (where the manager stands).
+ * A new spot re-measures this doctor's located visits so reports agree with it.
+ */
+const SPOT_MAX_ACCURACY_M = 100;
+crm.post("/crm/doctors/:id/spot", async (c) => {
+  if (c.get("role") === "rep") return c.json({ error: "forbidden" }, 403);
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const d = await db.prepare("SELECT id, brick_id, lat, lng FROM doctors WHERE company_id = ? AND id = ?").bind(co, c.req.param("id"))
+    .first<{ id: string; brick_id: string; lat: number | null; lng: number | null }>();
+  if (!d || !seesBrick(c, d.brick_id)) return c.json({ error: "not_found" }, 404);
+  const body = await readJson(c);
+
+  if (body?.reset === true) {
+    await db.batch([
+      db.prepare("UPDATE doctors SET lat = NULL, lng = NULL WHERE company_id = ? AND id = ?").bind(co, d.id),
+      audit(c, "doctors", d.id, "update", { spot: "reset", before: { lat: d.lat, lng: d.lng } }),
+    ]);
+    return c.json({ ok: true, lat: null, lng: null });
+  }
+
+  let lat: number, lng: number, source: string;
+  if (typeof body?.visitId === "string") {
+    const v = await db.prepare("SELECT lat, lng FROM visits WHERE company_id = ? AND id = ? AND doctor_id = ? AND status = 'done' AND lat IS NOT NULL AND lng IS NOT NULL")
+      .bind(co, body.visitId, d.id).first<{ lat: number; lng: number }>();
+    if (!v) return invalid(c, { visitId: "invalid_choice" });
+    ({ lat, lng } = v);
+    source = "visit";
+  } else if (typeof body?.lat === "number" && typeof body?.lng === "number" && Math.abs(body.lat) <= 90 && Math.abs(body.lng) <= 180) {
+    if (typeof body?.accuracy !== "number" || body.accuracy > SPOT_MAX_ACCURACY_M) return invalid(c, { accuracy: "too_rough" });
+    ({ lat, lng } = body as { lat: number; lng: number });
+    source = "here";
+  } else return invalid(c, { spot: "required" });
+
+  const s = await crmSettings(db, co);
+  const { results } = await db.prepare("SELECT id, lat, lng FROM visits WHERE company_id = ? AND doctor_id = ? AND lat IS NOT NULL AND lng IS NOT NULL")
+    .bind(co, d.id).all<{ id: string; lat: number; lng: number }>();
+  const remeasure = results.map((v) => {
+    const m = distanceM(v.lat, v.lng, lat, lng);
+    return db.prepare("UPDATE visits SET distance_m = ?, loc_status = ? WHERE id = ?").bind(m, m <= s.radiusM ? "ok" : "far", v.id);
+  });
+  await db.batch([
+    db.prepare("UPDATE doctors SET lat = ?, lng = ? WHERE company_id = ? AND id = ?").bind(lat, lng, co, d.id),
+    audit(c, "doctors", d.id, "update", { spot: source, lat, lng, before: { lat: d.lat, lng: d.lng }, remeasured: results.length }),
+    ...remeasure,
+  ]);
+  return c.json({ ok: true, lat, lng, remeasured: results.length });
+});
+
 crm.get("/crm/doctors/:id", async (c) => {
   const db = c.env.DB;
   const co = c.get("companyId");
@@ -425,7 +476,7 @@ crm.get("/crm/doctors/:id", async (c) => {
   const [visits, log] = await db.batch([
     db.prepare(
       `SELECT v.id, v.date, e.full_name AS employee, v.loc_status AS locStatus, v.distance_m AS distanceM, v.feedback, v.plan_item_id IS NULL AS unplanned,
-              de.full_name AS doubleWith, v.double_status AS doubleStatus,
+              v.lat IS NOT NULL AND v.lng IS NOT NULL AS located, de.full_name AS doubleWith, v.double_status AS doubleStatus,
               (SELECT GROUP_CONCAT(p.name, ' · ') FROM visit_products vp JOIN products p ON p.id = vp.product_id WHERE vp.visit_id = v.id) AS products,
               (SELECT GROUP_CONCAT(p.name || ' ×' || vs.qty, ' · ') FROM visit_samples vs JOIN products p ON p.id = vs.product_id WHERE vs.visit_id = v.id) AS samples
          FROM visits v JOIN employees e ON e.id = v.employee_id LEFT JOIN employees de ON de.id = v.double_employee_id

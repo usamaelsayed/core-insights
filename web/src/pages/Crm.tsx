@@ -638,9 +638,9 @@ function DoctorCard({ id, onBack }: { id: string; onBack: () => void }) {
                 { key: "date", label: t("date"), render: (x) => fmtDate(x.date) },
                 { key: "cls", label: t("doctorClass"), render: (x) => <ClassTag p={x.potential} l={x.loyalty} /> },
               ]} />
-              <p className="muted small">{d.lat != null ? t("spotSet") : t("spotNotSet")}</p>
             </Card>
           </div>
+          <ClinicSpot doctorId={id} lat={d.lat} lng={d.lng} visits={visits} canEdit={company.role !== "rep"} onChange={res.reload} />
           <Card title={t("visitsHistory")}>
             <VisitTable rows={visits} showEmployee />
           </Card>
@@ -648,6 +648,64 @@ function DoctorCard({ id, onBack }: { id: string; onBack: () => void }) {
         </>
       )}
     </Async>
+  );
+}
+
+/** Where the clinic is: the spot visits are measured from. Managers can set it from where they stand or from a visit, or clear it. */
+function ClinicSpot({ doctorId, lat, lng, visits, canEdit, onChange }: { doctorId: string; lat: number | null; lng: number | null; visits: (Visit & { located?: number })[]; canEdit: boolean; onChange: () => void }) {
+  const { t } = useI18n();
+  const { companyId } = useParams();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [visitId, setVisitId] = useState("");
+  const located = visits.filter((v) => v.located);
+  const send = async (body: Record<string, unknown>, confirmText: string) => {
+    if (!(await ask.confirm(confirmText))) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      let payload = body;
+      if (body.here) {
+        const p = await locate();
+        if (!p) { setMsg({ ok: false, text: t("spotNoLocation") }); return; }
+        payload = { lat: p.lat, lng: p.lng, accuracy: p.accuracy };
+      }
+      const r = await api<{ remeasured?: number }>(`/c/${companyId}/crm/doctors/${doctorId}/spot`, { body: payload });
+      setMsg({ ok: true, text: body.reset ? t("spotCleared") : t("spotSaved").replace("{n}", String(r.remeasured ?? 0)) });
+      setVisitId("");
+      onChange();
+    } catch (e) {
+      const f = e instanceof ApiError ? (e.body as { fields?: Record<string, string> })?.fields : undefined;
+      setMsg({ ok: false, text: f?.accuracy ? t("spotTooRough") : t("genericError") });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card title={t("clinicSpot")}>
+      {lat != null && lng != null ? (
+        <p>{t("spotSaved_")} <a href={`https://www.google.com/maps?q=${lat},${lng}`} target="_blank" rel="noreferrer">{t("openMap")}</a></p>
+      ) : (
+        <p className="muted">{t("spotNotSet")}</p>
+      )}
+      {msg && <p className={msg.ok ? "notice" : "state error"}>{msg.text}</p>}
+      {canEdit && (
+        <div className="spot-actions">
+          <button disabled={busy} onClick={() => send({ here: true }, t("spotHereConfirm"))}>{busy ? t("gettingLocation") : t("spotHere")}</button>
+          {located.length > 0 && (
+            <span className="spot-from-visit">
+              <select value={visitId} onChange={(e) => setVisitId(e.target.value)} disabled={busy}>
+                <option value="">{t("spotPickVisit")}</option>
+                {located.map((v) => <option key={v.id} value={v.id}>{fmtDate(v.date)} · {v.employee}{v.distanceM != null ? ` · ${n(Math.round(v.distanceM))} ${t("meters")}` : ""}</option>)}
+              </select>
+              <button disabled={busy || !visitId} onClick={() => send({ visitId }, t("spotVisitConfirm"))}>{t("spotUseVisit")}</button>
+            </span>
+          )}
+          {lat != null && <button className="danger" disabled={busy} onClick={() => send({ reset: true }, t("spotResetConfirm"))}>{t("spotReset")}</button>}
+        </div>
+      )}
+      <p className="muted small">{t("spotHint")}</p>
+    </Card>
   );
 }
 
