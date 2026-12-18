@@ -10,6 +10,7 @@ import { Approvals } from "./pages/Approvals";
 import { HrDesk } from "./pages/HrDesk";
 import { MyNumbers } from "./pages/MyNumbers";
 import { CrmPlan, CrmTeam, CrmToday, Doctors } from "./pages/Crm";
+import { TeamPlans } from "./pages/TeamPlans";
 import { Activities } from "./pages/Activities";
 import { CrmReports } from "./pages/CrmReports";
 import { Payroll, PayrollRun } from "./pages/Payroll";
@@ -101,6 +102,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="crm-plan/:planId" element={<CrmPlan />} />
               <Route path="doctors" element={<Doctors />} />
               <Route path="crm-team" element={<CrmTeam />} />
+              <Route path="team-plans" element={<TeamPlans />} />
               <Route path="targets" element={<Targets />} />
               <Route path="target/:targetId" element={<TargetById />} />
               <Route path="targets/:employeeId/:quarter" element={<TargetDetail />} />

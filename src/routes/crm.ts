@@ -668,6 +668,22 @@ crm.delete("/crm/plan/items/:id", async (c) => {
   return c.json({ ok: true });
 });
 
+/** Takes a doctor out of my draft plan: every visit to them this month that has not been made yet. */
+crm.delete("/crm/plan/:id/doctors/:doctorId", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const me = await myEmployee(c);
+  const p = await db.prepare("SELECT id, status, employee_id FROM visit_plans WHERE company_id = ? AND id = ?").bind(co, c.req.param("id"))
+    .first<{ id: string; status: string; employee_id: string }>();
+  if (!p || !me || p.employee_id !== me.id) return c.json({ error: "not_found" }, 404);
+  if (p.status !== "draft") return c.json({ error: "conflict", detail: "plan_locked" }, 409);
+  const r = await db.prepare(
+    `DELETE FROM plan_items WHERE company_id = ? AND plan_id = ? AND doctor_id = ?
+       AND NOT EXISTS (SELECT 1 FROM visits v WHERE v.plan_item_id = plan_items.id AND v.status = 'done')`,
+  ).bind(co, p.id, c.req.param("doctorId")).run();
+  return c.json({ ok: true, removed: r.meta.changes });
+});
+
 crm.post("/crm/plan/:id/submit", async (c) => {
   const db = c.env.DB;
   const co = c.get("companyId");
@@ -1004,6 +1020,36 @@ crm.get("/crm/team", async (c) => {
       ORDER BY m.full_name, e.full_name`,
   ).bind(co, `${month}-01`, lastDay(month), t, month).all();
   return c.json(results);
+});
+
+/** My team's plans for a month, line by line: what was planned, when it was visited, and visits made outside the plan. */
+crm.get("/crm/team-plans", async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const month = isMonth(c.req.query("month")) ? c.req.query("month")! : monthOf(today());
+  const scope = employeeScope(c, "e");
+  const [people, items] = await db.batch([
+    db.prepare(
+      `SELECT e.id, e.full_name AS name, p.id AS planId, p.status AS planStatus
+         FROM employees e LEFT JOIN visit_plans p ON p.company_id = e.company_id AND p.employee_id = e.id AND p.month = ?2
+        WHERE e.company_id = ?1 AND e.status = 'active' AND (p.id IS NOT NULL OR EXISTS (SELECT 1 FROM reps r WHERE r.employee_id = e.id)) AND ${scope}
+        ORDER BY e.full_name`,
+    ).bind(co, month),
+    db.prepare(
+      `SELECT i.id, p.employee_id AS employeeId, i.date, COALESCE(d.name, cu.name) AS name, d.potential, b.code AS area,
+              (SELECT MIN(v.date) FROM visits v WHERE v.plan_item_id = i.id AND v.status = 'done') AS visitedOn, 0 AS extra
+         FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id JOIN employees e ON e.id = p.employee_id
+         LEFT JOIN doctors d ON d.id = i.doctor_id LEFT JOIN customers cu ON cu.id = i.customer_id LEFT JOIN bricks b ON b.id = COALESCE(d.brick_id, cu.brick_id)
+        WHERE i.company_id = ?1 AND p.month = ?2 AND e.status = 'active' AND ${scope}
+       UNION ALL
+       SELECT v.id, v.employee_id, v.date, COALESCE(d.name, cu.name), d.potential, b.code, v.date, 1
+         FROM visits v JOIN employees e ON e.id = v.employee_id
+         LEFT JOIN doctors d ON d.id = v.doctor_id LEFT JOIN customers cu ON cu.id = v.customer_id LEFT JOIN bricks b ON b.id = COALESCE(d.brick_id, cu.brick_id)
+        WHERE v.company_id = ?1 AND v.status = 'done' AND v.plan_item_id IS NULL AND v.date BETWEEN ?3 AND ?4 AND e.status = 'active' AND ${scope}
+        ORDER BY 3, 8, 4`,
+    ).bind(co, month, `${month}-01`, lastDay(month)),
+  ]);
+  return c.json({ month, today: today(), people: people.results, items: items.results });
 });
 
 /** The home page numbers: my workday and month (a field person), my team's month (a manager), doctors waiting for approval. */

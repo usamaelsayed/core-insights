@@ -80,6 +80,7 @@ export const APPS: AppDef[] = [
         { to: "crm-activities", key: "activities", icon: "M20 12V8H4v4M2 12h20v8H2zM12 8v12M12 8c-2-4-6-4-6-1s6 1 6 1zm0 0c2-4 6-4 6-1s-6 1-6 1z" },
         { to: "targets", key: "targets", icon: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 12h0" },
         { to: "crm-reports", key: "crmReports", icon: "M4 20V10M10 20V4M16 20v-7M22 20H2" },
+        { to: "team-plans", key: "teamPlans", icon: "M4 5h16v16H4zM4 10h16M9 3v4M15 3v4M8 14h3M8 17h6", roles: ["owner", "sales_manager", "accountant", "viewer"] },
         { to: "crm-team", key: "crmTeam", icon: "M3 3v18h18M7 15l4-4 3 3 6-7", roles: ["owner", "sales_manager", "accountant", "viewer"] },
       ] },
     ],
@@ -106,7 +107,7 @@ PAGE_APP.set("payroll", "hr");
 export const appOfPage = (page: string) => PAGE_APP.get(page) ?? null;
 
 /** Pages a rep who leads others on a dotted line (acting supervisor) also gets. */
-export const DOTTED_PAGES = ["crm-team"];
+export const DOTTED_PAGES = ["crm-team", "team-plans"];
 
 /** Pages about the member's own work; a login that is nobody on the staff list does not get them. */
 export const PERSONAL_PAGES = ["crm-today", "crm-plan", "my-requests"];

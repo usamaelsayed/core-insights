@@ -459,7 +459,7 @@ export function CrmPlan() {
                           <select className="tiny" value={i.date} onChange={(e) => act(() => api(`${base}/plan/items/${i.id}`, { method: "PATCH", body: { date: e.target.value } }))}>
                             {p.workingDays.map((w) => <option key={w} value={w}>{w.slice(8)}</option>)}
                           </select>
-                          {editable && <button className="tiny" onClick={() => act(() => api(`${base}/plan/items/${i.id}`, { method: "DELETE" }))}>✕</button>}
+                          {editable && <button className="tiny danger" disabled={busy} aria-label={`${t("planRemoveVisit")}: ${i.name}`} onClick={() => act(() => api(`${base}/plan/items/${i.id}`, { method: "DELETE" }))}>{t("planRemoveVisit")}</button>}
                         </span>
                       )}
                     </div>
@@ -469,6 +469,8 @@ export function CrmPlan() {
             </div>
 
             <Card title={t("coverageByDoctor")}>
+              {editable && <p className="muted small">{t("planRemoveHint")}</p>}
+              {p.isMine && (status === "pending" || status === "approved") && <p className="muted small">{t("planRemoveLocked")}</p>}
               <Table<PlanDoc>
                 rows={p.doctors}
                 initialSort={{ key: "gap", dir: -1 }}
@@ -480,6 +482,9 @@ export function CrmPlan() {
                   { key: "required", label: t("visitsNeeded"), num: true },
                   { key: "planned", label: t("plannedVisits"), num: true },
                   { key: "gap", label: t("gap"), num: true, value: (d) => d.required - d.planned, render: (d) => (d.required - d.planned > 0 ? <span className="bad-text">{d.required - d.planned}</span> : "✓") },
+                  ...(editable && p.plan ? [{ key: "remove", label: "", render: (d: PlanDoc) => p.items.some((i) => i.doctorId === d.id && !i.visitedOn)
+                    ? <button className="small danger" disabled={busy} onClick={() => act(() => api(`${base}/plan/${p.plan!.id}/doctors/${d.id}`, { method: "DELETE" }), t("planRemoveDoctorConfirm").replace("{name}", d.name))}>{t("planRemoveDoctor")}</button>
+                    : <span className="muted small">{t(d.planned ? "visited" : "planNotIn")}</span> } as Col<PlanDoc>] : []),
                 ]}
               />
             </Card>
@@ -751,6 +756,7 @@ export function CrmTeam() {
   return (
     <>
       <PageHead title={t("crmTeam")}>
+        <Link className="button" to="../team-plans">{t("teamPlans")}</Link>
         <label>{t("month")} <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
       </PageHead>
       <div className="tabs">
