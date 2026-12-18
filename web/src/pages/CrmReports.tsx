@@ -6,11 +6,19 @@ import { date as fmtDate, n } from "../format";
 import { useI18n, type Key } from "../i18n";
 import { useApi } from "../session";
 import { ClassTag } from "./Crm";
+import { VisitOverview, type Overview } from "./VisitOverview";
 
 /** CRM reports: visits, doctors and products, for the rep themself or a manager's team. */
 
-const KINDS = ["daily", "frequency", "plan", "notSeen", "coverage", "products", "samples", "loyalty", "quality", "coaching"] as const;
+const KINDS = ["overview", "daily", "frequency", "plan", "notSeen", "coverage", "products", "samples", "loyalty", "quality", "coaching"] as const;
 type Kind = (typeof KINDS)[number];
+/** The reports by the question they answer; each group opens on its first report. */
+const GROUPS: { key: Key; kinds: Kind[] }[] = [
+  { key: "rp_overview", kinds: ["overview"] },
+  { key: "rp_g_doctors", kinds: ["frequency", "notSeen", "coverage", "loyalty"] },
+  { key: "rp_g_work", kinds: ["plan", "daily", "quality", "coaching"] },
+  { key: "rp_g_content", kinds: ["products", "samples"] },
+];
 type Head = { kind: string; month: string; today: string; people: { id: string; name: string }[] };
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
@@ -20,7 +28,7 @@ export function CrmReports() {
   const { t } = useI18n();
   const { companyId } = useParams();
   const [sp, setSp] = useSearchParams();
-  const kind = (KINDS as readonly string[]).includes(sp.get("r") ?? "") ? (sp.get("r") as Kind) : "daily";
+  const kind = (KINDS as readonly string[]).includes(sp.get("r") ?? "") ? (sp.get("r") as Kind) : "overview";
   const month = sp.get("month") || thisMonth();
   const employeeId = sp.get("employeeId") || "";
   const [days, setDays] = useState(30);
@@ -29,6 +37,7 @@ export function CrmReports() {
     `/c/${companyId}/crm/reports/${kind}${qs({ month, employeeId: employeeId || undefined, days: kind === "notSeen" ? String(days) : undefined })}`,
   );
   const people = q.data?.people ?? [];
+  const group = GROUPS.find((g) => g.kinds.includes(kind))!;
 
   return (
     <>
@@ -46,10 +55,19 @@ export function CrmReports() {
         )}
       </PageHead>
       <div className="tabs scroll">
-        {KINDS.map((k) => <button key={k} className={kind === k ? "active" : ""} onClick={() => set("r", k)}>{t(`rp_${k}` as Key)}</button>)}
+        {GROUPS.map((g) => <button key={g.key} className={group === g ? "active" : ""} onClick={() => set("r", g.kinds[0])}>{t(g.key)}</button>)}
       </div>
+      {group.kinds.length > 1 && (
+        <div className="periods rp-sub">
+          {group.kinds.map((k) => <button key={k} className={`chip ${kind === k ? "on" : ""}`} onClick={() => set("r", k)}>{t(`rp_${k}` as Key)}</button>)}
+        </div>
+      )}
       <p className="muted small">{t(`rp_${kind}_hint` as Key)}</p>
-      <Async q={q}>{(d) => (d.kind === kind ? <Report kind={kind} d={d} /> : <p className="state">…</p>)}</Async>
+      <Async q={q}>
+        {(d) => d.kind !== kind ? <p className="state">…</p>
+          : kind === "overview" ? <VisitOverview key={`${d.month}${employeeId}`} d={d as unknown as Overview} onRep={(id) => { set("employeeId", id); window.scrollTo({ top: 0 }); }} />
+          : <Report kind={kind} d={d} />}
+      </Async>
     </>
   );
 }

@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { crmSettings, isMonth, lastDay, monthOf, required } from "../lib/crm";
+import { settingsOn, workingDays } from "../lib/payroll";
 import { employeeScope } from "../lib/scope";
 import type { AppEnv } from "../types";
 
@@ -14,7 +15,7 @@ export const crmReports = new Hono<AppEnv>();
 type C = Context<AppEnv>;
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
 const inList = (ids: string[]) => (ids.length ? ids.map((i) => `'${i.replace(/'/g, "''")}'`).join(",") : "''");
-const KINDS = ["daily", "frequency", "plan", "notSeen", "coverage", "products", "samples", "loyalty", "quality", "coaching"] as const;
+const KINDS = ["overview", "daily", "frequency", "plan", "notSeen", "coverage", "products", "samples", "loyalty", "quality", "coaching"] as const;
 type Kind = (typeof KINDS)[number];
 
 /** Field people the member can see, the ones chosen, and the doctors' areas. */
@@ -38,6 +39,7 @@ async function frame(c: C, month: string) {
     bricks = results.map((r) => r.brick_id);
   }
   return {
+    asOf,
     people: people.map(({ id, name }) => ({ id, name })),
     chosen,
     emps: inList(chosen.map((p) => p.id)),
@@ -60,6 +62,81 @@ crmReports.get("/crm/reports/:kind", async (c) => {
   const head = { kind, month, today: t, people: f.people };
 
   switch (kind) {
+    // The month at a glance. Same rules as "frequency": visits by the chosen people to the doctors in their areas.
+    case "overview": {
+      const s = await crmSettings(db, co);
+      type D = { id: string; name: string; specialty: string; potential: string; loyalty: string; brickId: string; area: string | null; lastVisit: string | null };
+      type V = { doctorId: string | null; date: string; planned: number };
+      const [docs, visits, cover, products] = await Promise.all([
+        all<D>(
+          `SELECT d.id, d.name, d.specialty, d.potential, d.loyalty, d.brick_id AS brickId, b.code AS area, x.last AS lastVisit
+             FROM doctors d LEFT JOIN bricks b ON b.id = d.brick_id
+             LEFT JOIN (SELECT doctor_id, MAX(date) AS last FROM visits WHERE company_id = ?1 AND status = 'done' AND doctor_id IS NOT NULL AND date <= ?3 GROUP BY doctor_id) x ON x.doctor_id = d.id
+            WHERE d.company_id = ?1 AND d.status = 'approved' AND ${f.doctorArea} AND ?2 <> '' ORDER BY d.name`,
+        ),
+        all<V>(`SELECT v.doctor_id AS doctorId, v.date, v.plan_item_id IS NOT NULL AS planned FROM visits v WHERE ${done} ORDER BY v.date, v.created_at`),
+        db.prepare(
+          `SELECT r.employee_id AS employeeId, a.brick_id AS brickId FROM rep_brick_assignments a JOIN reps r ON r.id = a.rep_id
+            WHERE a.company_id = ?1 AND r.employee_id IN (${f.emps}) AND a.valid_from <= ?2 AND (a.valid_to IS NULL OR a.valid_to >= ?2)`,
+        ).bind(co, f.asOf).all<{ employeeId: string; brickId: string }>().then((r) => r.results),
+        all<{ label: string; value: number; doctors: number }>(
+          `SELECT p.name AS label, COUNT(*) AS value, COUNT(DISTINCT v.doctor_id) AS doctors
+             FROM visit_products vp JOIN visits v ON v.id = vp.visit_id JOIN products p ON p.id = vp.product_id
+            WHERE ${done} GROUP BY vp.product_id ORDER BY value DESC, label`,
+        ),
+      ]);
+      const need = new Map(docs.map((d) => [d.id, required(s, d.potential, d.loyalty)]));
+      const made = new Map<string, number>();
+      // A visit counts towards the requirement until its doctor has all the visits their class needs.
+      const countedOn = new Map<string, number>();
+      let counted = 0;
+      let listed = 0;
+      for (const x of visits) {
+        if (!x.doctorId || !need.has(x.doctorId)) continue;
+        const k = (made.get(x.doctorId) ?? 0) + 1;
+        made.set(x.doctorId, k);
+        listed++;
+        if (k > need.get(x.doctorId)!) continue;
+        counted++;
+        countedOn.set(x.date, (countedOn.get(x.date) ?? 0) + 1);
+      }
+      const rows = docs.map((d) => ({ ...d, required: need.get(d.id)!, visits: made.get(d.id) ?? 0 }));
+      const group = (id: string, label: string, list: typeof rows) => ({
+        id, label, doctors: list.length,
+        full: list.filter((d) => d.visits > 0 && d.visits >= d.required).length,
+        part: list.filter((d) => d.visits > 0 && d.visits < d.required).length,
+        none: list.filter((d) => !d.visits).length,
+        required: list.reduce((a, d) => a + d.required, 0),
+        counted: list.reduce((a, d) => a + Math.min(d.visits, d.required), 0),
+      });
+      const by = (key: (d: (typeof rows)[number]) => string) =>
+        [...new Set(rows.map(key))].map((k) => group(k, k, rows.filter((d) => key(d) === k))).sort((a, b) => b.doctors - a.doctors);
+      const byRep = f.chosen.map((p) => {
+        const bricks = new Set(cover.filter((x) => x.employeeId === p.id).map((x) => x.brickId));
+        return group(p.id, p.name, rows.filter((d) => bricks.has(d.brickId)));
+      }).filter((g) => g.doctors > 0);
+      // Progress over the working days. Visits on a day off show on the next working day, or on the last one so far.
+      const days = workingDays(f.from, f.to, await settingsOn(db, co, f.from));
+      const elapsed = days.filter((d) => d <= t).length;
+      const upTo = (d: string) => [...countedOn].reduce((a, [on, k]) => a + (on <= d ? k : 0), 0);
+      const pace = days.map((date, i) => ({ date, counted: date > t ? null : upTo(i === elapsed - 1 ? (t < f.to ? t : f.to) : date) }));
+      const classes = new Map<string, number>();
+      for (const d of docs) classes.set(`${d.potential}:${d.loyalty}`, (classes.get(`${d.potential}:${d.loyalty}`) ?? 0) + 1);
+      const [top, size] = [...classes].sort((a, b) => b[1] - a[1])[0] ?? ["", 0];
+      return c.json({
+        ...head,
+        totals: {
+          doctors: rows.length, required: rows.reduce((a, d) => a + d.required, 0), counted, extra: listed - counted,
+          seen: rows.filter((d) => d.visits).length, notSeen: rows.filter((d) => !d.visits).length, never: rows.filter((d) => !d.lastVisit).length,
+          inPlan: visits.filter((x) => x.planned).length, outPlan: visits.filter((x) => !x.planned).length, pharmacies: visits.filter((x) => !x.doctorId).length,
+        },
+        pace: { days: pace, elapsed, left: days.filter((d) => d >= t).length, workers: byRep.length },
+        byRep, byArea: by((d) => d.area ?? "—"), bySpecialty: by((d) => d.specialty), products,
+        sameClass: docs.length >= 20 && size / docs.length >= 0.9 ? { potential: top.split(":")[0], loyalty: top.split(":")[1], share: Math.round((100 * size) / docs.length) } : null,
+        docs: rows.map(({ brickId: _, ...d }) => d),
+      });
+    }
+
     case "daily": {
       const rows = await all(
         `SELECT v.date AS id, v.date, SUM(v.doctor_id IS NOT NULL) AS doctors, SUM(v.customer_id IS NOT NULL) AS pharmacies, COUNT(*) AS total,

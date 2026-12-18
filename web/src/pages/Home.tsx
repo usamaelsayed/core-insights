@@ -5,6 +5,7 @@ import { Async, Card, Kpi } from "../components/ui";
 import { date as fmtDate, egp, n, today } from "../format";
 import { roleKey, useI18n } from "../i18n";
 import { APPS, useCompany, visibleApps } from "../Layout";
+import { MyCoverage } from "./VisitOverview";
 import { useApi, useSession } from "../session";
 
 type Dash = {
@@ -71,6 +72,7 @@ export function Home() {
       )}
 
       {mine && <Workday m={mine} />}
+      {isRep && mine && <MyCoverage month={today().slice(0, 7)} />}
       {mine && myTarget.data?.monthResult && <TargetCard d={myTarget.data} />}
 
       {!isRep && <Snapshot s={summary.data} hr={hrAdmin ? hr.data : undefined} dash={dash.data} />}
@@ -130,7 +132,7 @@ function Bar({ label, value, of, unit }: { label: string; value: number; of: num
   const r = ratio(value, of);
   return (
     <div className="prog">
-      <div className="prog-head"><span>{label}</span><b>{n(value)} / {n(of)}{unit ? ` ${unit}` : ""} · {Math.round(r * 100)}%</b></div>
+      <div className="prog-head"><span>{label}</span><b>{n(value)} / {n(of)}{unit ? ` ${unit}` : ""} · {of > 0 ? Math.min(100, Math.round((100 * value) / of)) : 0}%</b></div>
       <div className="prog-track"><div className="prog-fill" style={{ width: `${r * 100}%` }} /></div>
     </div>
   );

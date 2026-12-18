@@ -823,3 +823,22 @@ td.pick-col input:disabled { cursor: not-allowed; opacity: .35; }
 .tp-item { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; padding: 5px 0; border-top: 1px solid var(--line); }
 .tp-item.done > :last-child { color: var(--good); }
 .tp-item.missed > :last-child { color: var(--bad); }
+
+/* visit overview */
+.ov { display: grid; gap: 16px; }
+.ov > *, .ov .grid-2 > .card { margin: 0; min-width: 0; }
+.ov .grid-2 { gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); }
+.ov-list { scroll-margin-top: 76px; }
+.ov-list .periods, .rp-sub { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.ov-bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.ov-bars li > button { display: block; width: 100%; text-align: start; background: none; border: 0; padding: 0; font: inherit; height: auto; min-height: 0; white-space: normal; }
+.ov-bars li > button:hover b { color: var(--brand-2); text-decoration: underline; }
+.ov-bar-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 5px; font-size: 14px; }
+.ov-track { display: flex; gap: 2px; height: 14px; border-radius: 4px; overflow: hidden; margin-bottom: 3px; }
+.ov-track > span { flex-basis: 0; min-width: 3px; }
+.rp-sub { margin-top: -4px; }
+.rp-sub .chip, .ov-list .chip { cursor: pointer; }
+.rp-sub .chip.on, .ov-list .chip.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+.pie-legend li.clickable { cursor: pointer; min-height: 32px; }
+.home .ov { margin-block: 16px; }
+@media (max-width: 640px) { .ov .chart .axis { font-size: 20px; } }

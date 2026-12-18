@@ -122,12 +122,12 @@ export function visibleGroups(app: AppDef, role: string, limited: boolean, dotte
     .map((g) => ({ ...g, items: g.items.filter((n) => (linked || !PERSONAL_PAGES.includes(n.to)) && (extra(n.to) || ((!n.roles || n.roles.includes(role)) && !(n.roles === FIN && limited) && (role !== "rep" || REP_PAGES.has(n.to))))) }))
     .filter((g) => g.items.length);
 }
-/** The apps this member can open, each with the page it opens on (managers open Visits on the team page). */
+/** The apps this member can open, each with the page it opens on (managers open Visits on the reports overview). */
 export function visibleApps(role: string, limited: boolean, dotted = false, linked = true) {
   return APPS.filter((a) => !a.roles || a.roles.includes(role))
     .map((a) => {
       const items = visibleGroups(a, role, limited, dotted, linked).flatMap((g) => g.items);
-      const team = role !== "rep" ? items.find((i) => i.to === "crm-team") : undefined;
+      const team = role !== "rep" ? items.find((i) => i.to === "crm-reports") : undefined;
       return { app: a, first: (team ?? items[0])?.to };
     })
     .filter((x): x is { app: AppDef; first: string } => !!x.first);

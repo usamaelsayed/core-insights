@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { egp, egpShort } from "../format";
+import { egp, egpShort, n } from "../format";
 import { useI18n } from "../i18n";
 
 type Month = { m: string; sales: number; collected: number };
@@ -88,10 +88,16 @@ export function RankBars({ rows }: { rows: { label: string; value: number; sub?:
 export const PIE_COLORS = ["#0f5f5c", "#d98a1c", "#3f7fbf", "#8a5cb8", "#c4504a", "#5a9e4b", "#b0892f", "#6b7a8f"];
 
 /** Share of a total as a donut with a legend (value and percent). Small slices beyond 7 are grouped as "other". */
-export function PieChart({ rows, label }: { rows: { label: string; value: number; sub?: string; color?: string }[]; label: string }) {
+export function PieChart({ rows, label, count, unit, ordered, onPick }: {
+  rows: { label: string; value: number; sub?: string; color?: string }[]; label: string;
+  /** Plain counts (doctors, visits) instead of money; `ordered` keeps the given order; `onPick` gets the index in `rows`. */
+  count?: boolean; unit?: string; ordered?: boolean; onPick?: (i: number) => void;
+}) {
   const { t } = useI18n();
   const [hover, setHover] = useState<number | null>(null);
-  const pos = rows.filter((r) => r.value > 0).sort((a, b) => b.value - a.value);
+  const pos = rows.filter((r) => r.value > 0);
+  if (!ordered) pos.sort((a, b) => b.value - a.value);
+  const pick = (it: (typeof rows)[number]) => { if (onPick && rows.includes(it)) onPick(rows.indexOf(it)); };
   const items: typeof rows = pos.length > 8 ? [...pos.slice(0, 7), { label: t("other"), value: pos.slice(7).reduce((s, r) => s + r.value, 0) }] : pos;
   const total = items.reduce((s, r) => s + r.value, 0);
   if (!total) return <div className="state">{t("noData")}</div>;
@@ -115,18 +121,19 @@ export function PieChart({ rows, label }: { rows: { label: string; value: number
     <div className="pie">
       <svg viewBox={`0 0 ${C * 2} ${C * 2}`} role="img" aria-label={label}>
         {arcs.map((s) => (
-          <path key={s.i} d={s.d} fill={s.color} fillRule="evenodd" opacity={hover == null || hover === s.i ? 1 : 0.45}
+          <path key={s.i} d={s.d} fill={s.color} fillRule="evenodd" stroke="var(--card)" strokeWidth={count && items.length > 1 ? 2 : 0}
+            style={onPick && { cursor: "pointer" }} onClick={() => pick(items[s.i])} opacity={hover == null || hover === s.i ? 1 : 0.45}
             onMouseEnter={() => setHover(s.i)} onMouseLeave={() => setHover(null)} />
         ))}
-        <text x={C} y={C - 4} textAnchor="middle" className="pie-total num">{h ? `${Math.round((100 * h.value) / total)}%` : egpShort(net)}</text>
-        <text x={C} y={C + 14} textAnchor="middle" className="axis">{h ? h.label : t("egp")}</text>
+        <text x={C} y={C - 4} textAnchor="middle" className="pie-total num">{h ? `${Math.round((100 * h.value) / total)}%` : count ? n(net) : egpShort(net)}</text>
+        <text x={C} y={C + 14} textAnchor="middle" className="axis">{h ? h.label : unit ?? t("egp")}</text>
       </svg>
       <ul className="pie-legend">
         {items.map((it, i) => (
-          <li key={i} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} className={hover === i ? "on" : undefined}>
+          <li key={i} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} className={`${hover === i ? "on" : ""} ${onPick ? "clickable" : ""}`} onClick={() => pick(it)}>
             <i style={{ background: arcs[i].color }} />
             <span className="pl-label">{it.label}</span>
-            <span className="num">{egp(it.value, false)}</span>
+            <span className="num">{count ? n(it.value) : egp(it.value, false)}</span>
             <span className="num muted">{Math.round((1000 * it.value) / total) / 10}%</span>
           </li>
         ))}
