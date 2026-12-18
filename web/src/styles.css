@@ -842,3 +842,18 @@ td.pick-col input:disabled { cursor: not-allowed; opacity: .35; }
 .pie-legend li.clickable { cursor: pointer; min-height: 32px; }
 .home .ov { margin-block: 16px; }
 @media (max-width: 640px) { .ov .chart .axis { font-size: 20px; } }
+
+/* before and after the call */
+.pre-call { background: var(--brand-soft, #eef6f5); border-inline-start: 4px solid var(--brand); border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
+.pre-call h3 { margin: 0 0 6px; }
+.pre-call p { margin: 6px 0; }
+.pre-call-when b { font-size: 18px; }
+.pre-call-old { border-top: 1px solid var(--line); margin-top: 10px; }
+.past-call { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; margin: 8px 0; font-size: 14px; }
+.past-call dt { color: var(--muted); }
+.past-call dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+.visit-form .post-call { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 18px; }
+.last-seen { color: var(--brand); margin-top: 2px; }
+.outcome { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.outcome i { width: 9px; height: 9px; border-radius: 50%; }
+@media (min-width: 641px) { td.visit-notes { white-space: normal; min-width: 260px; } }

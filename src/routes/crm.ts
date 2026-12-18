@@ -475,7 +475,7 @@ crm.get("/crm/doctors/:id", async (c) => {
   if (!d || !seesBrick(c, d.brick_id)) return c.json({ error: "not_found" }, 404);
   const [visits, log] = await db.batch([
     db.prepare(
-      `SELECT v.id, v.date, e.full_name AS employee, v.loc_status AS locStatus, v.distance_m AS distanceM, v.feedback, v.plan_item_id IS NULL AS unplanned,
+      `SELECT v.id, v.date, e.full_name AS employee, v.loc_status AS locStatus, v.distance_m AS distanceM, v.feedback, v.outcome, v.next_step AS nextStep, v.plan_item_id IS NULL AS unplanned,
               v.lat IS NOT NULL AND v.lng IS NOT NULL AS located, de.full_name AS doubleWith, v.double_status AS doubleStatus,
               (SELECT GROUP_CONCAT(p.name, ' · ') FROM visit_products vp JOIN products p ON p.id = vp.product_id WHERE vp.visit_id = v.id) AS products,
               (SELECT GROUP_CONCAT(p.name || ' ×' || vs.qty, ' · ') FROM visit_samples vs JOIN products p ON p.id = vs.product_id WHERE vs.visit_id = v.id) AS samples
@@ -708,7 +708,7 @@ crm.post("/crm/plan/:id/submit", async (c) => {
 // ───────────────────────── Daily log ─────────────────────────
 
 const VISIT_COLS = `v.id, v.date, v.doctor_id AS doctorId, v.customer_id AS customerId, COALESCE(d.name, cu.name) AS name, d.specialty, d.potential, d.loyalty,
-  v.plan_item_id IS NULL AS unplanned, v.loc_status AS locStatus, v.distance_m AS distanceM, v.late, v.feedback, v.status,
+  v.plan_item_id IS NULL AS unplanned, v.loc_status AS locStatus, v.distance_m AS distanceM, v.late, v.feedback, v.outcome, v.next_step AS nextStep, v.status,
   de.full_name AS doubleWith, v.double_status AS doubleStatus, v.coach_rating AS coachRating, v.coach_note AS coachNote, e.full_name AS employee,
   (SELECT GROUP_CONCAT(p.name, ' · ') FROM visit_products vp JOIN products p ON p.id = vp.product_id WHERE vp.visit_id = v.id) AS products,
   (SELECT GROUP_CONCAT(p.name || ' ×' || vs.qty, ' · ') FROM visit_samples vs JOIN products p ON p.id = vs.product_id WHERE vs.visit_id = v.id) AS samples`;
@@ -737,7 +737,7 @@ crm.get("/crm/day", async (c) => {
   const t = today();
   const date = /^\d{4}-\d{2}-\d{2}$/.test(c.req.query("date") ?? "") ? c.req.query("date")! : t;
   const field = await fieldOf(db, co, me.id, t);
-  const [planned, visits, doctors, pharmacies, products] = await db.batch([
+  const [planned, visits, doctors, pharmacies, products, past] = await db.batch([
     db.prepare(
       `SELECT i.id, i.doctor_id AS doctorId, i.customer_id AS customerId, COALESCE(d.name, cu.name) AS name, d.specialty, d.potential, d.loyalty,
               COALESCE(d.place, cu.address) AS place, d.best_time AS bestTime,
@@ -750,6 +750,18 @@ crm.get("/crm/day", async (c) => {
                  WHERE d.company_id = ? AND d.status = 'approved' AND d.brick_id IN (${inList(field.bricks)}) ORDER BY d.name`).bind(co),
     db.prepare(`SELECT id, name FROM customers WHERE company_id = ? AND active = 1 AND brick_id IN (${inList(field.bricks)}) ORDER BY name`).bind(co),
     db.prepare("SELECT id, name FROM products WHERE company_id = ? AND active = 1 ORDER BY name").bind(co),
+    // Before the call: each doctor's last three visits up to this day, by anyone. Sent with the day so it works without signal.
+    db.prepare(
+      `SELECT x.doctorId, x.date, x.employee, x.feedback, x.outcome, x.nextStep, x.monthVisits,
+              (SELECT GROUP_CONCAT(p.name, ' · ') FROM visit_products vp JOIN products p ON p.id = vp.product_id WHERE vp.visit_id = x.id) AS products,
+              (SELECT GROUP_CONCAT(p.name || ' ×' || vs.qty, ' · ') FROM visit_samples vs JOIN products p ON p.id = vs.product_id WHERE vs.visit_id = x.id) AS samples
+         FROM (SELECT v.id, v.doctor_id AS doctorId, v.date, e.full_name AS employee, v.feedback, v.outcome, v.next_step AS nextStep,
+                      SUM(v.employee_id = ?2 AND substr(v.date, 1, 7) = substr(?3, 1, 7)) OVER (PARTITION BY v.doctor_id) AS monthVisits,
+                      ROW_NUMBER() OVER (PARTITION BY v.doctor_id ORDER BY v.date DESC, v.created_at DESC) AS k
+                 FROM visits v JOIN employees e ON e.id = v.employee_id JOIN doctors d ON d.id = v.doctor_id
+                WHERE v.company_id = ?1 AND v.status = 'done' AND v.date <= ?3 AND d.brick_id IN (${inList(field.bricks)})) x
+        WHERE x.k <= 3 ORDER BY x.doctorId, x.k`,
+    ).bind(co, me.id, date),
   ]);
   const bal = await sampleBalance(db, co, me.id);
   const names = new Map((products.results as { id: string; name: string }[]).map((p) => [p.id, p.name]));
@@ -761,7 +773,8 @@ crm.get("/crm/day", async (c) => {
     opened: await openedDays(db, co, me.id),
     planned: planned.results,
     visits: visits.results,
-    doctors: doctors.results,
+    doctors: (doctors.results as { potential: string; loyalty: string }[]).map((d) => ({ ...d, required: required(s, d.potential, d.loyalty) })),
+    past: past.results,
     pharmacies: pharmacies.results,
     products: products.results,
     samples: [...bal.entries()].map(([productId, x]) => ({ productId, name: names.get(productId) ?? "", ...x, left: x.issued - x.given })).filter((x) => x.issued || x.given),
@@ -789,6 +802,11 @@ crm.post("/crm/visits", async (c) => {
   if (!!doctorId === !!customerId) errors.doctorId = "required";
   const feedback = body?.feedback ? str(body.feedback, 500) : null;
   if (body?.feedback && !feedback) errors.feedback = "too_long";
+  // Not demanded here: visits saved on a phone by an older version are still accepted. The form asks for them.
+  const outcome = body?.outcome ? String(body.outcome) : null;
+  if (outcome && !["will_write", "interested", "hesitant", "refused"].includes(outcome)) errors.outcome = "invalid_choice";
+  const nextStep = body?.nextStep ? str(body.nextStep, 300) : null;
+  if (body?.nextStep && !nextStep) errors.nextStep = "too_long";
   const productIds: string[] = Array.isArray(body?.products) ? [...new Set((body!.products as unknown[]).filter((x): x is string => typeof x === "string"))] : [];
   if (productIds.length > s.maxProducts) errors.products = "too_many";
   const samples: { productId: string; qty: number }[] = Array.isArray(body?.samples)
@@ -859,7 +877,7 @@ crm.post("/crm/visits", async (c) => {
   const row = {
     id, company_id: co, employee_id: me.id, manager_employee_id: mgr?.manager_id ?? null, date, doctor_id: doctorId, customer_id: customerId,
     plan_item_id: item?.id ?? null, lat, lng, accuracy_m: accuracy, distance_m: distance, loc_status: locStatus, late: date < t ? 1 : 0,
-    feedback, double_employee_id: doubleId, double_status: doubleId ? "pending" : null, created_by: c.get("user").id,
+    feedback, outcome, next_step: nextStep, double_employee_id: doubleId, double_status: doubleId ? "pending" : null, created_by: c.get("user").id,
   };
   await db.batch([
     db.prepare(`INSERT INTO visits (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?").join(", ")})`).bind(...(Object.values(row) as (string | number | null)[])),

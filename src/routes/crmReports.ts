@@ -66,7 +66,7 @@ crmReports.get("/crm/reports/:kind", async (c) => {
     case "overview": {
       const s = await crmSettings(db, co);
       type D = { id: string; name: string; specialty: string; potential: string; loyalty: string; brickId: string; area: string | null; lastVisit: string | null };
-      type V = { doctorId: string | null; date: string; planned: number };
+      type V = { doctorId: string | null; date: string; planned: number; outcome: string | null; noted: number };
       const [docs, visits, cover, products] = await Promise.all([
         all<D>(
           `SELECT d.id, d.name, d.specialty, d.potential, d.loyalty, d.brick_id AS brickId, b.code AS area, x.last AS lastVisit
@@ -74,7 +74,7 @@ crmReports.get("/crm/reports/:kind", async (c) => {
              LEFT JOIN (SELECT doctor_id, MAX(date) AS last FROM visits WHERE company_id = ?1 AND status = 'done' AND doctor_id IS NOT NULL AND date <= ?3 GROUP BY doctor_id) x ON x.doctor_id = d.id
             WHERE d.company_id = ?1 AND d.status = 'approved' AND ${f.doctorArea} AND ?2 <> '' ORDER BY d.name`,
         ),
-        all<V>(`SELECT v.doctor_id AS doctorId, v.date, v.plan_item_id IS NOT NULL AS planned FROM visits v WHERE ${done} ORDER BY v.date, v.created_at`),
+        all<V>(`SELECT v.doctor_id AS doctorId, v.date, v.plan_item_id IS NOT NULL AS planned, v.outcome, COALESCE(v.feedback, '') <> '' AS noted FROM visits v WHERE ${done} ORDER BY v.date, v.created_at`),
         db.prepare(
           `SELECT r.employee_id AS employeeId, a.brick_id AS brickId FROM rep_brick_assignments a JOIN reps r ON r.id = a.rep_id
             WHERE a.company_id = ?1 AND r.employee_id IN (${f.emps}) AND a.valid_from <= ?2 AND (a.valid_to IS NULL OR a.valid_to >= ?2)`,
@@ -130,6 +130,12 @@ crmReports.get("/crm/reports/:kind", async (c) => {
           seen: rows.filter((d) => d.visits).length, notSeen: rows.filter((d) => !d.visits).length, never: rows.filter((d) => !d.lastVisit).length,
           inPlan: visits.filter((x) => x.planned).length, outPlan: visits.filter((x) => !x.planned).length, pharmacies: visits.filter((x) => !x.doctorId).length,
         },
+        calls: visits.filter((x) => x.doctorId).reduce((a, x) => {
+          a.visits++;
+          if (x.noted) a.noted++;
+          if (x.outcome) a.outcomes[x.outcome] = (a.outcomes[x.outcome] ?? 0) + 1;
+          return a;
+        }, { visits: 0, noted: 0, outcomes: {} as Record<string, number> }),
         pace: { days: pace, elapsed, left: days.filter((d) => d >= t).length, workers: byRep.length },
         byRep, byArea: by((d) => d.area ?? "—"), bySpecialty: by((d) => d.specialty), products,
         sameClass: docs.length >= 20 && size / docs.length >= 0.9 ? { potential: top.split(":")[0], loyalty: top.split(":")[1], share: Math.round((100 * size) / docs.length) } : null,
@@ -299,7 +305,7 @@ crmReports.get("/crm/reports/:kind", async (c) => {
       const rows = await all(
         `SELECT e.id, e.full_name AS name, m.full_name AS manager, COUNT(v.id) AS visits,
                 SUM(v.loc_status = 'ok' OR v.loc_status = 'first') AS located, SUM(v.loc_status = 'far') AS far, SUM(v.loc_status = 'none') AS noLocation,
-                SUM(v.late) AS late, SUM(v.double_status = 'confirmed') AS doubles, ROUND(AVG(v.coach_rating), 1) AS rating
+                SUM(v.late) AS late, SUM(COALESCE(v.feedback, '') <> '') AS noted, SUM(v.double_status = 'confirmed') AS doubles, ROUND(AVG(v.coach_rating), 1) AS rating
            FROM employees e LEFT JOIN employees m ON m.id = e.manager_id
            LEFT JOIN visits v ON v.employee_id = e.id AND ${done}
           WHERE e.company_id = ?1 AND e.id IN (${f.emps}) GROUP BY e.id ORDER BY m.full_name, e.full_name`,

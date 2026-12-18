@@ -29,6 +29,18 @@ export function ClassTag({ p, l }: { p?: string | null; l?: string | null }) {
   if (!p) return null;
   return <span className={`cls cls-${p}`}>{p}{l ? ` · ${t(LOY[l])}` : ""}</span>;
 }
+/** How the doctor responded: teal steps for a good response, amber and red for the rest. */
+export const OUTCOMES: { key: string; label: Key; color: string }[] = [
+  { key: "will_write", label: "pc_willWrite", color: "#0b4b49" },
+  { key: "interested", label: "pc_interested", color: "#4aa39b" },
+  { key: "hesitant", label: "pc_hesitant", color: "#d98a1c" },
+  { key: "refused", label: "pc_refused", color: "#b3382c" },
+];
+function OutcomeTag({ o }: { o?: string | null }) {
+  const { t } = useI18n();
+  const x = OUTCOMES.find((y) => y.key === o);
+  return x ? <span className="outcome"><i style={{ background: x.color }} />{t(x.label)}</span> : null;
+}
 function LocBadge({ s, d }: { s: string; d?: number | null }) {
   const { t } = useI18n();
   return <Badge value={LOC_TONE[s] ?? ""} label={`${t(LOC[s] ?? "locNone")}${d != null && s === "far" ? ` (${n(d)} m)` : ""}`} />;
@@ -55,15 +67,17 @@ function locate(): Promise<{ lat: number; lng: number; accuracy: number } | null
 type DayItem = { id: string; doctorId: string | null; customerId: string | null; name: string; specialty: string | null; potential: string | null; loyalty: string | null; place: string | null; bestTime: string | null; visitId: string | null };
 type Visit = {
   id: string; date: string; doctorId: string | null; customerId: string | null; name: string; specialty: string | null; potential: string | null; loyalty: string | null;
-  unplanned: number; locStatus: string; distanceM: number | null; late: number; feedback: string | null; status: string; doubleWith: string | null; doubleStatus: string | null;
+  unplanned: number; locStatus: string; distanceM: number | null; late: number; feedback: string | null; outcome: string | null; nextStep: string | null; status: string; doubleWith: string | null; doubleStatus: string | null;
   coachRating: number | null; coachNote: string | null; employee: string; joinable?: boolean; products: string | null; samples: string | null;
 };
 type Day = {
   employee: { id: string; name: string } | null; date: string; today: string; earliest: string; opened?: string[]; planned: DayItem[]; visits: Visit[];
-  doctors: { id: string; name: string; specialty: string; potential: string; loyalty: string; brick: string }[]; pharmacies: { id: string; name: string }[];
+  doctors: { id: string; name: string; specialty: string; potential: string; loyalty: string; brick: string; required?: number }[]; pharmacies: { id: string; name: string }[];
+  past?: PastVisit[];
   products: { id: string; name: string }[]; samples: { productId: string; name: string; issued: number; given: number; left: number }[];
   managers: { id: string; name: string }[]; maxProducts: number;
 };
+type PastVisit = { doctorId: string; date: string; employee: string; feedback: string | null; outcome: string | null; nextStep: string | null; monthVisits: number; products: string | null; samples: string | null };
 type Target = { doctorId?: string; customerId?: string; name: string };
 
 export function CrmToday() {
@@ -158,6 +172,7 @@ export function CrmToday() {
                           <div>
                             <div className="strong">{p.name} <ClassTag p={p.potential} l={p.loyalty} /></div>
                             <div className="muted small">{[p.specialty ?? t("pharmacy"), p.place, p.bestTime].filter(Boolean).join(" · ")}</div>
+                            {p.doctorId && !p.visitId && <LastSeen day={d} doctorId={p.doctorId} />}
                           </div>
                           {p.visitId ? <span className="badge good">✓ {t("visited")}</span>
                             : waiting(p, d.date) ? <span className="badge warn">⏳ {t("savedOnPhone")}</span>
@@ -223,12 +238,68 @@ function UnplannedPicker({ day, onPick }: { day: Day; onPick: (t: Target) => voi
       <ul className="visit-list compact">
         {shown.map((x) => (
           <li key={x.id} className="clickable" onClick={() => onPick(kind === "doctor" ? { doctorId: x.id, name: x.name } : { customerId: x.id, name: x.name })}>
-            <div><div className="strong">{x.name} <ClassTag p={x.p} l={x.l} /></div><div className="muted small">{x.sub}</div></div>
+            <div><div className="strong">{x.name} <ClassTag p={x.p} l={x.l} /></div><div className="muted small">{x.sub}</div>{kind === "doctor" && <LastSeen day={day} doctorId={x.id} />}</div>
           </li>
         ))}
         {!shown.length && <li className="muted">{kind === "doctor" ? t("noApprovedDoctors") : t("noData")}</li>}
       </ul>
     </div>
+  );
+}
+
+const daysFrom = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
+function useAgo() {
+  const { t } = useI18n();
+  return (k: number) => (k <= 0 ? t("pc_sameDay") : k === 1 ? t("pc_yesterday") : k === 2 ? t("pc_twoDays") : t(k <= 10 ? "pc_daysFew" : "pc_daysMany").replace("{n}", n(k)));
+}
+/** One line under a doctor's name: how long since the last visit. */
+function LastSeen({ day, doctorId }: { day: Day; doctorId: string }) {
+  const { t } = useI18n();
+  const ago = useAgo();
+  if (!day.past) return null;
+  const last = day.past.find((v) => v.doctorId === doctorId);
+  return <div className="small last-seen">{last ? `${t("lastVisit")}: ${ago(daysFrom(last.date, day.date))}` : t("pc_first")}</div>;
+}
+
+function PastCall({ v, old }: { v: PastVisit; old?: boolean }) {
+  const { t } = useI18n();
+  return (
+    <dl className="past-call">
+      <dt>{t("pc_comment")}</dt><dd>{v.feedback ?? <span className="muted">{t("pc_noComment")}</span>}</dd>
+      {v.outcome && <><dt>{t("pc_outcome")}</dt><dd><OutcomeTag o={v.outcome} /></dd></>}
+      {v.nextStep && <><dt>{t(old ? "pc_next" : "pc_agreed")}</dt><dd className="strong">{v.nextStep}</dd></>}
+      <dt>{t("productsDiscussed")}</dt><dd>{v.products ?? "—"}</dd>
+      {v.samples && <><dt>{t("samples")}</dt><dd>{v.samples}</dd></>}
+    </dl>
+  );
+}
+
+/** Before the call: when the doctor was last seen, what was said, and what was agreed. */
+function PreCall({ day, doctorId }: { day: Day; doctorId: string }) {
+  const { t } = useI18n();
+  const ago = useAgo();
+  const [more, setMore] = useState(false);
+  if (!day.past) return null;
+  const doc = day.doctors.find((d) => d.id === doctorId);
+  const [last, ...older] = day.past.filter((v) => v.doctorId === doctorId);
+  return (
+    <section className="pre-call">
+      <h3>{t("pc_before")}</h3>
+      {!last ? <p>{t("pc_firstLong")}</p> : (
+        <>
+          <p className="pre-call-when"><b>{ago(daysFrom(last.date, day.date))}</b> <span className="muted small">{fmtDate(last.date)} · {last.employee}</span></p>
+          <PastCall v={last} />
+        </>
+      )}
+      <p className="muted small">
+        {doc?.required != null && t("pc_month").replace("{a}", n(last?.monthVisits ?? 0)).replace("{b}", n(doc.required))}
+        {" "}{doc && <ClassTag p={doc.potential} l={doc.loyalty} />}
+      </p>
+      {older.length > 0 && <button type="button" className="small" onClick={() => setMore(!more)}>{more ? t("ov_less") : `${t("pc_older")} (${n(older.length)})`}</button>}
+      {more && older.map((v, i) => (
+        <div key={i} className="pre-call-old"><p className="small strong">{fmtDate(v.date)} · {v.employee}</p><PastCall v={v} old /></div>
+      ))}
+    </section>
   );
 }
 
@@ -240,6 +311,8 @@ function VisitForm({ day, target, onCancel, onSaved }: { day: Day; target: Targe
   const [samples, setSamples] = useState<Record<string, string>>({});
   const [double, setDouble] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [outcome, setOutcome] = useState("");
+  const [nextStep, setNextStep] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const withSamples = day.samples.filter((s) => s.left > 0);
@@ -249,13 +322,14 @@ function VisitForm({ day, target, onCancel, onSaved }: { day: Day; target: Targe
 
   const save = async () => {
     setErr(null);
+    if (target.doctorId && (!outcome || !feedback.trim())) { setErr(t(!outcome ? "pc_needOutcome" : "pc_needComment")); return; }
     setBusy(t("gettingLocation"));
     const loc = await locate();
     setBusy(t("saving"));
     const body = {
           date: day.date, doctorId: target.doctorId, customerId: target.customerId, products,
           samples: Object.entries(samples).filter(([, q]) => q && Number(q) > 0).map(([productId, q]) => ({ productId, qty: Number(q) })),
-          doubleEmployeeId: double || null, feedback: feedback || null,
+          doubleEmployeeId: double || null, feedback: feedback.trim() || null, outcome: outcome || null, nextStep: nextStep.trim() || null,
           ...(loc ?? {}),
         };
     try {
@@ -274,6 +348,7 @@ function VisitForm({ day, target, onCancel, onSaved }: { day: Day; target: Targe
 
   return (
     <Card title={`${t("logVisit")}: ${target.name}`} className="visit-form">
+      {target.doctorId && <PreCall day={day} doctorId={target.doctorId} />}
       <h3>{t("productsDiscussed")} <span className="muted small">({t("upTo")} {day.maxProducts})</span></h3>
       <div className="chips">
         {day.products.map((p) => (
@@ -308,10 +383,27 @@ function VisitForm({ day, target, onCancel, onSaved }: { day: Day; target: Targe
           </select>
         </label>
       )}
+      {target.doctorId && (
+        <>
+          <h3 className="post-call">{t("pc_after")}</h3>
+          <div className="field">
+            <span id="pc-outcome">{t("pc_outcome")}</span>
+            <div className="chips" role="group" aria-labelledby="pc-outcome">
+              {OUTCOMES.map((o) => <button key={o.key} type="button" aria-pressed={outcome === o.key} className={`chip ${outcome === o.key ? "on" : ""}`} onClick={() => setOutcome(outcome === o.key ? "" : o.key)}>{t(o.label)}</button>)}
+            </div>
+          </div>
+        </>
+      )}
       <label className="field">
-        <span>{t("visitFeedback")}</span>
-        <textarea rows={3} value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder={t("visitFeedbackHint")} />
+        <span>{target.doctorId ? t("pc_whatHappened") : t("visitFeedback")}</span>
+        <textarea rows={3} maxLength={500} value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder={t("visitFeedbackHint")} />
       </label>
+      {target.doctorId && (
+        <label className="field">
+          <span>{t("pc_next")} <span className="muted small">({t("pc_optional")})</span></span>
+          <textarea rows={2} maxLength={300} value={nextStep} onChange={(e) => setNextStep(e.target.value)} placeholder={t("pc_nextHint")} />
+        </label>
+      )}
       {err && <div className="form-error">{err}</div>}
       <div className="entry-actions">
         <button onClick={onCancel} disabled={!!busy}>{t("cancel")}</button>
@@ -721,12 +813,12 @@ function VisitTable({ rows, showEmployee, showName, onJoined }: { rows: Visit[];
     { key: "date", label: t("date"), render: (v) => <>{fmtDate(v.date)}{v.late ? <span className="muted small"> ({t("lateLog")})</span> : null}</> },
     ...(showEmployee ? [{ key: "employee", label: t("rep") } as Col<Visit>] : []),
     ...(showName ? [{ key: "name", label: t("doctor"), className: "strong", render: (v: Visit) => <>{v.name} <ClassTag p={v.potential} l={v.loyalty} /></> } as Col<Visit>] : []),
+    { key: "feedback", label: t("visitFeedback"), className: "visit-notes", render: (v) => <><OutcomeTag o={v.outcome} /> <span className="muted">{[v.feedback, v.nextStep && `${t("pc_next")}: ${v.nextStep}`, v.coachNote].filter(Boolean).join(" · ")}</span></> },
     { key: "unplanned", label: t("plan"), render: (v) => (v.unplanned ? <Badge value="pending" label={t("unplanned")} /> : t("planned")) },
     { key: "products", label: t("productsDiscussed"), render: (v) => v.products ?? "—" },
     { key: "samples", label: t("samples"), render: (v) => v.samples ?? "—" },
     { key: "loc", label: t("location"), render: (v) => <LocBadge s={v.locStatus} d={v.distanceM} /> },
     { key: "doubleWith", label: t("doubleVisit"), render: (v) => (v.joinable && onJoined && !(v.doubleWith && v.doubleStatus !== "denied") ? <button type="button" className="small" onClick={() => setJoining(v)}>{t("iWasThere")}</button> : v.doubleWith ? <>{v.doubleWith} {v.doubleStatus && <Badge value={v.doubleStatus === "confirmed" ? "approved" : v.doubleStatus === "denied" ? "rejected" : "pending"} label={t(v.doubleStatus as Key)} />}{v.coachRating ? ` ${"★".repeat(v.coachRating)}` : ""}</> : "—") },
-    { key: "feedback", label: t("visitFeedback"), render: (v) => <span className="muted">{[v.feedback, v.coachNote].filter(Boolean).join(" · ")}</span> },
   ];
   return (
     <>
@@ -872,7 +964,7 @@ function CoachCard({ v, onDone, join, onCancel }: { v: Visit; onDone: () => void
   const { companyId } = useParams();
   return (
     <Card title={`${join ? t("joinVisitTitle") + ": " : ""}${v.employee} · ${v.name}`} extra={<span className="muted small">{fmtDate(v.date)}</span>}>
-      <p className="muted small">{[v.products, v.feedback].filter(Boolean).join(" · ")}</p>
+      <p className="muted small"><OutcomeTag o={v.outcome} /> {[v.products, v.feedback, v.nextStep && `${t("pc_next")}: ${v.nextStep}`].filter(Boolean).join(" · ")}</p>
       <EntityForm
         fields={[
           { key: "rating", label: t("coachRating"), type: "select", options: [5, 4, 3, 2, 1].map((x) => ({ value: String(x), label: "★".repeat(x) })) },

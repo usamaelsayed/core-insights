@@ -5,7 +5,7 @@ import { Async, Card, Kpi, Table } from "../components/ui";
 import { date as fmtDate, n } from "../format";
 import { useI18n } from "../i18n";
 import { useApi } from "../session";
-import { ClassTag } from "./Crm";
+import { ClassTag, OUTCOMES } from "./Crm";
 
 /** The month's coverage in charts: who was seen, how often, what is left, and where to go next. */
 
@@ -18,6 +18,7 @@ export type Overview = {
   byRep: Group[]; byArea: Group[]; bySpecialty: Group[];
   products: { label: string; value: number; doctors: number }[];
   sameClass: { potential: string; loyalty: string; share: number } | null;
+  calls: { visits: number; noted: number; outcomes: Record<string, number> };
   docs: OverDoc[];
 };
 
@@ -176,6 +177,13 @@ export function VisitOverview({ d, onRep }: { d: Overview; onRep?: (id: string) 
           <PieChart ordered count unit={t("ov_visit")} label={t("ov_plan")}
             rows={[{ label: t("ov_inPlan"), value: x.inPlan, color: STEPS[2] }, { label: t("ov_outPlan"), value: x.outPlan, color: NONE }]} />
           {x.pharmacies > 0 && <p className="muted small">{t("rp_pharmacyVisits")}: {n(x.pharmacies)}</p>}
+        </Card>
+        <Card title={t("ov_calls")}>
+          <PieChart ordered count unit={t("ov_visit")} label={t("ov_calls")} rows={[
+            ...OUTCOMES.map((o) => ({ label: t(o.label), value: d.calls.outcomes[o.key] ?? 0, color: o.color })),
+            { label: t("pc_noOutcome"), value: d.calls.visits - Object.values(d.calls.outcomes).reduce((a, k) => a + k, 0), color: REST },
+          ]} />
+          <p className="muted small">{t("ov_noted").replace("{a}", n(d.calls.noted)).replace("{b}", n(d.calls.visits))}</p>
         </Card>
       </div>
 

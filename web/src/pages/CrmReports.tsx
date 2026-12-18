@@ -301,7 +301,7 @@ function Rest({ kind, d }: { kind: Kind; d: Head & Record<string, any> }) {
   }
 
   // quality
-  type R = { id: string; name: string; manager: string | null; visits: number; located: number; far: number; noLocation: number; late: number; doubles: number; rating: number | null };
+  type R = { id: string; name: string; manager: string | null; visits: number; located: number; far: number; noLocation: number; late: number; noted: number; doubles: number; rating: number | null };
   const rows = d.rows as R[];
   return (
     <Table<R> rows={rows} cols={[
@@ -312,6 +312,7 @@ function Rest({ kind, d }: { kind: Kind; d: Head & Record<string, any> }) {
       { key: "far", label: t("locFar"), num: true, render: (r) => (r.far ? <span className="bad-text">{n(r.far)}</span> : "0"), total: (x) => n(sum(x, (r) => r.far)) },
       { key: "noLocation", label: t("locNone"), num: true, total: (x) => n(sum(x, (r) => r.noLocation)) },
       { key: "late", label: t("rp_late"), num: true, total: (x) => n(sum(x, (r) => r.late)) },
+      { key: "noted", label: t("rp_noted"), num: true, value: (r) => r.noted, render: (r) => `${n(r.noted)} (${pct(r.noted, r.visits)})`, total: (x) => n(sum(x, (r) => r.noted)) },
       { key: "doubles", label: t("doubleVisits"), num: true, total: (x) => n(sum(x, (r) => r.doubles)) },
       { key: "rating", label: t("coachRating"), num: true, render: (r) => (r.rating == null ? "—" : `${r.rating} ★`) },
     ]} />
