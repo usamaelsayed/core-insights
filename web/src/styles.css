@@ -895,3 +895,4 @@ td.pick-col input:disabled { cursor: not-allowed; opacity: .35; }
 .lh-margins input { width: 70px; }
 .print-setup > section { min-width: 0; }
 .print-setup p, .print-setup .sub-head { white-space: normal; overflow-wrap: anywhere; }
+.nowrap { white-space: nowrap; }

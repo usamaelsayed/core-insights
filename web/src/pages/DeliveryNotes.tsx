@@ -141,10 +141,13 @@ export function PrintHead({ d, title, number }: { d: Record<string, any>; title:
         {d.companyLogo && <img className="inv-logo" src={d.companyLogo} alt="" />}
         <div>
           <div className="inv-co">{lang === "ar" ? d.companyAr : d.companyEn}</div>
-          <div className="muted">{[d.companyAddress, d.companyPhone, d.companyEmail, d.companyWebsite].filter(Boolean).map((x, k) => (
-            // Each part keeps its own direction, so numbers and e-mails are never reversed inside Arabic text.
-            <span key={k}>{k > 0 && " · "}{k === 0 ? x : <bdi dir="ltr">{x}</bdi>}</span>
-          ))}</div>
+          {/* Each part keeps its own direction, so numbers and e-mails are never reversed inside Arabic text. */}
+          {(d.companyAddress || d.companyPhone) && (
+            <div className="muted">{d.companyAddress}{d.companyAddress && d.companyPhone && " · "}{d.companyPhone && <bdi dir="ltr">{d.companyPhone}</bdi>}</div>
+          )}
+          {(d.companyEmail || d.companyWebsite) && (
+            <div className="muted nowrap">{[d.companyEmail, d.companyWebsite].filter(Boolean).map((x, k) => <span key={k}>{k > 0 && " · "}<bdi dir="ltr">{x}</bdi></span>)}</div>
+          )}
           {d.companyTaxId && <div className="muted small">{lang === "ar" ? "رقم التسجيل الضريبي" : "Tax ID"}: <bdi dir="ltr">{d.companyTaxId}</bdi></div>}
           {d.companyReg && <div className="muted small">{lang === "ar" ? "السجل التجاري" : "Commercial register"}: <bdi dir="ltr">{d.companyReg}</bdi></div>}
         </div>
