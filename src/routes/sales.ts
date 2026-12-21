@@ -93,9 +93,9 @@ sales.get("/invoices", async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT i.id, i.number, i.date, i.due_date AS dueDate, i.status, i.total, cu.id AS customerId, cu.name AS customer,
             b.code AS area, (SELECT COUNT(*) FROM sales_invoice_lines l WHERE l.invoice_id = i.id) AS lines,
-            i.store_id AS storeId, COALESCE(sr.name, st.name) AS store, st.kind AS storeKind
+            COALESCE(i.store_id, (SELECT m.store_id FROM stock_movements m WHERE m.source_type = 'sales_invoice' AND m.source_id = i.id AND m.type = 'sale' LIMIT 1)) AS storeId, COALESCE(sr.name, st.name) AS store, st.kind AS storeKind
        FROM sales_invoices i JOIN customers cu ON cu.id = i.customer_id LEFT JOIN bricks b ON b.id = cu.brick_id
-       LEFT JOIN stores st ON st.id = i.store_id LEFT JOIN reps sr ON sr.id = st.rep_id
+       LEFT JOIN stores st ON st.id = COALESCE(i.store_id, (SELECT m.store_id FROM stock_movements m WHERE m.source_type = 'sales_invoice' AND m.source_id = i.id AND m.type = 'sale' LIMIT 1)) LEFT JOIN reps sr ON sr.id = st.rep_id
       WHERE i.company_id = ? AND i.date BETWEEN ? AND ? AND ${scope.sql} AND (? = '' OR i.number = ? OR cu.name LIKE ?)
       ORDER BY i.date DESC, CAST(i.number AS INTEGER) DESC LIMIT ${LIMIT}`,
   )
@@ -111,14 +111,14 @@ sales.get("/invoices/:id", async (c) => {
     .prepare(
       `SELECT i.*, cu.name AS customer, cu.code AS customerCode, cu.address AS customerAddress, cu.phone AS customerPhone,
               b.code AS brick, t.name AS territory, rg.name AS region, rp.name AS rep,
-              COALESCE(sr.name, st.name) AS store, st.kind AS storeKind,
+              st.id AS store_id, COALESCE(sr.name, st.name) AS store, st.kind AS storeKind,
               (SELECT COUNT(*) FROM credit_notes cn WHERE cn.company_id = i.company_id AND cn.invoice_id = i.id AND cn.status <> 'void') AS returns,
               co.name_ar AS companyAr, co.name_en AS companyEn, co.address AS companyAddress, co.phone AS companyPhone,
               co.email AS companyEmail, co.website AS companyWebsite, co.tax_id AS companyTaxId, co.commercial_reg AS companyReg, co.brand_logo AS companyLogo
          FROM sales_invoices i JOIN customers cu ON cu.id = i.customer_id JOIN companies co ON co.id = i.company_id
          LEFT JOIN bricks b ON b.id = i.brick_id LEFT JOIN territories t ON t.id = b.territory_id
          LEFT JOIN regions rg ON rg.id = t.region_id LEFT JOIN reps rp ON rp.id = i.rep_id
-         LEFT JOIN stores st ON st.id = i.store_id LEFT JOIN reps sr ON sr.id = st.rep_id
+         LEFT JOIN stores st ON st.id = COALESCE(i.store_id, (SELECT m.store_id FROM stock_movements m WHERE m.source_type = 'sales_invoice' AND m.source_id = i.id AND m.type = 'sale' LIMIT 1)) LEFT JOIN reps sr ON sr.id = st.rep_id
         WHERE i.company_id = ? AND i.id = ? AND ${scope.sql}`,
     )
     .bind(c.get("companyId"), c.req.param("id"), ...scope.params)
