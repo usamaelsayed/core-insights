@@ -142,6 +142,7 @@ export function PrintHead({ d, title, number }: { d: Record<string, any>; title:
           <div className="inv-co">{lang === "ar" ? d.companyAr : d.companyEn}</div>
           <div className="muted">{[d.companyAddress, d.companyPhone, d.companyEmail, d.companyWebsite].filter(Boolean).join(" · ")}</div>
           {d.companyTaxId && <div className="muted small">{lang === "ar" ? "رقم التسجيل الضريبي" : "Tax ID"}: {d.companyTaxId}</div>}
+          {d.companyReg && <div className="muted small">{lang === "ar" ? "السجل التجاري" : "Commercial register"}: {d.companyReg}</div>}
         </div>
       </div>
       <div className="inv-title">

@@ -39,6 +39,7 @@ const SETTINGS: Spec = {
   email: { col: "email", check: v.optText(120) },
   website: { col: "website", check: v.optText(120) },
   taxId: { col: "tax_id", check: v.optText(40) },
+  commercialReg: { col: "commercial_reg", check: v.optText(40) },
   defaultCreditLimit: { col: "default_credit_limit", check: v.int(0, MONEY_MAX) },
   defaultTermsDays: { col: "default_terms_days", check: v.int(0, 365) },
   nearLimitBp: { col: "near_limit_bp", check: v.int(0, 10_000) },
@@ -53,7 +54,7 @@ const SETTINGS: Spec = {
 
 masters.get("/settings", async (c) => {
   const row = await c.env.DB.prepare(
-    `SELECT name_ar AS nameAr, name_en AS nameEn, address, phone, email, website, tax_id AS taxId,
+    `SELECT name_ar AS nameAr, name_en AS nameEn, address, phone, email, website, tax_id AS taxId, commercial_reg AS commercialReg,
             default_credit_limit AS defaultCreditLimit, default_terms_days AS defaultTermsDays, near_limit_bp AS nearLimitBp,
             default_vat_bp AS defaultVatBp, dormant_days AS dormantDays, expiry_warn_days AS expiryWarnDays,
             expiry_critical_days AS expiryCriticalDays, default_reorder_level AS defaultReorderLevel,

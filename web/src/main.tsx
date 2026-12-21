@@ -70,6 +70,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="receipts/new" element={<NewReceipt />} />
               <Route path="receipts/:receiptId/edit" element={<NewReceipt />} />
               <Route path="invoices/:invoiceId" element={<InvoiceView />} />
+              <Route path="invoices/:invoiceId/edit" element={<NewInvoice />} />
               <Route path="delivery-notes" element={<DeliveryNotes />} />
               <Route path="delivery-notes/new" element={<NewDeliveryNote />} />
               <Route path="delivery-notes/:noteId" element={<DeliveryNoteView />} />

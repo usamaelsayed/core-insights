@@ -1,4 +1,5 @@
 import { Link, useParams } from "react-router-dom";
+import { useStoreLabel } from "../components/stores";
 import { Async, Badge } from "../components/ui";
 import { date, egp, n } from "../format";
 import { useI18n } from "../i18n";
@@ -14,6 +15,7 @@ export function InvoiceView() {
   const { t } = useI18n();
   const { companyId, invoiceId } = useParams();
   const can = useCan();
+  const storeLabel = useStoreLabel();
   const role = useCompany()?.role ?? "";
   const q = useApi<{ invoice: Record<string, any>; lines: Line[] }>(`/c/${companyId}/invoices/${invoiceId}`);
 
@@ -28,6 +30,7 @@ export function InvoiceView() {
               <button className="link" onClick={() => history.back()}>{t("back")}</button>
               <div className="toolbar">
                 {can.invoice && i.status === "posted" && <Link className="button" to={`../returns/new?invoice=${invoiceId}`}>{t("newReturn")}</Link>}
+                {can.void && i.status === "posted" && !i.returns && <Link className="button" to="edit">{t("editInvoice")}</Link>}
                 {can.void && i.status === "posted" && <VoidButton path={`/c/${companyId}/invoices/${invoiceId}/void`} onDone={q.reload} />}
                 {["owner", "accountant", "sales_manager", "warehouse"].includes(role) && i.status === "posted" && <Link className="button" to={`../delivery-notes/new?invoice=${invoiceId}`}>{t("dnMake")}</Link>}
                 <button className="primary" onClick={() => window.print()}>{t("print")}</button>
@@ -47,6 +50,7 @@ export function InvoiceView() {
                   <div><dt>{t("date")}</dt><dd>{date(i.date)}</dd></div>
                   <div><dt>{t("dueDate")}</dt><dd>{date(i.due_date)}</dd></div>
                   <div><dt>{t("rep")}</dt><dd>{i.rep ?? "—"}</dd></div>
+                  {i.store && <div><dt>{t("fromStore")}</dt><dd>{storeLabel({ name: i.store, kind: i.storeKind })}</dd></div>}
                   <div><dt>{t("brick")}</dt><dd>{[i.region, i.territory, i.brick].filter(Boolean).join(" / ") || "—"}</dd></div>
                 </dl>
               </section>

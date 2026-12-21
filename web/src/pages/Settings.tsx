@@ -39,6 +39,7 @@ export function Settings() {
     { key: "email", label: t("email"), dir: "ltr" },
     { key: "website", label: t("website"), dir: "ltr" },
     { key: "taxId", label: t("taxId"), dir: "ltr" },
+    { key: "commercialReg", label: t("commercialReg"), dir: "ltr" },
   ];
   const rules: Field[] = [
     { key: "defaultVatBp", label: t("vatRate"), type: "pct", required: true },

@@ -31,7 +31,7 @@ delivery.get("/delivery-notes/:id", staff, async (c) => {
   const note = await db.prepare(
     `SELECT n.*, i.number AS invoiceNumber, u.full_name AS createdByName,
             co.name_ar AS companyAr, co.name_en AS companyEn, co.address AS companyAddress, co.phone AS companyPhone,
-            co.email AS companyEmail, co.website AS companyWebsite, co.tax_id AS companyTaxId, co.brand_logo AS companyLogo
+            co.email AS companyEmail, co.website AS companyWebsite, co.tax_id AS companyTaxId, co.commercial_reg AS companyReg, co.brand_logo AS companyLogo
        FROM delivery_notes n JOIN companies co ON co.id = n.company_id
        LEFT JOIN sales_invoices i ON i.id = n.invoice_id LEFT JOIN users u ON u.id = n.created_by
       WHERE n.company_id = ? AND n.id = ?`,

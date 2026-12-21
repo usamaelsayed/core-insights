@@ -21,17 +21,21 @@ type Problem = { code: string; [k: string]: unknown };
 let nextKey = 1;
 const blank = (): Line => ({ key: nextKey++, productId: "", qty: "", discount: "", price: "", batchId: "", overrideReason: "" });
 
+type Saved = { invoice: Record<string, any>; lines: { productId: string; batchId: string; overrideReason: string | null; qty: number; unitPrice: number; discountBp: number }[] };
+
+/** A new invoice, or (at invoices/:invoiceId/edit) changes to a posted one. */
 export function NewInvoice() {
   const { t } = useI18n();
   const problemText = useProblems();
-  const { companyId } = useParams();
+  const { companyId, invoiceId: editId } = useParams();
   const [params] = useSearchParams();
   const nav = useNavigate();
   const base = `/c/${companyId}`;
   // Which store the goods leave from: the main store, a branch or a rep's stock.
   const stores = useStores(base);
   const [storeId, setStoreId] = useState(mainStoreId(companyId!));
-  const products = useApi<Product[]>(`${base}/entry/products?storeId=${encodeURIComponent(storeId)}`);
+  const products = useApi<Product[]>(`${base}/entry/products?storeId=${encodeURIComponent(storeId)}${editId ? `&invoiceId=${editId}` : ""}`);
+  const saved = useApi<Saved>(editId ? `${base}/invoices/${editId}` : null);
   const [customer, setCustomer] = useState<EntryCustomer | null>(null);
   const [date, setDate] = useState(today());
   const [lines, setLines] = useState<Line[]>([blank()]);
@@ -40,6 +44,22 @@ export function NewInvoice() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [problems, setProblems] = useState<Problem[]>([]);
   const [busy, setBusy] = useState(false);
+
+  // Changing an invoice: start from what it holds now (same batches, prices and discounts).
+  const [loaded, setLoaded] = useState(!editId);
+  useEffect(() => {
+    const s = saved.data;
+    if (!s || loaded) return;
+    setLoaded(true);
+    setStoreId(s.invoice.store_id ?? mainStoreId(companyId!));
+    setDate(s.invoice.date);
+    setNotes(s.invoice.notes ?? "");
+    setLines(s.lines.map((l) => ({
+      ...blank(), productId: l.productId, qty: String(l.qty), price: String(l.unitPrice / 100),
+      discount: l.discountBp ? String(l.discountBp / 100) : "", batchId: l.batchId, overrideReason: l.overrideReason ?? "",
+    })));
+    api<EntryCustomer>(`${base}/entry/customers/${s.invoice.customer_id}`).then(setCustomer, () => {});
+  }, [saved.data, loaded, base, companyId]);
 
   // Opened from a customer card: start with that customer.
   useEffect(() => {
@@ -74,7 +94,7 @@ export function NewInvoice() {
     }
     let live = true;
     const timer = setTimeout(() => {
-      api<{ preview: Preview }>(`${base}/invoices?dryRun=1`, { body: payload })
+      api<{ preview: Preview }>(editId ? `${base}/invoices/${editId}?dryRun=1` : `${base}/invoices?dryRun=1`, { method: editId ? "PUT" : "POST", body: payload })
         .then((r) => live && (setPreview(r.preview), setProblems([])))
         .catch((e) => {
           if (!live || !(e instanceof ApiError)) return;
@@ -86,12 +106,12 @@ export function NewInvoice() {
       live = false;
       clearTimeout(timer);
     };
-  }, [base, payload, customer]);
+  }, [base, payload, customer, editId]);
 
   async function post() {
     setBusy(true);
     try {
-      const r = await api<{ id: string }>(`${base}/invoices`, { body: payload });
+      const r = await api<{ id: string }>(editId ? `${base}/invoices/${editId}` : `${base}/invoices`, { method: editId ? "PUT" : "POST", body: payload });
       nav(`../invoices/${r.id}`, { replace: true });
     } catch (e) {
       if (e instanceof ApiError) setProblems(e.body?.problems ?? [{ code: e.message }]);
@@ -101,6 +121,8 @@ export function NewInvoice() {
   }
 
   const set = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  // Batches the invoice already went out with: keeping them needs no reason.
+  const kept = new Set((editId ? saved.data?.lines ?? [] : []).map((l) => l.batchId));
   const prodById = new Map((products.data ?? []).map((p) => [p.id, p]));
   const over = preview?.creditStatus === "over_limit";
   const blocking = problems.filter((p) => p.code !== "credit_limit");
@@ -108,10 +130,14 @@ export function NewInvoice() {
 
   return (
     <>
-      <PageHead title={t("newInvoice")}>
-        <StorePicker stores={stores.data} kinds={["main", "branch", "rep"]} value={storeId} onChange={(id) => { setStoreId(id); setLines([blank()]); }} />
+      <PageHead title={editId ? `${t("editInvoice")} #${saved.data?.invoice.number ?? ""}` : t("newInvoice")}>
+        <StorePicker stores={stores.data} kinds={["main", "branch", "rep"]} label={t("fromStore")} value={storeId}
+          onChange={(id) => { setStoreId(id); setLines((ls) => (editId ? ls.map((l) => ({ ...l, batchId: "", overrideReason: "" })) : [blank()])); }} />
         <label>{t("date")} <DateInput value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
       </PageHead>
+
+      {editId && <p className="notice">{t("editInvoiceNote")}</p>}
+      {editId && saved.data?.invoice.status !== undefined && saved.data.invoice.status !== "posted" && <p className="state error">{t("prob_not_posted")}</p>}
 
       <Card title={t("customer")}>
         <CustomerPicker base={base} value={customer} onChange={setCustomer} />
@@ -141,7 +167,7 @@ export function NewInvoice() {
                   ))}
                 </select>
                 <button type="button" className="small" onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((x) => x.key !== l.key) : [blank()]))}>{t("remove")}</button>
-                {l.batchId && l.batchId !== firstBatch && (
+                {l.batchId && l.batchId !== firstBatch && !kept.has(l.batchId) && (
                   <input className="reason" placeholder={t("overrideReason")} value={l.overrideReason} onChange={(e) => set(l.key, { overrideReason: e.target.value })} />
                 )}
               </div>
@@ -198,7 +224,7 @@ export function NewInvoice() {
             </>
           )}
           <div className="entry-actions">
-            <button className="primary" disabled={!ready || busy} onClick={post}>{busy ? t("posting") : t("postInvoice")}</button>
+            <button className="primary" disabled={!ready || busy || !loaded} onClick={post}>{busy ? t("posting") : editId ? t("saveInvoiceEdit") : t("postInvoice")}</button>
           </div>
         </Card>
       )}

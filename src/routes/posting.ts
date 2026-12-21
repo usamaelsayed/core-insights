@@ -3,7 +3,7 @@ import { auditStmt, requireRole } from "../lib/guard";
 import { customerScope } from "../lib/scope";
 import { readJson, str } from "../lib/validate";
 import type { AppEnv } from "../types";
-import { postingStore, storeBatchesSql } from "../lib/stores";
+import { postingStore } from "../lib/stores";
 
 // Data entry: sales invoices and customer receipts.
 // Every posting runs as ONE D1 batch (a single transaction): the document, its
@@ -90,11 +90,11 @@ posting.get("/entry/products", async (c) => {
     `SELECT p.id, p.name, COALESCE(p.vat_bp, comp.default_vat_bp) AS vatBp,
             s.batch_id AS batchId, s.batch_no AS batchNo, s.expiry_date AS expiryDate, s.on_hand AS onHand, s.sale_price AS salePrice
        FROM products p JOIN companies comp ON comp.id = p.company_id
-       LEFT JOIN (${storeBatchesSql}) s ON s.product_id = p.id AND s.expiry_date > ?3
+       LEFT JOIN (${storeBatchesForSql}) s ON s.product_id = p.id AND s.expiry_date > ?4
       WHERE p.company_id = ?1 AND p.active = 1
       ORDER BY p.name, s.expiry_date`,
   )
-    .bind(co, store.id, t)
+    .bind(co, store.id, c.req.query("invoiceId") ?? "", t)
     .all<{ id: string; name: string; vatBp: number; batchId: string | null; batchNo: string; expiryDate: string; onHand: number; salePrice: number }>();
   const map = new Map<string, { id: string; name: string; vatBp: number; onHand: number; batches: unknown[] }>();
   for (const r of results) {
@@ -127,12 +127,23 @@ type PlanLine = {
   unitPrice: number; discountBp: number; vatBp: number; net: number; vat: number; unitCost: number; overrideReason: string | null;
 };
 
-posting.post("/invoices", canInvoice, async (c) => {
+/** The invoice being changed: its own stock counts as available again and its total leaves the balance. */
+type Editing = { id: string; customerId: string; total: number; batches: Set<string>; allocated: number };
+
+/**
+ * Stock of one store per batch, leaving out what one invoice took (?3; '' for none),
+ * so an invoice being changed can reuse its own goods.
+ */
+const storeBatchesForSql = `
+  SELECT b.id AS batch_id, b.product_id, b.batch_no, b.expiry_date, b.unit_cost, b.sale_price, x.on_hand
+    FROM (SELECT batch_id, SUM(qty) AS on_hand FROM stock_movements
+           WHERE company_id = ?1 AND store_id = ?2 AND NOT (source_type = 'sales_invoice' AND source_id = ?3)
+           GROUP BY batch_id HAVING SUM(qty) > 0) x JOIN batches b ON b.id = x.batch_id`;
+
+/** Checks and prices an invoice (new or changed) without writing anything. */
+async function planInvoice(c: Context<AppEnv>, body: Record<string, any> | null, dryRun: boolean, edit: Editing | null) {
   const db = c.env.DB;
   const co = c.get("companyId");
-  const user = c.get("user");
-  const dryRun = c.req.query("dryRun") === "1";
-  const body = await readJson(c);
   const problems: Problem[] = [];
 
   const date = typeof body?.date === "string" && ISO.test(body.date) ? body.date : null;
@@ -145,7 +156,7 @@ posting.post("/invoices", canInvoice, async (c) => {
   else if (!cu.active) problems.push({ code: "customer_inactive" });
   // The store the goods leave from: the main store, a branch, or a rep's stock.
   const store = await postingStore(c, body?.storeId, ["main", "branch", "rep"]);
-  if (!store) return c.json({ error: "invalid", problems: [{ code: "store_not_found" }] }, 422);
+  if (!store) return null;
 
   const rawLines = Array.isArray(body?.lines) ? (body!.lines as Record<string, unknown>[]) : [];
   if (!rawLines.length) problems.push({ code: "no_lines" });
@@ -160,11 +171,11 @@ posting.post("/invoices", canInvoice, async (c) => {
             `SELECT p.id AS product_id, p.name, COALESCE(p.vat_bp, comp.default_vat_bp) AS vat_bp,
                     s.batch_id, s.batch_no, s.expiry_date, s.on_hand, s.unit_cost, s.sale_price
                FROM products p JOIN companies comp ON comp.id = p.company_id
-               LEFT JOIN (${storeBatchesSql}) s ON s.product_id = p.id
-              WHERE p.company_id = ?1 AND p.active = 1 AND p.id IN (${productIds.map((_, i) => `?${i + 3}`).join(",")})
+               LEFT JOIN (${storeBatchesForSql}) s ON s.product_id = p.id
+              WHERE p.company_id = ?1 AND p.active = 1 AND p.id IN (${productIds.map((_, i) => `?${i + 4}`).join(",")})
               ORDER BY s.expiry_date`,
           )
-          .bind(co, store.id, ...productIds)
+          .bind(co, store.id, edit?.id ?? "", ...productIds)
           .all<{
             product_id: string; name: string; vat_bp: number; batch_id: string | null; batch_no: string; expiry_date: string;
             on_hand: number; unit_cost: number; sale_price: number;
@@ -204,8 +215,10 @@ posting.post("/invoices", canInvoice, async (c) => {
       const avail = left.get(s.batch_id!) ?? 0;
       if (avail < qty) return problems.push({ code: "insufficient_stock", line, product: s.name, available: avail });
       const fefoFirst = sellable[0]?.batch_id;
+      // Keeping the batch the invoice already went out with needs no new reason.
+      const kept = !!edit?.batches.has(s.batch_id!);
       const reason = fefoFirst && fefoFirst !== s.batch_id ? str(l.overrideReason, 200) : null;
-      if (fefoFirst && fefoFirst !== s.batch_id && !reason) return problems.push({ code: "override_reason_required", line, batchNo: s.batch_no });
+      if (fefoFirst && fefoFirst !== s.batch_id && !reason && !kept) return problems.push({ code: "override_reason_required", line, batchNo: s.batch_no });
       take(s, qty, reason);
     } else {
       const avail = sellable.reduce((sum, s) => sum + (left.get(s.batch_id!) ?? 0), 0);
@@ -223,7 +236,9 @@ posting.post("/invoices", canInvoice, async (c) => {
   const subtotal = plan.reduce((s, l) => s + l.net, 0);
   const vatTotal = plan.reduce((s, l) => s + l.vat, 0);
   const total = subtotal + vatTotal;
-  const balanceAfter = (cu?.balance ?? 0) + total;
+  const balanceBefore = (cu?.balance ?? 0) - (edit && cu && edit.customerId === cu.id ? edit.total : 0);
+  const balanceAfter = balanceBefore + total;
+  if (edit && total < edit.allocated) problems.push({ code: "below_paid", paid: edit.allocated });
   const limit = cu?.credit_limit ?? 0;
   const overLimit = !!cu && total > 0 && balanceAfter > limit;
   const creditReason = str(body?.creditOverrideReason, 300);
@@ -240,11 +255,22 @@ posting.post("/invoices", canInvoice, async (c) => {
     date: d, dueDate: addDays(d, cu?.terms_days ?? 0),
     lines: plan.map(({ unitCost, ...l }) => ({ ...l, nearExpiry: l.expiryDate <= critical })),
     subtotal, vatTotal, total,
-    balanceBefore: cu?.balance ?? 0, balanceAfter, creditLimit: limit,
+    balanceBefore, balanceAfter, creditLimit: limit,
     creditStatus: overLimit ? "over_limit" : cu && balanceAfter > (limit * cu.near_limit_bp) / 10_000 ? "near_limit" : "ok",
     canOverrideCredit: canOverrideCredit(c.get("role")),
   };
 
+  return { problems, preview, plan, cu, store, d, subtotal, vatTotal, total, notes, overLimit, creditReason, balanceAfter, limit };
+}
+
+posting.post("/invoices", canInvoice, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const user = c.get("user");
+  const dryRun = c.req.query("dryRun") === "1";
+  const r = await planInvoice(c, await readJson(c), dryRun, null);
+  if (!r) return c.json({ error: "invalid", problems: [{ code: "store_not_found" }] }, 422);
+  const { problems, preview, plan, cu, store, d, subtotal, vatTotal, total, notes, overLimit, creditReason, balanceAfter, limit } = r;
   if (problems.length) return c.json({ error: "invalid", problems, preview }, 422);
   if (dryRun) return c.json({ preview });
 
@@ -286,6 +312,81 @@ posting.post("/invoices", canInvoice, async (c) => {
   }
   const row = await db.prepare("SELECT number FROM sales_invoices WHERE id = ?").bind(id).first<{ number: string }>();
   return c.json({ id, number: row?.number, total }, 201);
+});
+
+/**
+ * Change a posted invoice: customer, date, store, lines, notes. Keeps its number.
+ * The goods it took go back to the store they left, and the new lines leave the
+ * chosen store, in the same transaction. Not allowed once a return is made against
+ * it, or below what receipts already paid of it.
+ */
+posting.put("/invoices/:id", canVoid, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const user = c.get("user");
+  const dryRun = c.req.query("dryRun") === "1";
+  const inv = await db
+    .prepare(
+      `SELECT i.id, i.number, i.status, i.total, i.customer_id, i.store_id, i.date, i.notes,
+              (SELECT COUNT(*) FROM credit_notes cn WHERE cn.company_id = i.company_id AND cn.invoice_id = i.id AND cn.status <> 'void') AS returns,
+              (SELECT COALESCE(SUM(a.amount), 0) FROM receipt_allocations a JOIN receipts r ON r.id = a.receipt_id WHERE a.invoice_id = i.id AND r.status = 'posted') AS allocated
+         FROM sales_invoices i WHERE i.company_id = ? AND i.id = ?`,
+    )
+    .bind(co, c.req.param("id"))
+    .first<{ id: string; number: string; status: string; total: number; customer_id: string; store_id: string; date: string; notes: string | null; returns: number; allocated: number }>();
+  if (!inv) return c.json({ error: "not_found" }, 404);
+  if (inv.status !== "posted") return c.json({ error: "invalid", problems: [{ code: "not_posted" }] }, 409);
+  if (inv.returns) return c.json({ error: "invalid", problems: [{ code: "has_returns" }] }, 409);
+  const { results: oldLines } = await db.prepare("SELECT batch_id, qty, unit_price, discount_bp FROM sales_invoice_lines WHERE invoice_id = ?").bind(inv.id)
+    .all<{ batch_id: string; qty: number; unit_price: number; discount_bp: number }>();
+  const edit: Editing = { id: inv.id, customerId: inv.customer_id, total: inv.total, batches: new Set(oldLines.map((l) => l.batch_id)), allocated: inv.allocated };
+  const r = await planInvoice(c, await readJson(c), dryRun, edit);
+  if (!r) return c.json({ error: "invalid", problems: [{ code: "store_not_found" }] }, 422);
+  const { problems, preview, plan, cu, store, d, subtotal, vatTotal, total, notes, overLimit, creditReason, balanceAfter, limit } = r;
+  if (problems.length) return c.json({ error: "invalid", problems, preview }, 422);
+  if (dryRun) return c.json({ preview });
+
+  // What the invoice holds now, per batch and store, to put back.
+  const { results: held } = await db
+    .prepare("SELECT batch_id, store_id, -SUM(qty) AS qty FROM stock_movements WHERE company_id = ? AND source_type = 'sales_invoice' AND source_id = ? GROUP BY batch_id, store_id HAVING SUM(qty) <> 0")
+    .bind(co, inv.id)
+    .all<{ batch_id: string; store_id: string; qty: number }>();
+  const move = (batch: string, qty: number, type: string, storeId: string) =>
+    db.prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id, store_id) VALUES (?, ?, ?, ?, ?, ?, 'sales_invoice', ?, ?)")
+      .bind(crypto.randomUUID(), co, batch, d, qty, type, inv.id, storeId);
+  const stmts: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `UPDATE sales_invoices SET date = ?, due_date = ?, customer_id = ?, brick_id = ?, rep_id = ?, subtotal = ?, vat_total = ?, total = ?, notes = ?, store_id = ?
+          WHERE id = ? AND status = 'posted'`,
+      )
+      .bind(d, preview.dueDate, cu!.id, cu!.brick_id, cu!.rep_id, subtotal, vatTotal, total, notes, store.id, inv.id),
+    db.prepare("DELETE FROM sales_invoice_lines WHERE invoice_id = ?").bind(inv.id),
+    ...held.map((h) => move(h.batch_id, h.qty, "void", h.store_id)),
+    ...plan.flatMap((l, i) => [
+      db
+        .prepare(
+          `INSERT INTO sales_invoice_lines (id, company_id, invoice_id, line_no, product_id, batch_id, qty, unit_price, discount_bp,
+                                            vat_bp, net_amount, vat_amount, unit_cost, batch_override_reason)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(crypto.randomUUID(), co, inv.id, i + 1, l.productId, l.batchId, l.qty, l.unitPrice, l.discountBp, l.vatBp, l.net, l.vat, l.unitCost, l.overrideReason),
+      move(l.batchId, -l.qty, "sale", store.id),
+    ]),
+    auditStmt(db, {
+      companyId: co, userId: user.id, entity: "sales_invoices", entityId: inv.id, action: "update",
+      before: { date: inv.date, customer: inv.customer_id, store: inv.store_id, total: inv.total, notes: inv.notes, lines: oldLines },
+      after: { date: d, customer: cu!.id, store: store.id, total, notes, lines: plan.map((l) => ({ batch_id: l.batchId, qty: l.qty, unit_price: l.unitPrice, discount_bp: l.discountBp })),
+               creditOverride: overLimit ? { reason: creditReason, balanceAfter, limit } : undefined },
+    }),
+  ];
+  try {
+    await db.batch(stmts);
+  } catch (e) {
+    if (String(e).includes("insufficient_stock")) return c.json({ error: "invalid", problems: [{ code: "stock_changed" }] }, 409);
+    throw e;
+  }
+  return c.json({ id: inv.id, number: inv.number, total });
 });
 
 posting.post("/invoices/:id/void", canVoid, async (c) => {

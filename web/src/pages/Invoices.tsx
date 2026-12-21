@@ -6,14 +6,16 @@ import { date, egp, today, yearStart } from "../format";
 import { useI18n } from "../i18n";
 import { useCan } from "../Layout";
 import { useApi } from "../session";
+import { useStoreLabel } from "../components/stores";
 
-type Row = { id: string; number: string; date: string; dueDate: string; status: string; total: number; customerId: string; customer: string; area: string | null; lines: number };
+type Row = { id: string; number: string; date: string; dueDate: string; status: string; total: number; customerId: string; customer: string; area: string | null; lines: number; store: string | null; storeKind: "main" | "branch" | "rep" | "transit" | null };
 
 export function Invoices() {
   const { t } = useI18n();
   const { companyId } = useParams();
   const nav = useNavigate();
   const can = useCan();
+  const storeLabel = useStoreLabel();
   const [range, setRange] = useState({ from: yearStart(), to: today() });
   const [q, setQ] = useState("");
   const dq = useDeferredValue(q.trim());
@@ -25,6 +27,7 @@ export function Invoices() {
     { key: "total", label: `${t("total")} (${t("egp")})`, num: true, render: (r) => egp(r.total), total: (rows) => egp(sum(rows.filter((r) => r.status === "posted"), (r) => r.total)) },
     { key: "status", label: t("status"), render: (r) => <Badge value={r.status} /> },
     { key: "date", label: t("date"), render: (r) => date(r.date) },
+    { key: "store", label: t("fromStore"), value: (r) => r.store ?? "", render: (r) => (r.store && r.storeKind ? storeLabel({ name: r.store, kind: r.storeKind }) : "—") },
     { key: "area", label: t("area"), render: (r) => r.area ?? <span className="muted">{t("noArea")}</span> },
     { key: "dueDate", label: t("dueDate"), render: (r) => date(r.dueDate), className: "col-minor" },
     { key: "lines", label: t("lines"), num: true, className: "col-minor" },
