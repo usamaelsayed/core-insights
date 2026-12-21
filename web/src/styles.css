@@ -877,8 +877,7 @@ td.pick-col input:disabled { cursor: not-allowed; opacity: .35; }
   body.has-letterhead { background: transparent; }
   body.has-letterhead :root, body.has-letterhead .invoice, body.has-letterhead .card { background: transparent; }
   .print-letterhead { display: block; position: fixed; top: 0; left: 0; width: 210mm; height: 297mm; z-index: -1; object-fit: fill; }
-  body.has-letterhead .inv-brand { display: none; }
-  body.has-letterhead .inv-head { justify-content: flex-end; }
+  body.has-letterhead .inv-logo { display: none; }
   body.with-stamp .print-stamp { display: block; width: 52mm; margin-inline-start: auto; margin-inline-end: 6mm; margin-top: 4mm; transform: rotate(-5deg); mix-blend-mode: multiply; break-inside: avoid; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
