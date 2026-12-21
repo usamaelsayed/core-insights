@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PrintButtons } from "../print";
 import { useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { EntityForm, send, useFieldError, type Field } from "../components/form";
@@ -141,7 +142,7 @@ export function OrgChart() {
   return (
     <>
       <PageHead title={t("orgChart")}>
-        <button onClick={() => window.print()}>{t("print")}</button>
+        <PrintButtons />
       </PageHead>
       <p className="hint">{t("orgChartHint")}</p>
       <Async q={emps}>

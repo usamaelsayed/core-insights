@@ -1,4 +1,5 @@
 import { Fragment, useState } from "react";
+import { PrintButtons } from "../print";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { cashflowWorkbook, saveXlsx, type Flow, type FlowLine } from "../cashflowExcel";
@@ -96,7 +97,7 @@ function IncomeExpenses() {
         <DateRange from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
         {canAdd && <Link className="button primary" to="../cash-book">{t("newEntry")}</Link>}
         <button onClick={exportExcel} disabled={exporting || !q.data?.months.length}>{t(exporting ? "exporting" : "exportExcel")}</button>
-        <button onClick={() => window.print()}>{t("print")}</button>
+        <PrintButtons />
       </PageHead>
       {exportErr && <div className="state error">{t("exportFailed")}</div>}
       <Async q={q}>

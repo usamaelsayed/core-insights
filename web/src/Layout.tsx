@@ -4,6 +4,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Loading } from "./components/ui";
 import { roleKey, useI18n, type Key } from "./i18n";
 import { useApi, useSession, type Company } from "./session";
+import { PrintFrame, type PrintAssets } from "./print";
 
 const STAFF = ["owner", "accountant", "sales_manager", "warehouse", "viewer"];
 const FIN = ["owner", "accountant", "sales_manager", "viewer"];
@@ -165,6 +166,14 @@ export function Layout() {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const scope = useApi<{ limited: boolean; dottedTeam?: number; linked?: boolean }>(companyId ? `/c/${companyId}/my-scope` : null);
+  // Stamp and letterhead for every printout; reloaded when they are changed in Settings.
+  const printAssets = useApi<PrintAssets>(companyId ? `/c/${companyId}/print-assets` : null);
+  useEffect(() => {
+    const again = () => printAssets.reload();
+    window.addEventListener("ci:print-assets", again);
+    return () => window.removeEventListener("ci:print-assets", again);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId]);
 
   // Some browser extensions hang for minutes inside their own click listener on
   // links that stay on screen (the sidebar). Handle a plain left click here, in
@@ -287,9 +296,11 @@ export function Layout() {
           <QuitButton />
         </div>
         <main className="content">
-          <ErrorBoundary key={loc.pathname} title={t("genericError")} reload={t("reloadPage")}>
-            <Outlet />
-          </ErrorBoundary>
+          <PrintFrame assets={printAssets.data ?? null}>
+            <ErrorBoundary key={loc.pathname} title={t("genericError")} reload={t("reloadPage")}>
+              <Outlet />
+            </ErrorBoundary>
+          </PrintFrame>
         </main>
       </div>
       {company.role === "rep" && (

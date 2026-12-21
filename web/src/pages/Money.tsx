@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PrintButtons } from "../print";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import { VoidButton } from "../components/entry";
@@ -254,7 +255,7 @@ export function ProfitLoss() {
     <>
       <PageHead title={t("pnl")}>
         <DateRange from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
-        <button onClick={() => window.print()}>{t("print")}</button>
+        <PrintButtons />
       </PageHead>
       <Async q={q}>
         {(p) => (

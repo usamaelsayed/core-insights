@@ -7,6 +7,7 @@ import { useI18n, type Key } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi, useSession } from "../session";
 import { Branding } from "./Branding";
+import { PrintSettings } from "./PrintSettings";
 import { CrmSettings } from "./Crm";
 import { PaySettings } from "./HrDesk";
 import { Organization } from "./Organization";
@@ -86,6 +87,7 @@ export function Settings() {
           )}
         </Async>
       )}
+      {tab === "company" && owner && <PrintSettings base={base} />}
       {tab === "company" && owner && <Branding base={base} />}
       {tab === "company" && owner && <DangerZone base={base} />}
       {tab === "users" && owner && <Team />}

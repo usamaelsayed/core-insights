@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PrintButtons } from "../print";
 import { Link, useParams } from "react-router-dom";
 import { qs } from "../api";
 import { Async, Card, DateRange, Kpi, PageHead, Table, type Col } from "../components/ui";
@@ -45,7 +46,7 @@ export function CustomerCard() {
               {can.invoice && <Link className="button" to={`../invoices/new?customer=${c.id}`}>{t("newInvoice")}</Link>}
               {can.receive && <Link className="button" to={`../receipts/new?customer=${c.id}`}>{t("newReceipt")}</Link>}
               {can.invoice && <Link className="button" to="edit">{t("edit")}</Link>}
-              <button onClick={() => window.print()}>{t("print")}</button>
+              <PrintButtons />
             </PageHead>
             <div className="kpis">
               <Kpi label={t("closingBalance")} value={egp(d.closing)} sub={t("egp")} tone={d.closing > c.limitEffective ? "bad" : undefined} />

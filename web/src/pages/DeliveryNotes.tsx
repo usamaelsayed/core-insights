@@ -1,4 +1,5 @@
 import { useDeferredValue, useEffect, useState } from "react";
+import { PrintButtons } from "../print";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, qs } from "../api";
 import { DateInput } from "../components/DateInput";
@@ -166,7 +167,7 @@ export function DeliveryNoteView() {
             <button className="link" onClick={() => history.back()}>{t("back")}</button>
             <div className="toolbar">
               {["owner", "accountant"].includes(role) && d.status === "active" && <VoidButton path={`/c/${companyId}/delivery-notes/${noteId}/void`} onDone={q.reload} />}
-              <button className="primary" onClick={() => window.print()}>{t("print")}</button>
+              <PrintButtons primary />
             </div>
           </div>
           <article className="invoice">

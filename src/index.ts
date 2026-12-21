@@ -5,6 +5,7 @@ import { delivery } from "./routes/delivery";
 import { readSession } from "./auth/session";
 import { auth } from "./routes/auth";
 import { brand, brandForHost, normalHost } from "./routes/brand";
+import { print } from "./routes/print";
 import { androidAppForHost, assetLinks } from "./lib/android";
 import { hr } from "./routes/hr";
 import { importRoute } from "./routes/import";
@@ -175,6 +176,7 @@ scoped.route("/", crm);
 scoped.route("/", activities);
 scoped.route("/", crmReports);
 scoped.route("/", brand);
+scoped.route("/", print);
 scoped.route("/", targets);
 scoped.route("/", delivery);
 

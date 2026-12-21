@@ -43,6 +43,7 @@ import { Settings } from "./pages/Settings";
 import { ImportCenter } from "./pages/ImportCenter";
 import { Adjustments, StockIn } from "./pages/StockIn";
 import { SessionProvider } from "./session";
+import "@fontsource-variable/cairo/wght.css";
 import "./styles.css";
 import { TargetById, TargetDetail, Targets } from "./pages/Targets";
 

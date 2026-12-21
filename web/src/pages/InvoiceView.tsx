@@ -1,4 +1,5 @@
 import { Link, useParams } from "react-router-dom";
+import { PrintButtons } from "../print";
 import { useStoreLabel } from "../components/stores";
 import { Async, Badge } from "../components/ui";
 import { date, egp, n } from "../format";
@@ -33,7 +34,7 @@ export function InvoiceView() {
                 {can.void && i.status === "posted" && !i.returns && <Link className="button" to="edit">{t("editInvoice")}</Link>}
                 {can.void && i.status === "posted" && <VoidButton path={`/c/${companyId}/invoices/${invoiceId}/void`} onDone={q.reload} />}
                 {["owner", "accountant", "sales_manager", "warehouse"].includes(role) && i.status === "posted" && <Link className="button" to={`../delivery-notes/new?invoice=${invoiceId}`}>{t("dnMake")}</Link>}
-                <button className="primary" onClick={() => window.print()}>{t("print")}</button>
+                <PrintButtons primary />
               </div>
             </div>
             <article className="invoice">
