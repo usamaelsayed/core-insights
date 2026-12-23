@@ -7,20 +7,24 @@ export type PrintAssets = { stamp: string | null; letterhead: string | null; top
 const Ctx = createContext<PrintAssets | null>(null);
 export const usePrintAssets = () => useContext(Ctx);
 
-/** Waits for the print font, so the first print does not fall back to another font. */
-async function fontsReady() {
-  try {
-    await Promise.all(["400 16px 'Cairo Variable'", "700 16px 'Cairo Variable'"].map((f) => document.fonts.load(f, "فاتورة Invoice 0123")));
-  } catch {
-    /* print with what there is */
-  }
-}
+const FONTS = ["400 16px 'Cairo Variable'", "700 16px 'Cairo Variable'"];
+const SAMPLE = "فاتورة Invoice 0123";
+const loadFonts = () => Promise.all(FONTS.map((f) => document.fonts.load(f, SAMPLE))).catch(() => undefined);
+const fontsLoaded = () => FONTS.every((f) => document.fonts.check(f, SAMPLE));
 
+let unstamp: number | undefined;
 export async function printPage(withStamp: boolean) {
-  await fontsReady();
+  // Phones may refuse to print unless it happens right in the tap, so only wait
+  // for a font that is really missing, and never for long on a slow connection.
+  if (!fontsLoaded()) await Promise.race([loadFonts(), new Promise((r) => setTimeout(r, 1500))]);
+  window.clearTimeout(unstamp);
   document.body.classList.toggle("with-stamp", withStamp);
-  const done = () => { document.body.classList.remove("with-stamp"); window.removeEventListener("afterprint", done); };
-  window.addEventListener("afterprint", done);
+  // Some phones say "printed" while the preview is still being drawn, so the
+  // stamp stays on for a while after that. It never shows on screen.
+  window.addEventListener("afterprint", () => {
+    window.clearTimeout(unstamp);
+    unstamp = window.setTimeout(() => document.body.classList.remove("with-stamp"), 60_000);
+  }, { once: true });
   window.print();
 }
 
@@ -28,6 +32,11 @@ export async function printPage(withStamp: boolean) {
 export function PrintButtons({ primary }: { primary?: boolean }) {
   const { t } = useI18n();
   const a = usePrintAssets();
+  // Have the print font ready before the button is pressed.
+  useEffect(() => {
+    void loadFonts();
+    return () => document.body.classList.remove("with-stamp");
+  }, []);
   return (
     <>
       <button className={primary ? "primary" : undefined} onClick={() => printPage(false)}>{t("print")}</button>

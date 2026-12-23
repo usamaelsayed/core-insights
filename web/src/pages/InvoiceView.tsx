@@ -55,7 +55,7 @@ export function InvoiceView() {
                   <div><dt>{t("brick")}</dt><dd>{[i.region, i.territory, i.brick].filter(Boolean).join(" / ") || "—"}</dd></div>
                 </dl>
               </section>
-              <table className="inv-lines">
+              <table className="inv-lines cards">
                 <thead>
                   <tr>
                     <th>#</th><th>{t("product")}</th><th>{t("batch")}</th><th>{t("expiry")}</th>
@@ -66,9 +66,10 @@ export function InvoiceView() {
                 <tbody>
                   {lines.map((l) => (
                     <tr key={l.lineNo}>
-                      <td>{l.lineNo}</td><td>{l.product}</td><td>{l.batchNo}</td><td>{date(l.expiryDate)}</td>
-                      <td className="num">{n(l.qty)}</td><td className="num">{egp(l.unitPrice)}</td>
-                      <td className="num">{l.discountBp ? `${n(l.discountBp / 100)}%` : "—"}</td><td className="num">{egp(l.net)}</td>
+                      <td className="line-no">{l.lineNo}</td><td className="line-product">{l.product}</td>
+                      <td data-label={t("batch")}>{l.batchNo}</td><td data-label={t("expiry")}>{date(l.expiryDate)}</td>
+                      <td className="num" data-label={t("qty")}>{n(l.qty)}</td><td className="num" data-label={t("unitPrice")}>{egp(l.unitPrice)}</td>
+                      <td className="num" data-label={t("discount")}>{l.discountBp ? `${n(l.discountBp / 100)}%` : "—"}</td><td className="num" data-label={t("net")}>{egp(l.net)}</td>
                     </tr>
                   ))}
                 </tbody>
