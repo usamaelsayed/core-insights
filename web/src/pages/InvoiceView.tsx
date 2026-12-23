@@ -9,7 +9,42 @@ import { useCan, useCompany } from "../Layout";
 import { PrintHead } from "./DeliveryNotes";
 import { useApi } from "../session";
 
-type Line = { lineNo: number; product: string; batchNo: string; expiryDate: string; qty: number; unitPrice: number; discountBp: number; net: number; vat: number };
+export type InvoiceLine = { lineNo: number; product: string; batchNo: string; expiryDate: string; qty: number; unitPrice: number; discountBp: number; net: number; vat: number };
+
+/** The items and totals, as printed on invoices and sample invoices. */
+export function InvoiceLines({ lines, total }: { lines: InvoiceLine[]; total: number }) {
+  const { t } = useI18n();
+  const subtotal = lines.reduce((s, l) => s + l.net, 0);
+  const vat = lines.reduce((s, l) => s + l.vat, 0);
+  return (
+    <>
+      <table className="inv-lines cards">
+        <thead>
+          <tr>
+            <th>#</th><th>{t("product")}</th><th>{t("batch")}</th><th>{t("expiry")}</th>
+            <th className="num">{t("qty")}</th><th className="num">{t("unitPrice")}</th>
+            <th className="num">{t("discount")}</th><th className="num">{t("net")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lines.map((l) => (
+            <tr key={l.lineNo}>
+              <td className="line-no">{l.lineNo}</td><td className="line-product">{l.product}</td>
+              <td data-label={t("batch")}>{l.batchNo}</td><td data-label={t("expiry")}>{date(l.expiryDate)}</td>
+              <td className="num" data-label={t("qty")}>{n(l.qty)}</td><td className="num" data-label={t("unitPrice")}>{egp(l.unitPrice)}</td>
+              <td className="num" data-label={t("discount")}>{l.discountBp ? `${n(l.discountBp / 100)}%` : "—"}</td><td className="num" data-label={t("net")}>{egp(l.net)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="inv-totals">
+        <div><span>{t("subtotal")}</span><span className="num">{egp(subtotal)}</span></div>
+        {vat > 0 && <div><span>{t("vat")}</span><span className="num">{egp(vat)}</span></div>}
+        <div className="grand"><span>{t("total")} ({t("egp")})</span><span className="num">{egp(total)}</span></div>
+      </div>
+    </>
+  );
+}
 
 /** Printable invoice. Uses the company's details from settings. */
 export function InvoiceView() {
@@ -18,13 +53,11 @@ export function InvoiceView() {
   const can = useCan();
   const storeLabel = useStoreLabel();
   const role = useCompany()?.role ?? "";
-  const q = useApi<{ invoice: Record<string, any>; lines: Line[] }>(`/c/${companyId}/invoices/${invoiceId}`);
+  const q = useApi<{ invoice: Record<string, any>; lines: InvoiceLine[] }>(`/c/${companyId}/invoices/${invoiceId}`);
 
   return (
     <Async q={q}>
       {({ invoice: i, lines }) => {
-        const subtotal = lines.reduce((s, l) => s + l.net, 0);
-        const vat = lines.reduce((s, l) => s + l.vat, 0);
         return (
           <>
             <div className="page-head no-print">
@@ -55,30 +88,7 @@ export function InvoiceView() {
                   <div><dt>{t("brick")}</dt><dd>{[i.region, i.territory, i.brick].filter(Boolean).join(" / ") || "—"}</dd></div>
                 </dl>
               </section>
-              <table className="inv-lines cards">
-                <thead>
-                  <tr>
-                    <th>#</th><th>{t("product")}</th><th>{t("batch")}</th><th>{t("expiry")}</th>
-                    <th className="num">{t("qty")}</th><th className="num">{t("unitPrice")}</th>
-                    <th className="num">{t("discount")}</th><th className="num">{t("net")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {lines.map((l) => (
-                    <tr key={l.lineNo}>
-                      <td className="line-no">{l.lineNo}</td><td className="line-product">{l.product}</td>
-                      <td data-label={t("batch")}>{l.batchNo}</td><td data-label={t("expiry")}>{date(l.expiryDate)}</td>
-                      <td className="num" data-label={t("qty")}>{n(l.qty)}</td><td className="num" data-label={t("unitPrice")}>{egp(l.unitPrice)}</td>
-                      <td className="num" data-label={t("discount")}>{l.discountBp ? `${n(l.discountBp / 100)}%` : "—"}</td><td className="num" data-label={t("net")}>{egp(l.net)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <div className="inv-totals">
-                <div><span>{t("subtotal")}</span><span className="num">{egp(subtotal)}</span></div>
-                {vat > 0 && <div><span>{t("vat")}</span><span className="num">{egp(vat)}</span></div>}
-                <div className="grand"><span>{t("total")} ({t("egp")})</span><span className="num">{egp(i.total)}</span></div>
-              </div>
+              <InvoiceLines lines={lines} total={i.total} />
               {i.notes && <p className="muted">{i.notes}</p>}
               {i.void_reason && <p className="form-error">{t("void")}: {i.void_reason}</p>}
             </article>

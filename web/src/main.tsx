@@ -30,6 +30,7 @@ import { DeliveryNoteView, DeliveryNotes, NewDeliveryNote } from "./pages/Delive
 import { Invoices } from "./pages/Invoices";
 import { Login } from "./pages/Login";
 import { NewInvoice } from "./pages/NewInvoice";
+import { SampleInvoices, SampleInvoiceView } from "./pages/SampleInvoices";
 import { NewReceipt } from "./pages/NewReceipt";
 import { Receipts } from "./pages/Receipts";
 import { CustomerForm } from "./pages/CustomerForm";
@@ -72,6 +73,9 @@ createRoot(document.getElementById("root")!).render(
               <Route path="receipts/:receiptId/edit" element={<NewReceipt />} />
               <Route path="invoices/:invoiceId" element={<InvoiceView />} />
               <Route path="invoices/:invoiceId/edit" element={<NewInvoice />} />
+              <Route path="sample-invoices" element={<SampleInvoices />} />
+              <Route path="sample-invoices/new" element={<NewInvoice sample />} />
+              <Route path="sample-invoices/:sampleId" element={<SampleInvoiceView />} />
               <Route path="delivery-notes" element={<DeliveryNotes />} />
               <Route path="delivery-notes/new" element={<NewDeliveryNote />} />
               <Route path="delivery-notes/:noteId" element={<DeliveryNoteView />} />

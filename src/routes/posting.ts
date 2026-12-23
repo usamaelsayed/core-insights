@@ -268,9 +268,16 @@ posting.post("/invoices", canInvoice, async (c) => {
   const co = c.get("companyId");
   const user = c.get("user");
   const dryRun = c.req.query("dryRun") === "1";
-  const r = await planInvoice(c, await readJson(c), dryRun, null);
+  const body = await readJson(c);
+  const r = await planInvoice(c, body, dryRun, null);
   if (!r) return c.json({ error: "invalid", problems: [{ code: "store_not_found" }] }, 422);
   const { problems, preview, plan, cu, store, d, subtotal, vatTotal, total, notes, overLimit, creditReason, balanceAfter, limit } = r;
+  // Made from a sample invoice: the sample is marked as turned into this one, once.
+  const sampleId = typeof body?.sampleId === "string" && body.sampleId ? body.sampleId : null;
+  if (sampleId && !dryRun) {
+    const s = await db.prepare("SELECT status FROM sample_invoices WHERE company_id = ? AND id = ?").bind(co, sampleId).first<{ status: string }>();
+    if (s?.status !== "open") problems.push({ code: "sample_not_open" });
+  }
   if (problems.length) return c.json({ error: "invalid", problems, preview }, 422);
   if (dryRun) return c.json({ preview });
 
@@ -286,6 +293,7 @@ posting.post("/invoices", canInvoice, async (c) => {
       )
       .bind(id, co, d, preview.dueDate, cu!.id, cu!.brick_id, cu!.rep_id, subtotal, vatTotal, total, notes, user.id, now, store.id),
     db.prepare("UPDATE number_series SET next_no = next_no + 1 WHERE company_id = ? AND series = 'invoice'").bind(co),
+    ...(sampleId ? [db.prepare("UPDATE sample_invoices SET status = 'converted', invoice_id = ? WHERE company_id = ? AND id = ? AND status = 'open'").bind(id, co, sampleId)] : []),
     ...plan.flatMap((l, i) => [
       db
         .prepare(
@@ -422,6 +430,80 @@ posting.post("/invoices/:id/void", canVoid, async (c) => {
         .bind(crypto.randomUUID(), co, m.batch_id, today, -m.qty, inv.id, m.store_id),
     ),
     auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "sales_invoices", entityId: inv.id, action: "void", before: { status: "posted", total: inv.total }, after: { reason } }),
+  ]);
+  return c.json({ ok: true });
+});
+
+// ───────────────────────── Sample invoices ─────────────────────────
+// What an invoice would look like (نموذج فاتورة), for a customer who wants to see it
+// before buying. Checked and priced like an invoice, but it is only a paper: own
+// numbers, no stock movement, not in sales, balances or credit.
+
+posting.post("/sample-invoices", canInvoice, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const r = await planInvoice(c, await readJson(c), true, null);
+  if (!r) return c.json({ error: "invalid", problems: [{ code: "store_not_found" }] }, 422);
+  const { problems, preview, cu, store, d, subtotal, vatTotal, total, notes } = r;
+  if (problems.length) return c.json({ error: "invalid", problems, preview }, 422);
+  const id = crypto.randomUUID();
+  const lines = preview.lines.map((l, i) => ({
+    lineNo: i + 1, productId: l.productId, product: l.product, batchNo: l.batchNo, expiryDate: l.expiryDate,
+    qty: l.qty, unitPrice: l.unitPrice, discountBp: l.discountBp, net: l.net, vat: l.vat,
+  }));
+  await db.batch([
+    db.prepare(
+      `INSERT INTO sample_invoices (id, company_id, number, date, due_date, customer_id, store_id, lines, subtotal, vat_total, total, notes, created_by)
+       VALUES (?1, ?2, (SELECT COALESCE(MAX(number), 0) + 1 FROM sample_invoices WHERE company_id = ?2), ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
+    ).bind(id, co, d, preview.dueDate, cu!.id, store.id, JSON.stringify(lines), subtotal, vatTotal, total, notes, c.get("user").id),
+    auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "sample_invoices", entityId: id, action: "create", after: { customer: cu!.id, total, lines: lines.length } }),
+  ]);
+  return c.json({ id }, 201);
+});
+
+posting.get("/sample-invoices", async (c) => {
+  const scope = customerScope(c);
+  const q = (c.req.query("q") ?? "").trim();
+  const { results } = await c.env.DB.prepare(
+    `SELECT s.id, s.number, s.date, s.status, s.total, cu.id AS customerId, cu.name AS customer, b.code AS area, s.invoice_id AS invoiceId, i.number AS invoiceNumber
+       FROM sample_invoices s JOIN customers cu ON cu.id = s.customer_id LEFT JOIN bricks b ON b.id = cu.brick_id LEFT JOIN sales_invoices i ON i.id = s.invoice_id
+      WHERE s.company_id = ? AND ${scope.sql} AND (? = '' OR cu.name LIKE ? OR 'N-' || s.number = UPPER(?) OR CAST(s.number AS TEXT) = ?)
+      ORDER BY s.number DESC LIMIT 500`,
+  ).bind(c.get("companyId"), ...scope.params, q, `%${q}%`, q, q).all();
+  return c.json(results);
+});
+
+posting.get("/sample-invoices/:id", async (c) => {
+  const scope = customerScope(c);
+  const s = await c.env.DB.prepare(
+    `SELECT s.*, cu.name AS customer, cu.code AS customerCode, cu.address AS customerAddress, cu.phone AS customerPhone,
+            b.code AS brick, t.name AS territory, rg.name AS region, i.number AS invoiceNumber,
+            COALESCE(sr.name, st.name) AS store, st.kind AS storeKind,
+            co.name_ar AS companyAr, co.name_en AS companyEn, co.address AS companyAddress, co.phone AS companyPhone,
+            co.email AS companyEmail, co.website AS companyWebsite, co.tax_id AS companyTaxId, co.commercial_reg AS companyReg, co.brand_logo AS companyLogo
+       FROM sample_invoices s JOIN customers cu ON cu.id = s.customer_id JOIN companies co ON co.id = s.company_id
+       LEFT JOIN bricks b ON b.id = cu.brick_id LEFT JOIN territories t ON t.id = b.territory_id LEFT JOIN regions rg ON rg.id = t.region_id
+       LEFT JOIN stores st ON st.id = s.store_id LEFT JOIN reps sr ON sr.id = st.rep_id LEFT JOIN sales_invoices i ON i.id = s.invoice_id
+      WHERE s.company_id = ? AND s.id = ? AND ${scope.sql}`,
+  ).bind(c.get("companyId"), c.req.param("id"), ...scope.params).first<Record<string, unknown> & { lines: string }>();
+  if (!s) return c.json({ error: "not_found" }, 404);
+  const { lines, ...invoice } = s;
+  return c.json({ invoice, lines: JSON.parse(lines) });
+});
+
+posting.post("/sample-invoices/:id/void", canInvoice, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const reason = str((await readJson(c))?.reason, 300);
+  if (!reason) return c.json({ error: "invalid", problems: [{ code: "reason_required" }] }, 400);
+  const scope = customerScope(c);
+  const s = await db.prepare(`SELECT s.id, s.status FROM sample_invoices s JOIN customers cu ON cu.id = s.customer_id WHERE s.company_id = ? AND s.id = ? AND ${scope.sql}`)
+    .bind(co, c.req.param("id"), ...scope.params).first<{ id: string; status: string }>();
+  if (!s) return c.json({ error: "not_found" }, 404);
+  if (s.status !== "open") return c.json({ error: "invalid", problems: [{ code: "sample_not_open" }] }, 409);
+  await db.batch([
+    db.prepare("UPDATE sample_invoices SET status = 'void', void_reason = ? WHERE id = ? AND status = 'open'").bind(reason, s.id),
+    auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "sample_invoices", entityId: s.id, action: "void", after: { reason } }),
   ]);
   return c.json({ ok: true });
 });
