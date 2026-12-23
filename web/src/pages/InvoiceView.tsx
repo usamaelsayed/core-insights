@@ -50,7 +50,7 @@ export function InvoiceView() {
                 <dl className="facts compact">
                   <div><dt>{t("date")}</dt><dd>{date(i.date)}</dd></div>
                   <div><dt>{t("dueDate")}</dt><dd>{date(i.due_date)}</dd></div>
-                  <div><dt>{t("rep")}</dt><dd>{i.rep ?? "—"}</dd></div>
+                  <div className="no-print"><dt>{t("rep")}</dt><dd>{i.rep ?? "—"}</dd></div>
                   {i.store && <div className="no-print"><dt>{t("fromStore")}</dt><dd>{storeLabel({ name: i.store, kind: i.storeKind })}</dd></div>}
                   <div><dt>{t("brick")}</dt><dd>{[i.region, i.territory, i.brick].filter(Boolean).join(" / ") || "—"}</dd></div>
                 </dl>
