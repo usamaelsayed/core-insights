@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError } from "../api";
-import { useI18n, type Key } from "../i18n";
+import { useI18n, useProblems, type Key } from "../i18n";
 import { DateInput } from "./DateInput";
 
 // One form component for every create/edit screen. Values travel in API units:
@@ -69,6 +69,7 @@ export function EntityForm({ fields, initial, defaults, submitLabel, onSubmit, o
   const [state, setState] = useState<Record<string, string | boolean>>(() =>
     Object.fromEntries(fields.map((f) => [f.key, toInput(f, initial?.[f.key] ?? defaults?.[f.key] ?? (f.type === "select" && f.required ? f.options?.[0]?.value : undefined))])),
   );
+  const problemText = useProblems();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
 
@@ -100,7 +101,7 @@ export function EntityForm({ fields, initial, defaults, submitLabel, onSubmit, o
       await onSubmit(values);
     } catch (e) {
       if (e instanceof ApiError && e.body?.fields) setErrors(e.body.fields);
-      else if (e instanceof ApiError && e.body?.problems) setErrors({ _: e.body.problems.map((p: { code: string }) => p.code).join(", ") });
+      else if (e instanceof ApiError && e.body?.problems) setErrors({ _: problemText(e.body.problems).join(" · ") });
       else setErrors({ _: e instanceof Error ? e.message : String(e) });
     } finally {
       setBusy(false);

@@ -51,11 +51,18 @@ async function voidDoc(c: any, table: string, entity: string, extra: D1PreparedS
 
 // ───────────────────────── Cash book ─────────────────────────
 
+/** Written by payroll, an allowance, an advance or a doctor activity: its amount and date belong to that paper. */
+const LINKED = `(EXISTS (SELECT 1 FROM payroll_lines x WHERE x.cash_entry_id = e.id)
+  OR EXISTS (SELECT 1 FROM allowance_claims x WHERE x.company_id = e.company_id AND x.cash_entry_id = e.id)
+  OR EXISTS (SELECT 1 FROM advances x WHERE x.company_id = e.company_id AND x.cash_entry_id = e.id)
+  OR EXISTS (SELECT 1 FROM activities x WHERE x.company_id = e.company_id AND x.cash_entry_id = e.id))`;
+
 money.get("/cash-entries", financeRead, async (c) => {
   const from = isoDate(c.req.query("from"), "2000-01-01");
   const to = isoDate(c.req.query("to"), "2999-12-31");
   const { results } = await c.env.DB.prepare(
     `SELECT e.id, e.date, e.amount, e.method, e.description, e.counterparty, e.reference, e.status,
+            e.category_id AS categoryId, e.rep_id AS repId, ${LINKED} AS linked,
             k.name AS category, k.flow, k.pnl_treatment AS pnlTreatment, r.name AS rep
        FROM cash_entries e JOIN cash_categories k ON k.id = e.category_id LEFT JOIN reps r ON r.id = e.rep_id
       WHERE e.company_id = ? AND e.date BETWEEN ? AND ? ORDER BY e.date DESC, e.rowid DESC LIMIT 1000`,
@@ -86,6 +93,52 @@ money.post("/cash-entries", finance, async (c) => {
     auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "cash_entries", entityId: id, action: "post", after: row }),
   ]);
   return c.json({ id }, 201);
+});
+
+/** Correct a posted entry. Send only what changed; the old and new values stay in the audit log. */
+money.patch("/cash-entries/:id", finance, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const body = (await readJson(c)) ?? {};
+  const before = await db.prepare(
+    `SELECT e.id, e.status, e.date, e.category_id, e.description, e.amount, e.method, e.counterparty, e.rep_id, e.reference, ${LINKED} AS linked
+       FROM cash_entries e WHERE e.company_id = ? AND e.id = ?`,
+  ).bind(co, c.req.param("id")).first<{
+    id: string; status: string; date: string; category_id: string; description: string | null; amount: number; method: string;
+    counterparty: string | null; rep_id: string | null; reference: string | null; linked: number;
+  }>();
+  if (!before) return c.json({ error: "not_found" }, 404);
+  if (before.status !== "posted") return c.json({ error: "invalid", problems: [{ code: "not_posted" }] }, 409);
+  const has = (k: string) => k in body;
+  const { problems, date, method, amount } = baseChecks({
+    date: has("date") ? body.date : before.date, method: has("method") ? body.method : before.method, amount: has("amount") ? body.amount : before.amount,
+  });
+  const categoryId = has("categoryId") ? body.categoryId : before.category_id;
+  if (categoryId !== before.category_id) {
+    const cat = typeof categoryId === "string" && (await db.prepare("SELECT 1 FROM cash_categories WHERE company_id = ? AND id = ? AND active = 1").bind(co, categoryId).first());
+    if (!cat) problems.push({ code: "category_required" });
+  }
+  const repId = has("repId") ? (typeof body.repId === "string" && body.repId ? body.repId : null) : before.rep_id;
+  if (repId && repId !== before.rep_id && !(await db.prepare("SELECT 1 FROM reps WHERE company_id = ? AND id = ?").bind(co, repId).first())) problems.push({ code: "rep_not_found" });
+  if (before.linked && (amount !== before.amount || date !== before.date)) problems.push({ code: "cash_linked" });
+  if (problems.length) return bad(c, problems);
+  const after = {
+    date, category_id: categoryId as string, amount, method: method as string, rep_id: repId,
+    description: has("description") ? str(body.description, 300) : before.description,
+    counterparty: has("counterparty") ? str(body.counterparty, 150) : before.counterparty,
+    reference: has("reference") ? str(body.reference, 100) : before.reference,
+  };
+  const changed = (Object.keys(after) as (keyof typeof after)[]).filter((k) => after[k] !== before[k]);
+  if (!changed.length) return c.json({ ok: true });
+  await db.batch([
+    db.prepare(`UPDATE cash_entries SET ${changed.map((k) => `${k} = ?`).join(", ")} WHERE company_id = ? AND id = ? AND status = 'posted'`)
+      .bind(...changed.map((k) => after[k]), co, before.id),
+    auditStmt(db, {
+      companyId: co, userId: c.get("user").id, entity: "cash_entries", entityId: before.id, action: "update",
+      before: Object.fromEntries(changed.map((k) => [k, before[k]])), after: Object.fromEntries(changed.map((k) => [k, after[k]])),
+    }),
+  ]);
+  return c.json({ ok: true });
 });
 
 money.post("/cash-entries/:id/void", finance, (c) => voidDoc(c, "cash_entries", "cash_entries"));

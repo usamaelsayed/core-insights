@@ -104,16 +104,25 @@ function CashCategories({ base, canEdit }: { base: string; canEdit: boolean }) {
   const { t } = useI18n();
   const q = useApi<Category[]>(`${base}/cash-categories`);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<Category | null>(null);
   const fields: Field[] = [
     { key: "name", label: t("name"), required: true },
     { key: "flow", label: t("flow"), type: "select", required: true, options: [{ value: "out", label: t("moneyOut") }, { value: "in", label: t("moneyIn") }] },
     { key: "pnlTreatment", label: t("treatment"), type: "select", required: true, options: ["operating_expense", "other_income", "inventory_cogs", "not_in_pnl"].map((v) => ({ value: v, label: t(v as Key) })) },
   ];
   return (
-    <Card title={t("categories")} extra={canEdit && !adding && <button className="small" onClick={() => setAdding(true)}>{t("add")}</button>}>
+    <Card title={t("categories")} extra={canEdit && !adding && <button className="small" onClick={() => { setEditing(null); setAdding(true); }}>{t("add")}</button>}>
       {adding && (
         <EntityForm fields={fields} submitLabel={t("create")} onCancel={() => setAdding(false)}
           onSubmit={async (v) => { await send(`${base}/cash-categories`, "POST", v); setAdding(false); q.reload(); }} />
+      )}
+      {editing && (
+        <>
+          <p className="notice">{t("categoryEditNote")}</p>
+          {/* In or out stays as it is: changing it would flip every past entry. */}
+          <EntityForm key={editing.id} fields={fields.filter((f) => f.key !== "flow")} initial={editing} submitLabel={t("saveChanges")} onCancel={() => setEditing(null)}
+            onSubmit={async (v) => { await send(`${base}/cash-categories/${editing.id}`, "PATCH", v); setEditing(null); q.reload(); }} />
+        </>
       )}
       <Async q={q}>
         {(rows) => (
@@ -126,6 +135,7 @@ function CashCategories({ base, canEdit }: { base: string; canEdit: boolean }) {
                 ? <button className="small" onClick={async () => { await send(`${base}/cash-categories/${r.id}`, "PATCH", { active: !r.active }); q.reload(); }}>{r.active ? t("active") : t("inactive")}</button>
                 : <Badge value={r.active ? "active" : "inactive"} />
             ) },
+            ...(canEdit ? [{ key: "x", label: "", render: (r: Category) => <button className="small" onClick={() => { setAdding(false); setEditing(r); }}>{t("edit")}</button> }] : []),
           ]} />
         )}
       </Async>

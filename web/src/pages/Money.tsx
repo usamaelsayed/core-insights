@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PrintButtons } from "../print";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
@@ -18,7 +18,7 @@ const useFinance = () => {
 
 // ───────────────────────── Cash book ─────────────────────────
 
-type Entry = { id: string; date: string; amount: number; method: string; description: string | null; counterparty: string | null; reference: string | null; status: string; category: string; flow: string; rep: string | null };
+type Entry = { id: string; categoryId: string; repId: string | null; linked: number; date: string; amount: number; method: string; description: string | null; counterparty: string | null; reference: string | null; status: string; category: string; flow: string; rep: string | null };
 
 export function CashBook() {
   const { t } = useI18n();
@@ -32,23 +32,28 @@ export function CashBook() {
   const cats = useApi<{ id: string; name: string; flow: string; active: number }[]>(`${base}/cash-categories`);
   const reps = useApi<{ id: string; name: string; active: number }[]>(`${base}/reps`);
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<Entry | null>(null);
+  const formRef = useRef<HTMLDivElement>(null);
+  // The list can be long: bring the form into view when Edit is pressed further down.
+  useEffect(() => { if (editing) formRef.current?.scrollIntoView({ block: "center" }); }, [editing]);
+  const done = () => { setOpen(false); setEditing(null); q.reload(); pos.reload(); };
 
   const fields: Field[] = [
     { key: "date", label: t("date"), type: "date", required: true },
-    { key: "categoryId", label: t("category"), type: "select", required: true, options: (cats.data ?? []).filter((c) => c.active).map((c) => ({ value: c.id, label: `${c.flow === "in" ? "↓" : "↑"} ${c.name}` })) },
+    { key: "categoryId", label: t("category"), type: "select", required: true, options: (cats.data ?? []).filter((c) => c.active || c.id === editing?.categoryId).map((c) => ({ value: c.id, label: `${c.flow === "in" ? "↓" : "↑"} ${c.name}` })) },
     { key: "amount", label: `${t("amount")} (${t("egp")})`, type: "money", required: true },
     { key: "method", label: t("method"), type: "select", required: true, options: METHODS.map((m) => ({ value: m, label: t(m as Key) })) },
     { key: "description", label: t("description"), wide: true },
     { key: "counterparty", label: t("counterparty") },
     { key: "reference", label: t("reference") },
-    { key: "repId", label: t("rep"), type: "select", options: (reps.data ?? []).filter((r) => r.active).map((r) => ({ value: r.id, label: r.name })) },
+    { key: "repId", label: t("rep"), type: "select", options: (reps.data ?? []).filter((r) => r.active || r.id === editing?.repId).map((r) => ({ value: r.id, label: r.name })) },
   ];
 
   return (
     <>
       <PageHead title={t("cashBook")}>
         <DateRange from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
-        {canEdit && !open && <button className="primary" onClick={() => setOpen(true)}>{t("newEntry")}</button>}
+        {canEdit && !open && <button className="primary" onClick={() => { setEditing(null); setOpen(true); }}>{t("newEntry")}</button>}
       </PageHead>
       <Async q={pos}>
         {(p) => (
@@ -62,9 +67,19 @@ export function CashBook() {
       {open && cats.data && (
         <Card title={t("newEntry")}>
           <EntityForm fields={fields} defaults={{ date: today(), method: "cash" }} submitLabel={t("create")} onCancel={() => setOpen(false)}
-            onSubmit={async (v) => { await send(`${base}/cash-entries`, "POST", v); setOpen(false); q.reload(); pos.reload(); }} />
+            onSubmit={async (v) => { await send(`${base}/cash-entries`, "POST", v); done(); }} />
         </Card>
       )}
+      <div ref={formRef}>
+        {editing && cats.data && reps.data && (
+          <Card title={`${t("editEntry")}: ${editing.category}`}>
+            {!!editing.linked && <p className="notice">{t("cashLinkedNote")}</p>}
+            <EntityForm key={editing.id} fields={editing.linked ? fields.filter((f) => f.key !== "date" && f.key !== "amount") : fields} initial={editing}
+              submitLabel={t("saveChanges")} onCancel={() => setEditing(null)}
+              onSubmit={async (v) => { await send(`${base}/cash-entries/${editing.id}`, "PATCH", v); done(); }} />
+          </Card>
+        )}
+      </div>
       <Async q={q}>
         {(rows) => (
           <Table rows={rows} cols={[
@@ -76,7 +91,7 @@ export function CashBook() {
             { key: "in", label: t("moneyIn"), num: true, render: (r) => (r.flow === "in" ? egp(r.amount) : ""), total: (rs) => egp(sum(rs.filter((r) => r.flow === "in" && r.status === "posted"), (r) => r.amount)) },
             { key: "out", label: t("moneyOut"), num: true, render: (r) => (r.flow === "out" ? egp(r.amount) : ""), total: (rs) => egp(sum(rs.filter((r) => r.flow === "out" && r.status === "posted"), (r) => r.amount)) },
             { key: "status", label: t("status"), render: (r) => <Badge value={r.status} /> },
-            ...(canEdit ? [{ key: "x", label: "", render: (r: Entry) => (r.status === "posted" ? <VoidButton path={`${base}/cash-entries/${r.id}/void`} onDone={() => { q.reload(); pos.reload(); }} /> : null) }] : []),
+            ...(canEdit ? [{ key: "x", label: "", render: (r: Entry) => (r.status === "posted" ? <span className="toolbar"><button type="button" className="small" onClick={() => { setOpen(false); setEditing(r); }}>{t("edit")}</button><VoidButton path={`${base}/cash-entries/${r.id}/void`} onDone={done} /></span> : null) }] : []),
           ]} />
         )}
       </Async>
