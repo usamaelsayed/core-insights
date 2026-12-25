@@ -1505,6 +1505,7 @@ const dict = {
   hubTransfers: ["تحويلات", "Transfers"],
   hubAdjustments: ["تسويات", "Adjustments"],
   accountsHub: ["الحسابات", "Accounts"],
+  in_allFigures: ["باقي الأرقام", "All figures"],
   tidyList: ["تنظيف القائمة", "Tidy up"],
   searchAllDates: ["البحث شغال على كل التواريخ. لو عايز فترة معينة اختارها.", "Searching every date. Pick a period to narrow it."],
   showMore: ["عرض المزيد", "Show more"],

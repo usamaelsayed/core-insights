@@ -31,6 +31,7 @@ export function Dashboard() {
   const nav = useNavigate();
   const [range, setRange] = useState({ from: yearStart(), to: today() });
   const [repId, setRepId] = useState("");
+  const [allFigures, setAllFigures] = useState(false); // a phone starts with the first six figures
   const q = useApi<Dash>(`/c/${companyId}/dashboard${qs({ ...range, repId })}`);
   const more = useApi<InsightsData>(`/c/${companyId}/insights${qs({ ...range, repId })}`);
   const reps = q.data?.reps ?? [];
@@ -67,7 +68,7 @@ export function Dashboard() {
           const critical = new Date(Date.now() + d.alerts.expiryCriticalDays * 86_400_000).toISOString().slice(0, 10);
           return (
             <>
-              <div className="kpis many">
+              <div className={`kpis many dash-kpis ${allFigures ? "all" : ""}`}>
                 <Kpi label={t("listSales")} value={egp(k.listValue, false)} sub={k.discountRate != null ? `${t("avgDiscount")}: ${pct(k.discountRate)}` : t("egp")} />
                 <Kpi label={t("sales")} value={egp(k.sales, false)} sub={t("egp")} />
                 <Kpi label={t("collected")} value={egp(k.collected, false)} sub={`${t("collectionRate")}: ${pct(k.collectionRate)}`}
@@ -79,6 +80,7 @@ export function Dashboard() {
                 <Kpi label={t("activeCustomers")} value={n(k.activeCustomers)} />
                 {more.data && <MoreKpis x={more.data} />}
               </div>
+              <button type="button" className="dash-more" aria-expanded={allFigures} onClick={() => setAllFigures(!allFigures)}>{t(allFigures ? "in_less" : "in_allFigures")}</button>
 
               <Async q={more}>
                 {(x) => <Insights x={x} critical={d.alerts.expiryCriticalDays} worth={k.tradeOff?.value ?? null} charts={{

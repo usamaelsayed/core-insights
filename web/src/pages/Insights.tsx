@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { RankBars } from "../components/charts";
 import { Card, Kpi, Table, sum, type Col } from "../components/ui";
 import { date, egp, n, pct } from "../format";
@@ -472,24 +472,30 @@ export function Insights({ x, charts, critical, worth }: {
   charts: { monthly: ReactNode; byProduct: ReactNode; salesByArea: ReactNode; collectedByArea: ReactNode; debtors: ReactNode; alerts: ReactNode };
 }) {
   const { t } = useI18n();
-  // On a phone only the chosen section shows (the chips act as tabs); on a wide screen they scroll to it.
-  const [cur, setCur] = useState<SectionId>("decisions");
+  const shown = SECTIONS.filter((s) => (s === "position" ? x.position : s === "money" ? x.expenses?.length : s === "team" ? x.people.length : true));
+  // One section at a time, like tabs. The choice sits in the address, so Back from a customer returns to it.
+  const [params, setParams] = useSearchParams();
+  const asked = params.get("tab") as SectionId;
+  const cur: SectionId = shown.includes(asked) ? asked : "decisions"; // a rep filter can empty the section that was open
   const go = (s: SectionId, chip: HTMLElement) => {
-    setCur(s);
+    setParams((p) => { p.set("tab", s); return p; }, { replace: true });
     // Keep the chosen chip fully in view in the sliding row.
     const row = chip.parentElement!, a = chip.getBoundingClientRect(), b = row.getBoundingClientRect();
     row.scrollBy({ left: a.left + a.width / 2 - b.left - b.width / 2 });
-    requestAnimationFrame(() => document.getElementById(`s-${s}`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    // Move the page only when the section would start out of sight.
+    requestAnimationFrame(() => {
+      const el = document.getElementById(`s-${s}`), top = el?.getBoundingClientRect().top ?? 0;
+      if (top < 100 || top > innerHeight * 0.6) el?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
   };
-  const shown = SECTIONS.filter((s) => (s === "position" ? x.position : s === "money" ? x.expenses?.length : s === "team" ? x.people.length : true));
   return (
     <>
-      <nav className="dash-nav" aria-label={t("in_jump")}>
-        {shown.map((s) => <button key={s} className={`chip ${cur === s ? "cur" : ""}`} onClick={(e) => go(s, e.currentTarget)}>{t(`in_sec_${s}` as Key)}</button>)}
-      </nav>
       <p className="muted small dash-note">{x.trendFrom
         ? <>{t("in_trendNote")} <span className="num">{x.trendFrom} → {x.to}</span> {t("in_against")} <span className="num">{x.prevFrom} → {x.prevTo}</span></>
         : t("in_noTrend")}</p>
+      <nav className="dash-nav" aria-label={t("in_jump")}>
+        {shown.map((s) => <button key={s} className={`chip ${cur === s ? "cur" : ""}`} aria-pressed={cur === s} onClick={(e) => go(s, e.currentTarget)}>{t(`in_sec_${s}` as Key)}</button>)}
+      </nav>
 
       <Section id="decisions" cur={cur}><Decisions x={x} worth={worth} /></Section>
       {x.position && <Section id="position" cur={cur}><Position x={x} worth={worth} /></Section>}
