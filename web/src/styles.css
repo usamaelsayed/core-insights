@@ -580,6 +580,8 @@ select { max-width: 100%; }
 
 /* Quit button (installed app only) */
 .quit-btn { min-height: 36px; width: 36px; padding: 0; color: var(--bad); border-color: var(--bad-bg); }
+.quit-btn.armed { background: var(--bad); color: #fff; }
+.toast { position: fixed; inset-inline: 16px; bottom: calc(84px + env(safe-area-inset-bottom)); margin-inline: auto; width: fit-content; max-width: 420px; z-index: 60; background: #1f2a2c; color: #fff; padding: 10px 16px; border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .25); text-align: center; }
 .quit-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 @media (max-width: 900px), (max-height: 500px) and (pointer: coarse) { .quit-btn { min-height: 34px; width: 34px; } }
 

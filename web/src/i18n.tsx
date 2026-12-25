@@ -1279,6 +1279,8 @@ const dict = {
   imp_added: ["تمت إضافة الأطباء", "Doctors added"],
   imp_sentForApproval: ["اتبعت للموافقة", "Sent for approval"],
   quitApp: ["خروج من التطبيق", "Quit the app"],
+  quitAgain: ["اضغط مرة كمان عشان تقفل البرنامج", "Tap again to close the app"],
+  quitRefused: ["الموبايل ما قفلش البرنامج. اضغط زرار الرجوع وهيقفل.", "The phone did not close the app. Press Back to leave."],
   doctorNeedsApproval: ["الطبيب الجديد يظهر في الخطة بعد الموافقة عليه (مدير المنطقة أو حسب الإعدادات).", "A new doctor appears in plans once approved (by the district manager, or as set in Settings)."],
   doctorSentForApproval: ["تم إرسال الطبيب لمديرك للموافقة.", "Doctor sent to your manager for approval."],
   doctorAdded: ["تمت إضافة الطبيب.", "Doctor added."],

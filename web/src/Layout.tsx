@@ -5,6 +5,7 @@ import { Loading } from "./components/ui";
 import { roleKey, useI18n, type Key } from "./i18n";
 import { useApi, useSession, type Company } from "./session";
 import { PrintFrame, type PrintAssets } from "./print";
+import { canQuit, quitApp } from "./appHistory";
 import { relink } from "./push";
 
 const STAFF = ["owner", "accountant", "sales_manager", "warehouse", "viewer"];
@@ -353,31 +354,24 @@ function Bell({ companyId }: { companyId: string }) {
   );
 }
 
-// The Android app (and an installed web app) opens with no browser bar, so it
-// gets a quit button. Remember it for the session: the referrer is only set on
-// the first page.
-if (document.referrer.startsWith("android-app://")) sessionStorage.setItem("ci-app", "1");
-const isInstalledApp = () =>
-  sessionStorage.getItem("ci-app") === "1" || window.matchMedia("(display-mode: standalone)").matches || window.matchMedia("(display-mode: fullscreen)").matches;
-
-/**
- * Close the app. Android closes it on window.close(); if the phone ignores that,
- * jump back to the first page of the history so one Back press leaves.
- */
-function quitApp() {
-  window.close();
-  setTimeout(() => {
-    if (history.length > 1) history.go(-(history.length - 1));
-  }, 300);
-}
-
+/** The Android app has no browser bar, so it gets a quit button: one tap asks, a second within 3 seconds closes. */
 function QuitButton() {
   const { t } = useI18n();
-  if (!isInstalledApp()) return null;
+  const [step, setStep] = useState<"idle" | "again" | "refused">("idle");
+  useEffect(() => {
+    if (step === "idle") return;
+    const id = setTimeout(() => setStep("idle"), step === "again" ? 3000 : 6000);
+    return () => clearTimeout(id);
+  }, [step]);
+  if (!canQuit) return null;
   return (
-    <button className="quit-btn" aria-label={t("quitApp")} title={t("quitApp")} onClick={quitApp}>
-      <svg viewBox="0 0 24 24" aria-hidden><path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0" /></svg>
-    </button>
+    <>
+      <button className={`quit-btn ${step === "again" ? "armed" : ""}`} aria-label={t("quitApp")} title={t("quitApp")}
+        onClick={() => { if (step === "again") quitApp().then(() => setStep("refused")); else setStep("again"); }}>
+        <svg viewBox="0 0 24 24" aria-hidden><path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0" /></svg>
+      </button>
+      {step !== "idle" && <div className="toast" role="status">{t(step === "again" ? "quitAgain" : "quitRefused")}</div>}
+    </>
   );
 }
 

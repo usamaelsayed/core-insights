@@ -1,3 +1,4 @@
+import "./appHistory"; // first: it must be in place before the router starts
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { DialogHost } from "./components/dialog";

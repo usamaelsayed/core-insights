@@ -74,6 +74,11 @@ self.addEventListener("notificationclick", (e) => {
       const w = all[0];
       if (!w) return self.clients.openWindow(url.href);
       await w.focus().catch(() => {});
+      // The running app opens the page itself; a page that does not answer is loaded instead.
+      const ch = new MessageChannel();
+      const answered = new Promise((r) => { ch.port1.onmessage = () => r(true); setTimeout(() => r(false), 800); });
+      w.postMessage({ open: url.pathname + url.search }, [ch.port2]);
+      if (await answered) return;
       return w.navigate(url.href).catch(() => self.clients.openWindow(url.href));
     }),
   );
