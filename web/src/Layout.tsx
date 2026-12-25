@@ -40,6 +40,7 @@ export const APPS: AppDef[] = [
         { to: "invoices", key: "invoices", icon: "M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8" },
         { to: "sample-invoices", key: "sampleInvoices", icon: "M6 2h9l5 5v15H6zM14 2v6h6M10 13l2 2 4-4", roles: STAFF },
         { to: "receipts", key: "receipts", icon: "M3 6h18v12H3zM3 10h18M7 15h4" },
+        { to: "cheques", key: "cheques", icon: "M3 7h18v10H3zM6 13h6M15 13h3", roles: FIN },
         { to: "delivery-notes", key: "deliveryNotes", icon: "M3 7h11v10H3zM14 10h4l3 3v4h-7M7 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4z", roles: STAFF },
         { to: "returns", key: "returns", icon: "M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3" },
         { to: "ar", key: "ar", icon: "M4 20V10m6 10V4m6 16v-7m6 7V8" },
@@ -54,9 +55,8 @@ export const APPS: AppDef[] = [
       ] },
       { group: "navMoney", items: [
         { to: "cash-book", key: "cashBook", icon: "M2 7h20v12H2zM16 13h2M2 11h20", roles: FIN },
-        { to: "cheques", key: "cheques", icon: "M3 7h18v10H3zM6 13h6M15 13h3", roles: FIN },
-        { to: "suppliers", key: "suppliers", icon: "M3 21V8l6-4v17M9 21h12V10l-6-3", roles: FIN },
         { to: "pnl", key: "incomeExpenses", icon: "M3 3v18h18M7 15l4-4 3 3 6-7", roles: FIN },
+        { to: "suppliers", key: "suppliers", icon: "M3 21V8l6-4v17M9 21h12V10l-6-3", roles: FIN },
       ] },
     ],
   },
@@ -101,6 +101,55 @@ export const APPS: AppDef[] = [
   },
 ];
 
+/**
+ * Pages that share one menu line and show as tabs at the top of each other. Every page keeps its own address,
+ * so links in old notifications still open; each tab still follows its page's roles.
+ */
+const HUBS: { key: Key; tabs: { to: string; key: Key }[] }[] = [
+  { key: "invoices", tabs: [{ to: "invoices", key: "invoices" }, { to: "sample-invoices", key: "sampleInvoices" }, { to: "delivery-notes", key: "deliveryNotes" }] },
+  { key: "receipts", tabs: [{ to: "receipts", key: "receipts" }, { to: "cheques", key: "cheques" }] },
+  { key: "stockMoves", tabs: [{ to: "stock-in", key: "stockIn" }, { to: "stock-transfers", key: "hubTransfers" }, { to: "adjustments", key: "hubAdjustments" }] },
+  { key: "accountsHub", tabs: [{ to: "cash-book", key: "cashBook" }, { to: "pnl", key: "incomeExpenses" }, { to: "pnl?tab=pnl", key: "pnl" }] },
+  { key: "employees", tabs: [{ to: "employees", key: "employees" }, { to: "org-chart", key: "orgChart" }] },
+  { key: "team", tabs: [{ to: "team-plans", key: "teamPlans" }, { to: "crm-team", key: "crmTeam" }] },
+];
+const pageOf = (to: string) => to.split("?")[0];
+const hubOf = (page: string) => HUBS.find((h) => h.tabs.some((x) => pageOf(x.to) === page));
+
+/** The menu lines: pages of one hub fold into its first page this member can open. */
+function menuLines(groups: NavGroup[]) {
+  const open = new Set(groups.flatMap((g) => g.items.map((i) => i.to)));
+  const done = new Set<unknown>();
+  return groups.map((g) => ({
+    ...g,
+    items: g.items.flatMap((i) => {
+      const hub = hubOf(i.to);
+      if (!hub) return [{ ...i, pages: [i.to] }];
+      if (done.has(hub)) return [];
+      done.add(hub);
+      const pages = [...new Set(hub.tabs.map((x) => pageOf(x.to)))].filter((p) => open.has(p));
+      return [{ ...i, key: pages.length > 1 ? hub.key : i.key, pages }];
+    }),
+  })).filter((g) => g.items.length);
+}
+
+function HubTabs({ page, groups, onClickCapture }: { page: string; groups: NavGroup[]; onClickCapture: (e: MouseEvent<HTMLElement>) => void }) {
+  const { t } = useI18n();
+  const { pathname, search } = useLocation();
+  const hub = hubOf(page);
+  if (!hub || pathname.split("/").filter(Boolean).length !== 3) return null; // only on the lists, not on one document
+  const open = new Set(groups.flatMap((g) => g.items.map((i) => i.to)));
+  const tabs = hub.tabs.filter((x) => open.has(pageOf(x.to)));
+  if (tabs.length < 2) return null;
+  const inner = new URLSearchParams(search).get("tab");
+  const here = tabs.find((x) => x.to === `${page}?tab=${inner}`) ?? tabs.find((x) => x.to === page);
+  return (
+    <nav className="hub-tabs" aria-label={t(hub.key)} onClickCapture={onClickCapture}>
+      {tabs.map((x) => <Link key={x.to} to={x.to} className={x === here ? "active" : ""} aria-current={x === here ? "page" : undefined}>{t(x.key)}</Link>)}
+    </nav>
+  );
+}
+
 /** Which app a page belongs to (approvals and home belong to none). */
 const PAGE_APP = new Map<string, AppId>();
 for (const a of APPS) for (const g of a.groups) for (const i of g.items) PAGE_APP.set(i.to, a.id);
@@ -137,8 +186,15 @@ export function visibleApps(role: string, limited: boolean, dotted = false, link
     .filter((x): x is { app: AppDef; first: string } => !!x.first);
 }
 
-/** The phone bar along the bottom for reps. */
-const BOTTOM_NAV: { to: string; key: Key; icon: string }[] = [
+/** The phone bar along the bottom: reps get their day, those who run the business get its daily pages. */
+const BOTTOM_ROLES = ["owner", "sales_manager", "accountant"];
+const MANAGER_NAV: { to: string; key: Key; icon: string }[] = [
+  { to: "home", key: "home", icon: ICON.home },
+  { to: "invoices", key: "invoices", icon: "M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8" },
+  { to: "receipts", key: "receipts", icon: "M3 6h18v12H3zM3 10h18M7 15h4" },
+  { to: "approvals", key: "approvalsPage", icon: ICON.approvals },
+];
+const REP_NAV: { to: string; key: Key; icon: string }[] = [
   { to: "home", key: "navToday", icon: ICON.home },
   { to: "crm-plan", key: "navPlan", icon: "M4 5h16v16H4zM4 10h16M9 3v4M15 3v4" },
   { to: "doctors", key: "doctors", icon: "M4 4v6a6 6 0 0 0 12 0V4M10 16v2a4 4 0 0 0 8 0v-3M18 15a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" },
@@ -225,6 +281,9 @@ export function Layout() {
   const limited = !!scope.data?.limited;
   const appId = appOfPage(page);
   const app = appId ? APPS.find((a) => a.id === appId) ?? null : null;
+  const groups = app ? visibleGroups(app, company.role, limited, dotted, linked) : [];
+  const bottom = company.role === "rep" ? REP_NAV : BOTTOM_ROLES.includes(company.role) ? MANAGER_NAV : null;
+  const inHub = (to: string) => page === to || (!!hubOf(to) && hubOf(to) === hubOf(page));
   const appName = company.brandName || t("appName");
   // White label: the company colour replaces the default theme colour.
   const theme = company.brandColor
@@ -238,7 +297,7 @@ export function Layout() {
     : undefined;
 
   return (
-    <div className={`shell ${open ? "nav-open" : ""} ${company.role === "rep" ? "has-bottom-nav" : ""}`} style={theme}>
+    <div className={`shell ${open ? "nav-open" : ""} ${bottom ? "has-bottom-nav" : ""}`} style={theme}>
       <aside className="side" onClick={() => setOpen(false)}>
         <div className="brand">
           {company.brandLogo ? <img className="logo" src={company.brandLogo} alt="" /> : <Logo />}
@@ -255,11 +314,11 @@ export function Layout() {
                 <NavLink to="home" end><svg viewBox="0 0 24 24" aria-hidden><path d={ICON.apps} /></svg>{t("allApps")}</NavLink>
               </div>
               <div className="nav-app">{t(app.key)}</div>
-              {visibleGroups(app, company.role, limited, dotted, linked).map((g, i) => (
+              {menuLines(groups).map((g, i) => (
                 <div key={i} className="nav-group">
                   {g.group && <div className="nav-head">{t(g.group)}</div>}
                   {g.items.map((n) => (
-                    <NavLink key={n.to} to={n.to}>
+                    <NavLink key={n.to} to={n.to} className={n.pages.includes(page) ? "active" : undefined}>
                       <svg viewBox="0 0 24 24" aria-hidden><path d={n.icon} /></svg>
                       {t(n.key)}
                     </NavLink>
@@ -300,6 +359,7 @@ export function Layout() {
           <QuitButton />
         </div>
         <main className="content">
+          <HubTabs page={page} groups={groups} onClickCapture={onNavClickCapture} />
           <PrintFrame assets={printAssets.data ?? null}>
             <ErrorBoundary key={loc.pathname} title={t("genericError")} reload={t("reloadPage")}>
               <Outlet />
@@ -307,10 +367,10 @@ export function Layout() {
           </PrintFrame>
         </main>
       </div>
-      {company.role === "rep" && (
+      {bottom && (
         <nav className="bottom-nav" onClickCapture={onNavClickCapture}>
-          {BOTTOM_NAV.map((b) => (
-            <NavLink key={b.to} to={b.to} end>
+          {bottom.map((b) => (
+            <NavLink key={b.to} to={b.to} end className={inHub(b.to) ? "active" : undefined}>
               <svg viewBox="0 0 24 24" aria-hidden><path d={b.icon} /></svg>
               <span>{t(b.key)}</span>
             </NavLink>

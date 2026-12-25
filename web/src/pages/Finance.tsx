@@ -11,20 +11,10 @@ import { useApi } from "../session";
 import { ProfitLoss } from "./Money";
 
 
-/** The menu's "Income & expenses": the statement first, profit and loss as a second tab. */
+/** Income & expenses, or profit and loss with ?tab=pnl. The tabs themselves come from the menu (Layout). */
 export function Finance() {
-  const { t } = useI18n();
-  const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "pnl" ? "pnl" : "flow";
-  return (
-    <>
-      <div className="tabs page-tabs">
-        <button className={tab === "flow" ? "active" : ""} onClick={() => setParams({}, { replace: true })}>{t("incomeExpenses")}</button>
-        <button className={tab === "pnl" ? "active" : ""} onClick={() => setParams({ tab: "pnl" }, { replace: true })}>{t("pnl")}</button>
-      </div>
-      {tab === "pnl" ? <ProfitLoss /> : <IncomeExpenses />}
-    </>
-  );
+  const [params] = useSearchParams();
+  return params.get("tab") === "pnl" ? <ProfitLoss /> : <IncomeExpenses />;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
