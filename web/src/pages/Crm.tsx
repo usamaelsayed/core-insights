@@ -681,6 +681,7 @@ export function Doctors() {
           <Table<Doctor>
             rows={rows.filter((d) => (status === "all" || d.status === status) && (!q || d.name.includes(q) || d.specialty.includes(q) || d.brick.includes(q)))}
             onRow={(d) => setOpen(d.id)}
+            brief={(d) => ({ title: d.name, side: <ClassTag p={d.potential} l={d.loyalty} />, sub: [d.specialty, d.brick, d.rep].filter(Boolean).join(" · "), badge: d.status !== "approved" ? <Badge value={d.status} /> : <span className={`num small ${d.visitsThisMonth < d.required ? "warn-text" : "muted"}`}>{d.visitsThisMonth} / {d.required}</span> })}
             cols={[
               { key: "name", label: t("doctor"), className: "strong", render: (d) => <>{d.name}{d.status !== "approved" && <> <Badge value={d.status} /></>}</> },
               { key: "specialty", label: t("specialty") },

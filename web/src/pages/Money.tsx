@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import { VoidButton } from "../components/entry";
 import { EntityForm, send, type Field } from "../components/form";
+import { PeriodChips, usePeriod } from "../components/period";
 import { Async, Badge, Card, DateRange, Kpi, PageHead, sum, Table } from "../components/ui";
 import { date as fmtDate, egp, pct, today, yearStart } from "../format";
 import { useI18n, useLabel, type Key } from "../i18n";
@@ -26,7 +27,7 @@ export function CashBook() {
   const { companyId } = useParams();
   const base = `/c/${companyId}`;
   const { canEdit } = useFinance();
-  const [range, setRange] = useState({ from: yearStart(), to: today() });
+  const { range, set: setRange } = usePeriod();
   const q = useApi<Entry[]>(`${base}/cash-entries?from=${range.from}&to=${range.to}`);
   const pos = useApi<{ openingCash: number; startDate: string; byMethod: { method: string; inflow: number; outflow: number }[]; balance: number; chequesInHand: number }>(`${base}/cash-position`);
   const cats = useApi<{ id: string; name: string; flow: string; active: number }[]>(`${base}/cash-categories`);
@@ -52,9 +53,10 @@ export function CashBook() {
   return (
     <>
       <PageHead title={t("cashBook")}>
-        <DateRange from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
+        <DateRange from={range.from} to={range.to} onChange={setRange} />
         {canEdit && !open && <button className="primary" onClick={() => { setEditing(null); setOpen(true); }}>{t("newEntry")}</button>}
       </PageHead>
+      <PeriodChips range={range} set={setRange} />
       <Async q={pos}>
         {(p) => (
           <div className="kpis">
@@ -85,14 +87,17 @@ export function CashBook() {
           <Table rows={rows} cols={[
             { key: "date", label: t("date"), render: (r) => fmtDate(r.date) },
             { key: "category", label: t("category"), className: "strong" },
-            { key: "description", label: t("description"), render: (r) => r.description ?? "" },
-            { key: "counterparty", label: t("counterparty"), render: (r) => r.counterparty ?? "" },
+            { key: "description", label: t("description"), className: "wrap", render: (r) => r.description ?? "" },
+            { key: "counterparty", label: t("counterparty"), className: "wrap", render: (r) => r.counterparty ?? "" },
             { key: "method", label: t("method"), render: (r) => label(r.method) },
             { key: "in", label: t("moneyIn"), num: true, render: (r) => (r.flow === "in" ? egp(r.amount) : ""), total: (rs) => egp(sum(rs.filter((r) => r.flow === "in" && r.status === "posted"), (r) => r.amount)) },
             { key: "out", label: t("moneyOut"), num: true, render: (r) => (r.flow === "out" ? egp(r.amount) : ""), total: (rs) => egp(sum(rs.filter((r) => r.flow === "out" && r.status === "posted"), (r) => r.amount)) },
-            { key: "status", label: t("status"), render: (r) => <Badge value={r.status} /> },
-            ...(canEdit ? [{ key: "x", label: "", render: (r: Entry) => (r.status === "posted" ? <span className="toolbar"><button type="button" className="small" onClick={() => { setOpen(false); setEditing(r); }}>{t("edit")}</button><VoidButton path={`${base}/cash-entries/${r.id}/void`} onDone={done} /></span> : null) }] : []),
-          ]} />
+            { key: "status", label: t("status"), render: (r) => <Badge value={r.status} />, className: "col-minor" },
+            ...(canEdit ? [{ key: "x", label: "", className: "sticky-end", render: (r: Entry) => (r.status === "posted" ? <span className="row-actions"><button type="button" className="small" onClick={() => { setOpen(false); setEditing(r); }}>{t("edit")}</button><VoidButton path={`${base}/cash-entries/${r.id}/void`} onDone={done} /></span> : <Badge value={r.status} />) }] : []),
+          ]} brief={(r) => ({
+            title: r.category, side: <span dir="ltr" className={r.flow === "in" ? "in-text" : "out-text"}>{r.flow === "in" ? "+" : "−"}{egp(r.amount)}</span>,
+            sub: [fmtDate(r.date), label(r.method), r.description ?? r.counterparty].filter(Boolean).join(" · "), badge: r.status !== "posted" && <Badge value={r.status} />, off: r.status === "void",
+          })} />
         )}
       </Async>
     </>

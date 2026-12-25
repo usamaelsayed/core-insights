@@ -32,15 +32,15 @@ export function Ar() {
   const cols: Col<Row>[] = [
     { key: "name", label: t("customer"), className: "strong" },
     { key: "rep", label: t("rep"), render: (r) => r.rep ?? <span className="muted">{t("unassigned")}</span> },
-    { key: "brick", label: t("brick") },
+    { key: "brick", label: t("brick"), className: "col-minor" },
     { key: "balance", label: t("balance"), ...money("balance") },
     { key: "b0_30", label: t("d0_30"), ...money("b0_30") },
     { key: "b31_60", label: t("d31_60"), ...money("b31_60") },
     { key: "b61_90", label: t("d61_90"), ...money("b61_90") },
     { key: "b90", label: t("d90"), ...money("b90") },
     { key: "overdue", label: t("overdue"), ...money("overdue") },
-    { key: "creditStatus", label: t("creditLimit"), render: (r) => <Badge value={r.creditStatus} /> },
-    { key: "lastPayment", label: t("lastPayment"), render: (r) => date(r.lastPayment) },
+    { key: "creditStatus", label: t("creditLimit"), className: "col-minor", render: (r) => <Badge value={r.creditStatus} /> },
+    { key: "lastPayment", label: t("lastPayment"), className: "col-minor", render: (r) => date(r.lastPayment) },
     { key: "action", label: t("action"), render: (r) => <Badge value={r.action} /> },
   ];
 
@@ -66,7 +66,8 @@ export function Ar() {
                 <Kpi label={t("d61_90")} value={egp(sum(rows, (r) => r.b61_90), false)} tone="warn" />
                 <Kpi label={t("d90")} value={egp(sum(rows, (r) => r.b90), false)} tone="bad" />
               </div>
-              <Table rows={rows} cols={cols} onRow={(r) => nav(`../customers/${r.id}`)} />
+              <Table rows={rows} cols={cols} onRow={(r) => nav(`../customers/${r.id}`)}
+                brief={(r) => ({ title: r.name, side: egp(r.balance, false), sub: [r.rep ?? t("unassigned"), r.overdue ? `${t("overdue")} ${egp(r.overdue, false)}` : "", r.b90 ? `${t("d90")}: ${egp(r.b90, false)}` : ""].filter(Boolean).join(" · "), badge: <Badge value={r.action} /> })} />
             </>
           );
         }}

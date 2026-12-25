@@ -617,6 +617,39 @@ select { max-width: 100%; }
 .dlg-actions button { min-width: 96px; }
 @keyframes dlg-in { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
 
+/* long text wraps instead of pushing the amounts off the screen; row buttons stay in view */
+td.wrap { white-space: normal; min-width: 120px; max-width: 260px; overflow-wrap: anywhere; }
+.table-wrap .two-lines { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.table-wrap:not(.stacked) .sticky-end { position: sticky; inset-inline-end: 0; background: #fff; box-shadow: 1px 0 0 var(--line), 8px 0 10px -8px rgb(0 0 0 / .18); }
+.table-wrap:not(.stacked) thead .sticky-end { z-index: 3; }
+
+/* on a phone the "new" button sits beside the title of a list page */
+@media (max-width: 760px) {
+  .page-head:has(.search, .daterange) { position: relative; }
+  .page-head:has(.search, .daterange) h1 { min-height: 38px; }
+  .page-head:has(.search, .daterange) .toolbar > .primary:last-child { position: absolute; top: 0; inset-inline-end: 0; }
+}
+
+/* ── Phone lists: two lines a row */
+.brief-list { background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.brief-total { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 9px 12px; background: var(--brand-soft); font-weight: 600; }
+.brief { display: flex; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--line); }
+.brief > input[type="checkbox"] { width: 22px; height: 22px; min-height: 0; margin-inline-start: 12px; flex: none; }
+.brief-row { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; justify-items: stretch; gap: 1px; padding: 9px 12px; border: 0; border-radius: 0; background: none; color: inherit; text-align: start; font-weight: 400; min-height: 56px; align-content: center; }
+.brief-row:active, .brief.open > .brief-row { background: var(--brand-soft); }
+.brief-line { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-width: 0; }
+.brief-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.7; }
+.brief-line > .num { flex: none; }
+.brief-sub { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; line-height: 1.7; }
+.brief.off .brief-title, .brief.off .num { text-decoration: line-through; color: var(--muted); }
+.in-text { color: var(--good); }
+.out-text { color: var(--bad); }
+.brief-more { flex-basis: 100%; margin: 0; padding: 4px 12px 12px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; }
+.brief-more dt { color: var(--muted); font-size: 11.5px; }
+.brief-more dd { margin: 0; overflow-wrap: anywhere; }
+.brief-more .acts { grid-column: 1 / -1; }
+.brief-next { width: 100%; border: 0; border-top: 1px solid var(--line); border-radius: 0; min-height: 46px; background: none; color: var(--brand-2); font-weight: 600; }
+
 /* ── Tables: less important columns step aside on laptop screens (phones get the card view). */
 @media (min-width: 761px) and (max-width: 1440px) {
   .table-wrap:not(.stacked) .col-minor { display: none; }

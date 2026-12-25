@@ -22,6 +22,7 @@ export function Customers() {
   const [onlyUnused, setOnlyUnused] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [tidy, setTidy] = useState(false); // the delete-unused tools stay out of the way until asked for
   const all = res.data ?? [];
   const rows = onlyUnused ? all.filter((r) => r.unused) : all;
   const pickable = rows.filter((r) => r.unused);
@@ -54,25 +55,26 @@ export function Customers() {
     ),
   };
   const cols: Col<Row>[] = [
-    ...(can.invoice ? [pickCol] : []),
+    ...(tidy ? [pickCol] : []),
     { key: "code", label: t("code"), className: "muted" },
     { key: "name", label: t("name"), className: "strong" },
-    { key: "type", label: t("type"), render: (r) => label(r.type) },
-    { key: "region", label: t("region") },
+    { key: "balance", label: `${t("balance")} (${t("egp")})`, num: true, render: (r) => <span className={r.balance > 0 ? "" : "muted"}>{egp(r.balance)}</span>, total: (rows) => egp(sum(rows, (r) => r.balance)) },
+    { key: "type", label: t("type"), className: "col-minor", render: (r) => label(r.type) },
+    { key: "region", label: t("region"), className: "col-minor" },
     { key: "territory", label: t("territory") },
     { key: "brick", label: t("brick") },
     { key: "phone", label: t("phone"), render: (r) => <span dir="ltr">{r.phone ?? "—"}</span> },
     { key: "lastOrder", label: t("lastOrder"), render: (r) => date(r.lastOrder) },
-    { key: "balance", label: `${t("balance")} (${t("egp")})`, num: true, render: (r) => <span className={r.balance > 0 ? "" : "muted"}>{egp(r.balance)}</span>, total: (rows) => egp(sum(rows, (r) => r.balance)) },
   ];
 
   return (
     <>
       <PageHead title={t("customers")}>
         <input className="search" placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
+        {can.invoice && <button type="button" aria-expanded={tidy} onClick={() => { setTidy(!tidy); setOnlyUnused(false); setPicked(new Set()); }}>{t(tidy ? "close" : "tidyList")}</button>}
         {can.invoice && <Link className="button primary" to="new">{t("newCustomer")}</Link>}
       </PageHead>
-      {can.invoice && (
+      {tidy && (
         <div className="bulk-bar">
           <label className="chk"><input type="checkbox" checked={onlyUnused} onChange={(e) => { setOnlyUnused(e.target.checked); setPicked(new Set()); }} /> {t("onlyNoHistory")} ({all.filter((r) => r.unused).length})</label>
           <button className="small" disabled={!pickable.length} onClick={pickAll}>{allPicked ? t("unselectAll") : `${t("selectAllDeletable")} (${pickable.length})`}</button>
@@ -80,7 +82,8 @@ export function Customers() {
           <span className="muted small">{t("bulkHint")}</span>
         </div>
       )}
-      <Async q={res}>{() => <Table rows={rows} cols={cols} onRow={(r) => nav(r.id)} />}</Async>
+      <Async q={res}>{() => <Table rows={rows} cols={cols} onRow={(r) => nav(r.id)}
+        brief={(r) => ({ title: r.name, side: r.balance ? egp(r.balance) : "", sub: [r.brick, r.territory, r.lastOrder && `${t("lastOrder")} ${date(r.lastOrder)}`].filter(Boolean).join(" · "), lead: tidy && r.unused ? pickCol.render!(r) : undefined })} />}</Async>
     </>
   );
 }

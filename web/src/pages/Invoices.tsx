@@ -1,8 +1,9 @@
 import { useDeferredValue, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { qs } from "../api";
+import { PeriodChips, usePeriod } from "../components/period";
 import { Async, Badge, DateRange, PageHead, sum, Table, type Col } from "../components/ui";
-import { date, egp, today, yearStart } from "../format";
+import { date, egp } from "../format";
 import { useI18n } from "../i18n";
 import { useCan } from "../Layout";
 import { useApi } from "../session";
@@ -16,10 +17,10 @@ export function Invoices() {
   const nav = useNavigate();
   const can = useCan();
   const storeLabel = useStoreLabel();
-  const [range, setRange] = useState({ from: yearStart(), to: today() });
+  const p = usePeriod();
   const [q, setQ] = useState("");
   const dq = useDeferredValue(q.trim());
-  const res = useApi<Row[]>(`/c/${companyId}/invoices${qs({ ...range, q: dq })}`);
+  const res = useApi<Row[]>(`/c/${companyId}/invoices${qs(p.params(dq))}`);
 
   const cols: Col<Row>[] = [
     { key: "number", label: t("number"), value: (r) => Number(r.number) || r.number, className: "strong" },
@@ -37,10 +38,15 @@ export function Invoices() {
     <>
       <PageHead title={t("invoices")}>
         <input className="search" placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
-        <DateRange from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
+        <DateRange from={p.range.from} to={p.range.to} onChange={p.set} />
         {can.invoice && <Link className="button primary" to="new">{t("newInvoice")}</Link>}
       </PageHead>
-      <Async q={res}>{(rows) => <Table rows={rows} cols={cols} onRow={(r) => nav(r.id)} />}</Async>
+      <PeriodChips range={p.range} set={p.set} />
+      {p.everything(dq) && <p className="muted small">{t("searchAllDates")}</p>}
+      <Async q={res}>{(rows) => (
+        <Table rows={rows} cols={cols} onRow={(r) => nav(r.id)}
+          brief={(r) => ({ title: r.customer, side: egp(r.total), sub: <>#{r.number} · {date(r.date)}{r.area ? ` · ${r.area}` : ""}</>, badge: r.status !== "posted" && <Badge value={r.status} />, off: r.status === "void" })} />
+      )}</Async>
     </>
   );
 }

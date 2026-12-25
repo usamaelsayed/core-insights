@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useI18n, type Key } from "../i18n";
 import { DateInput } from "./DateInput";
 
@@ -87,10 +87,68 @@ export type Col<T> = {
   className?: string;
 };
 
+/** How a row reads on a phone: two lines. A tap opens the row's page, or its full details when it has none. */
+export type Brief = { title: ReactNode; side?: ReactNode; sub?: ReactNode; badge?: ReactNode; off?: boolean; lead?: ReactNode };
+
+const PHONE = "(max-width: 760px)";
+export const isPhone = () => window.matchMedia(PHONE).matches;
+function usePhone() {
+  const [on, setOn] = useState(isPhone);
+  useEffect(() => {
+    const m = window.matchMedia(PHONE);
+    const f = () => setOn(m.matches);
+    m.addEventListener("change", f);
+    return () => m.removeEventListener("change", f);
+  }, []);
+  return on;
+}
+
+const PAGE = 40;
+function BriefList<T>({ rows, cols, brief, onRow }: { rows: T[]; cols: Col<T>[]; brief: (r: T) => Brief; onRow?: (r: T) => void }) {
+  const { t } = useI18n();
+  const [shown, setShown] = useState(PAGE);
+  const [open, setOpen] = useState<string | null>(null);
+  const all = cols.filter((c) => c.total);
+  const totals = all.length > 2 ? all.slice(0, 1) : all; // more than two are already on the cards above the list
+  return (
+    <div className="brief-list">
+      <div className="brief-total">
+        <span>{t("total")} ({rows.length})</span>
+        {totals.map((c) => <span key={c.key}>{totals.length > 1 && <small>{c.label} </small>}<b className="num">{c.total!(rows)}</b></span>)}
+      </div>
+      {rows.slice(0, shown).map((r, i) => {
+        const b = brief(r);
+        const id = String((r as any).id ?? i);
+        const on = open === id;
+        return (
+          <div key={id} className={`brief ${b.off ? "off" : ""} ${on ? "open" : ""}`}>
+            {b.lead}
+            <button type="button" className="brief-row" aria-expanded={onRow ? undefined : on} onClick={() => (onRow ? onRow(r) : setOpen(on ? null : id))}>
+              <span className="brief-line"><b className="brief-title">{b.title}</b>{b.side != null && <b className="num">{b.side}</b>}</span>
+              <span className="brief-line"><span className="brief-sub">{b.sub}</span>{b.badge}</span>
+            </button>
+            {on && (
+              <dl className="brief-more">
+                {cols.map((c) => (c.label
+                  ? <div key={c.key}><dt>{c.label}</dt><dd>{(c.render ? c.render(r) : (r as any)[c.key]) || "—"}</dd></div>
+                  : <div key={c.key} className="acts">{c.render?.(r)}</div>))}
+              </dl>
+            )}
+          </div>
+        );
+      })}
+      {rows.length > shown && <button type="button" className="brief-next" onClick={() => setShown(shown + PAGE)}>{t("showMore")} ({rows.length - shown})</button>}
+    </div>
+  );
+}
+
 /** A sortable table with an optional totals row. */
-export function Table<T>({ rows, cols, onRow, empty, initialSort }: {
+export function Table<T>({ rows, cols, onRow, empty, initialSort, brief }: {
   rows: T[]; cols: Col<T>[]; onRow?: (r: T) => void; empty?: string; initialSort?: { key: string; dir: 1 | -1 };
+  /** Give this for long lists: a phone then shows two lines per row instead of a tall card. */
+  brief?: (r: T) => Brief;
 }) {
+  const phone = usePhone();
   const { t } = useI18n();
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | undefined>(initialSort);
   const sorted = useMemo(() => {
@@ -123,6 +181,7 @@ export function Table<T>({ rows, cols, onRow, empty, initialSort }: {
     return () => ro.disconnect();
   }, [sorted, cols.length]);
   if (!rows.length) return <div className="state">{empty ?? t("noData")}</div>;
+  if (brief && phone) return <BriefList rows={sorted} cols={cols} brief={brief} onRow={onRow} />;
   const hasTotals = cols.some((c) => c.total);
   return (
     <div className={`table-wrap ${stacked ? "stacked" : ""}`} ref={wrapRef}>
