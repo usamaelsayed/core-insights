@@ -5,6 +5,7 @@ import { Loading } from "./components/ui";
 import { roleKey, useI18n, type Key } from "./i18n";
 import { useApi, useSession, type Company } from "./session";
 import { PrintFrame, type PrintAssets } from "./print";
+import { relink } from "./push";
 
 const STAFF = ["owner", "accountant", "sales_manager", "warehouse", "viewer"];
 const FIN = ["owner", "accountant", "sales_manager", "viewer"];
@@ -15,7 +16,7 @@ export type AppId = "erp" | "hr" | "crm" | "settings";
 export type AppDef = { id: AppId; key: Key; sub: Key; icon: string; roles?: string[]; groups: NavGroup[] };
 
 /** A medical rep sees only visits, HR requests and read-only numbers for their area. */
-export const REP_PAGES = new Set(["home", "my-numbers", "crm-today", "crm-plan", "doctors", "crm-activities", "crm-reports", "targets", "my-requests", "approvals", "account", "my-stock"]);
+export const REP_PAGES = new Set(["home", "my-numbers", "crm-today", "crm-plan", "doctors", "crm-activities", "crm-reports", "targets", "my-requests", "approvals", "account", "my-stock", "notifications"]);
 
 const ICON = {
   home: "M3 11l9-8 9 8M5 9v12h14V9M10 21v-6h4v6",
@@ -293,6 +294,7 @@ export function Layout() {
           <button className="menu-btn" aria-label="menu" onClick={() => setOpen((o) => !o)}>☰</button>
           <Link to="home" className="apps-btn" aria-label={t("allApps")} title={t("allApps")}><svg viewBox="0 0 24 24" aria-hidden><path d={ICON.apps} /></svg></Link>
           <div className="topbar-co">{app ? <><b>{t(app.key)}</b><span className="topbar-co-name"> · {name}</span></> : name}</div>
+          <Bell companyId={company.id} />
           <button className="lang" onClick={() => setLang(lang === "ar" ? "en" : "ar")}>{t("language")}</button>
           <QuitButton />
         </div>
@@ -319,6 +321,35 @@ export function Layout() {
         </nav>
       )}
     </div>
+  );
+}
+
+/** Unread notices. Checked on every page change, on coming back to the app, and when a push arrives. */
+function Bell({ companyId }: { companyId: string }) {
+  const { t } = useI18n();
+  const { pathname } = useLocation();
+  const q = useApi<{ unread: number }>(`/c/${companyId}/notifications?count=1`);
+  useEffect(() => { relink(companyId).catch(() => {}); }, [companyId]);
+  useEffect(() => {
+    q.reload();
+    const again = () => { if (document.visibilityState === "visible") q.reload(); };
+    const sw = navigator.serviceWorker as ServiceWorkerContainer | undefined;
+    document.addEventListener("visibilitychange", again);
+    window.addEventListener("ci:notices-read", again);
+    sw?.addEventListener("message", again);
+    return () => {
+      document.removeEventListener("visibilitychange", again);
+      window.removeEventListener("ci:notices-read", again);
+      sw?.removeEventListener("message", again);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId, pathname]);
+  const n = q.data?.unread ?? 0;
+  return (
+    <Link to="notifications" className="apps-btn bell" aria-label={n ? `${t("notifications")} (${n})` : t("notifications")} title={t("notifications")}>
+      <svg viewBox="0 0 24 24" aria-hidden><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7 2.5 7h-17S6 15 6 9zM10 20a2.2 2.2 0 0 0 4 0" /></svg>
+      {n > 0 && <span className="bell-n">{n > 99 ? "99+" : n}</span>}
+    </Link>
   );
 }
 

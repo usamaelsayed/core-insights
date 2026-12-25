@@ -689,6 +689,7 @@ export function Doctors() {
               { key: "rep", label: t("rep"), render: (d) => d.rep ?? "—" },
               { key: "visitsThisMonth", label: t("visitsThisMonth"), num: true, render: (d) => <span className={d.status === "approved" && d.visitsThisMonth < d.required ? "warn-text" : ""}>{d.visitsThisMonth} / {d.required}</span> },
               { key: "lastVisit", label: t("lastVisit"), render: (d) => fmtDate(d.lastVisit) },
+              ...(company.role !== "viewer" ? [{ key: "edit", label: "", render: (d: Doctor) => <button className="small" onClick={(e) => { e.stopPropagation(); setOpen(d.id); }}>{t("edit")}</button> } as Col<Doctor>] : []),
             ]}
           />
         )}
@@ -697,12 +698,33 @@ export function Doctors() {
   );
 }
 
+/** Correct a doctor's details without leaving the page (used by the approver before deciding). */
+export function DoctorEdit({ id, onSaved, onCancel }: { id: string; onSaved: () => void; onCancel?: () => void }) {
+  const { t } = useI18n();
+  const { companyId } = useParams();
+  const res = useApi<{ doctor: Record<string, any> }>(`/c/${companyId}/crm/doctors/${id}`);
+  const fields = useDoctorFields();
+  return (
+    <Async q={res}>
+      {({ doctor: d }) => fields && (
+        <EntityForm
+          key={JSON.stringify(d)}
+          fields={fields}
+          initial={{ name: d.name, specialty: d.specialty, brickId: d.brick_id, potential: d.potential, loyalty: d.loyalty, phone: d.phone, place: d.place, address: d.address, place2: d.place2, address2: d.address2, bestTime: d.best_time, note: d.note }}
+          submitLabel={t("saveChanges")}
+          onCancel={onCancel}
+          onSubmit={async (v) => { await api(`/c/${companyId}/crm/doctors/${id}`, { method: "PATCH", body: v }); onSaved(); }}
+        />
+      )}
+    </Async>
+  );
+}
+
 function DoctorCard({ id, onBack }: { id: string; onBack: () => void }) {
   const { t } = useI18n();
   const { companyId } = useParams();
   const company = useCompany();
   const res = useApi<{ doctor: Record<string, any>; visits: Visit[]; classLog: { date: string; potential: string; loyalty: string }[] }>(`/c/${companyId}/crm/doctors/${id}`);
-  const fields = useDoctorFields();
   const [saved, setSaved] = useState(false);
   return (
     <Async q={res}>
@@ -720,15 +742,7 @@ function DoctorCard({ id, onBack }: { id: string; onBack: () => void }) {
           <div className="grid-2">
             <Card title={t("edit")}>
               {saved && <p className="notice">{t("saved")}</p>}
-              {fields && (
-                <EntityForm
-                  key={JSON.stringify(d)}
-                  fields={fields}
-                  initial={{ name: d.name, specialty: d.specialty, brickId: d.brick_id, potential: d.potential, loyalty: d.loyalty, phone: d.phone, place: d.place, address: d.address, place2: d.place2, address2: d.address2, bestTime: d.best_time, note: d.note }}
-                  submitLabel={t("save")}
-                  onSubmit={async (v) => { await api(`/c/${companyId}/crm/doctors/${id}`, { method: "PATCH", body: v }); setSaved(true); res.reload(); }}
-                />
-              )}
+              <DoctorEdit key={JSON.stringify(d)} id={id} onSaved={() => { setSaved(true); res.reload(); }} />
             </Card>
             <Card title={t("classHistory")}>
               <Table rows={classLog.map((x, i) => ({ ...x, id: String(i) }))} cols={[

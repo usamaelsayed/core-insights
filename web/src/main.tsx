@@ -23,6 +23,7 @@ import { Inventory } from "./pages/Inventory";
 import { Invite } from "./pages/Invite";
 import { Reset } from "./pages/Reset";
 import { Account } from "./pages/Account";
+import { Notifications } from "./pages/Notifications";
 import { Transfers } from "./pages/Transfers";
 import { MyStock } from "./pages/MyStock";
 import { InvoiceView } from "./pages/InvoiceView";
@@ -114,6 +115,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="targets/:employeeId/:quarter" element={<TargetDetail />} />
               <Route path="crm-reports" element={<CrmReports />} />
               <Route path="account" element={<Account />} />
+              <Route path="notifications" element={<Notifications />} />
               <Route path="crm-settings" element={<Navigate to="../settings?tab=crmTab" replace />} />
               <Route path="team" element={<Navigate to="../settings?tab=users" replace />} />
               <Route path="crm-activities" element={<Activities />} />

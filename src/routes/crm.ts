@@ -205,6 +205,12 @@ const DOCTOR = {
   note: { col: "note", check: v.optText(300) },
 };
 
+/** The line the approver reads. */
+async function doctorSummary(db: D1Database, d: Record<string, unknown>) {
+  const brick = await db.prepare("SELECT code FROM bricks WHERE id = ?").bind(d.brick_id).first<{ code: string }>();
+  return `طبيب جديد · ${d.name} · ${d.specialty} · ${d.potential}/${LOY_AR[d.loyalty as string]} · ${brick?.code ?? ""}`;
+}
+
 /** Doctors I can see (by area), with their class, current rep and this month's visits. */
 crm.get("/crm/doctors", async (c) => {
   const db = c.env.DB;
@@ -273,8 +279,7 @@ crm.post("/crm/doctors", async (c) => {
     audit(c, "doctors", id, "create", row),
   ];
   if (!isOwner) {
-    const brick = await db.prepare("SELECT code FROM bricks WHERE id = ?").bind(values.brick_id).first<{ code: string }>();
-    const summary = `طبيب جديد · ${values.name} · ${values.specialty} · ${values.potential}/${LOY_AR[values.loyalty as string]} · ${brick?.code ?? ""}`;
+    const summary = await doctorSummary(db, values);
     const approver = await doctorApproverFor(db, co, s, me!.id);
     const ap = await openApproval(db, { companyId: co, kind: "doctor", entityId: id, summary, requesterEmployeeId: me!.id, requestedBy: c.get("user").id, approverEmployeeId: approver });
     stmts.push(ap.stmt);
@@ -404,8 +409,13 @@ crm.patch("/crm/doctors/:id", async (c) => {
   const stmts = [
     db.prepare(`UPDATE doctors SET ${cols.map((k) => `${k} = ?`).join(", ")} WHERE company_id = ? AND id = ?`)
       .bind(...cols.map((k) => values[k] as string | number | null), co, d.id),
-    audit(c, "doctors", d.id, "update", values),
+    auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "doctors", entityId: d.id, action: "update", before: Object.fromEntries(cols.map((k) => [k, d[k]])), after: values }),
   ];
+  // Still waiting for approval: the request shows the corrected details.
+  if (d.status === "pending") {
+    stmts.push(db.prepare("UPDATE approval_requests SET summary = ? WHERE company_id = ? AND kind = 'doctor' AND entity_id = ? AND status = 'pending'")
+      .bind(await doctorSummary(db, { ...d, ...values }), co, d.id));
+  }
   const p = (values.potential as string) ?? d.potential;
   const l = (values.loyalty as string) ?? d.loyalty;
   if (p !== d.potential || l !== d.loyalty) {

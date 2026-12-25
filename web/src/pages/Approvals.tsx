@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
-import { Async, Badge, PageHead, Table } from "../components/ui";
+import { Async, Badge, Card, PageHead, Table } from "../components/ui";
 import { date, egp } from "../format";
 import { useI18n, type Key } from "../i18n";
 import { useApi } from "../session";
 import { ask } from "../components/dialog";
+import { DoctorEdit } from "./Crm";
 
 type Row = {
   id: string; kind: string; entityId: string | null; summary: string; amount: number | null; status: string; note: string | null; createdAt: string;
@@ -21,6 +22,9 @@ export function Approvals() {
   const res = useApi<Row[]>(`/c/${companyId}/approvals?box=${box}`);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [editing, setEditing] = useState<Row | null>(null);
+  const editRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (editing) editRef.current?.scrollIntoView({ block: "start" }); }, [editing]);
 
   async function decide(r: Row, decision: "approved" | "rejected") {
     const note = decision === "rejected" ? await ask.prompt(t("decisionNote"), { multiline: true, okLabel: t("reject"), danger: true }) : "";
@@ -29,6 +33,7 @@ export function Approvals() {
     setErr(null);
     try {
       await api(`/c/${companyId}/approvals/${r.id}/decide`, { method: "POST", body: { decision, note } });
+      setEditing(null);
       res.reload();
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : String(e));
@@ -42,9 +47,16 @@ export function Approvals() {
       <PageHead title={t("approvalsPage")} />
       <div className="tabs">
         <button className={box === "inbox" ? "active" : ""} onClick={() => setBox("inbox")}>{t("inbox")}</button>
-        <button className={box === "sent" ? "active" : ""} onClick={() => setBox("sent")}>{t("sent")}</button>
+        <button className={box === "sent" ? "active" : ""} onClick={() => { setBox("sent"); setEditing(null); }}>{t("sent")}</button>
       </div>
       {err && <div className="form-error">{err}</div>}
+      <div ref={editRef} className="scroll-under-bar">
+        {editing?.entityId && (
+          <Card title={t("editDoctorFirst")}>
+            <DoctorEdit key={editing.id} id={editing.entityId} onCancel={() => setEditing(null)} onSaved={() => { setEditing(null); res.reload(); }} />
+          </Card>
+        )}
+      </div>
       <Async q={res}>
         {(rows) => (
           <Table<Row>
@@ -56,6 +68,7 @@ export function Approvals() {
                         <span className="row-actions">
                           <button className="small primary" disabled={busy === r.id} onClick={() => decide(r, "approved")}>{t("approve")}</button>
                           <button className="small" disabled={busy === r.id} onClick={() => decide(r, "rejected")}>{t("reject")}</button>
+                          {r.kind === "doctor" && r.entityId && <button className="small" disabled={busy === r.id} onClick={() => setEditing(r)}>{t("edit")}</button>}
                         </span>
                       ),
                     }] : []),

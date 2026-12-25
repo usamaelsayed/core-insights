@@ -50,3 +50,31 @@ self.addEventListener("fetch", (e) => {
     );
   }
 });
+
+// Push: show the notice, and open its page when tapped.
+self.addEventListener("push", (e) => {
+  let m = {};
+  try { m = e.data ? e.data.json() : {}; } catch { /* shown with the defaults below */ }
+  e.waitUntil(
+    Promise.all([
+      self.registration.showNotification(m.title || "إشعار جديد", {
+        body: m.body || "", icon: "/icon-192.png", tag: m.id, dir: "rtl", lang: "ar", data: { link: m.link || "/" },
+      }),
+      self.clients.matchAll({ type: "window" }).then((all) => all.forEach((w) => w.postMessage("ci:notice"))),
+    ]),
+  );
+});
+
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.link || "/", self.location.origin);
+  if (url.origin !== self.location.origin) return;
+  e.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (all) => {
+      const w = all[0];
+      if (!w) return self.clients.openWindow(url.href);
+      await w.focus().catch(() => {});
+      return w.navigate(url.href).catch(() => self.clients.openWindow(url.href));
+    }),
+  );
+});

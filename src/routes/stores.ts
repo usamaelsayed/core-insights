@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import { auditStmt, requireRole } from "../lib/guard";
 import { ensureRepStores, loadStore, storeInReach, transitStore } from "../lib/stores";
+import { notify, usersOfStore } from "../lib/notify";
 import { readJson, str } from "../lib/validate";
 import type { AppEnv } from "../types";
 
@@ -22,6 +23,15 @@ const move = (db: D1Database, co: string, batchId: string, date: string, qty: nu
   db
     .prepare("INSERT INTO stock_movements (id, company_id, batch_id, date, qty, type, source_type, source_id, store_id) VALUES (?, ?, ?, ?, ?, 'adjustment', 'stock_transfer', ?, ?)")
     .bind(crypto.randomUUID(), co, batchId, date, qty, transferId, storeId);
+
+/** Tells people about a transfer after the answer is sent. A failure here never undoes the transfer. */
+const tell = (c: Context<AppEnv>, to: () => Promise<string[]>, title: string, body: string, link: string) => {
+  const co = c.get("companyId");
+  c.executionCtx.waitUntil(
+    to().then((ids) => notify(c.env, co, ids.filter((u) => u !== c.get("user").id).map((userId) => ({ userId, kind: "transfer" as const, title, body, link }))))
+      .catch((e) => console.error("notify transfer", String(e))),
+  );
+};
 
 async function runBatch(c: any, stmts: D1PreparedStatement[]) {
   try {
@@ -214,6 +224,7 @@ stores.post("/transfers", sender, async (c) => {
   ]);
   if (fail) return fail;
   const row = await db.prepare("SELECT number, status FROM stock_transfers WHERE id = ?").bind(id).first<{ number: string; status: string }>();
+  if (toRep) tell(c, () => usersOfStore(db, co, to!.id), "وصلك تحويل بضاعة", `التحويل ${row?.number ?? ""} · راجع الكميات واستلمه`, "my-stock");
   return c.json({ id, number: row?.number, status: row?.status }, 201);
 });
 
@@ -224,7 +235,7 @@ stores.post("/transfers", sender, async (c) => {
 stores.post("/transfers/:id/cancel", sender, async (c) => {
   const db = c.env.DB;
   const co = c.get("companyId");
-  const t = await db.prepare("SELECT id, from_store, to_store, status FROM stock_transfers WHERE company_id = ? AND id = ?").bind(co, c.req.param("id")).first<{ id: string; from_store: string; to_store: string; status: string }>();
+  const t = await db.prepare("SELECT id, number, from_store, to_store, status FROM stock_transfers WHERE company_id = ? AND id = ?").bind(co, c.req.param("id")).first<{ id: string; number: string; from_store: string; to_store: string; status: string }>();
   if (!t) return c.json({ error: "not_found" }, 404);
   if (t.status === "cancelled") return c.json({ error: "invalid", problems: [{ code: "already_cancelled" }] }, 409);
   const received = t.status === "received";
@@ -260,7 +271,9 @@ stores.post("/transfers/:id/cancel", sender, async (c) => {
       .bind(co, t.id, todayStr()),
     auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "stock_transfers", entityId: t.id, action: "void", before: { status: t.status }, after: { cancelled: true, reason } }),
   ]);
-  return fail ?? c.json({ ok: true });
+  if (fail) return fail;
+  tell(c, () => usersOfStore(db, co, t.to_store), "تحويل اتلغى", `التحويل ${t.number} اتلغى`, "my-stock");
+  return c.json({ ok: true });
 });
 
 // ───────────────────────── The rep's own stock ─────────────────────────
@@ -313,9 +326,9 @@ stores.post("/my-stock/transfers/:id/receive", async (c) => {
   const store = await myStore(c);
   if (!store) return c.json({ error: "forbidden" }, 403);
   const t = await db
-    .prepare("SELECT id, from_store, status FROM stock_transfers WHERE company_id = ? AND id = ? AND to_store = ?")
+    .prepare("SELECT id, number, from_store, status, created_by FROM stock_transfers WHERE company_id = ? AND id = ? AND to_store = ?")
     .bind(co, c.req.param("id"), store.id)
-    .first<{ id: string; from_store: string; status: string }>();
+    .first<{ id: string; number: string; from_store: string; status: string; created_by: string | null }>();
   if (!t) return c.json({ error: "not_found" }, 404);
   if (t.status !== "sent") return c.json({ error: "invalid", problems: [{ code: "not_pending" }] }, 409);
   const body = await readJson(c);
@@ -346,6 +359,8 @@ stores.post("/my-stock/transfers/:id/receive", async (c) => {
     ]),
     auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "stock_transfers", entityId: t.id, action: "approve", after: { received: got.map((l) => ({ line: l.id, sent: l.qty_sent, got: l.qty })), short } }),
   ]);
-  return fail ?? c.json({ ok: true, short });
+  if (fail) return fail;
+  if (short) tell(c, async () => (t.created_by ? [t.created_by] : []), "تحويل اتستلم ناقص", `التحويل ${t.number} · راجع الفرق`, "stock-transfers");
+  return c.json({ ok: true, short });
 });
 

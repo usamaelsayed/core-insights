@@ -8,6 +8,8 @@ import { brand, brandForHost, normalHost } from "./routes/brand";
 import { print } from "./routes/print";
 import { androidAppForHost, assetLinks } from "./lib/android";
 import { hr } from "./routes/hr";
+import { notifications } from "./routes/notifications";
+import { flushApprovals, morningRound } from "./lib/notify";
 import { importRoute } from "./routes/import";
 import { masters } from "./routes/masters";
 import { members } from "./routes/members";
@@ -23,7 +25,7 @@ import { reset } from "./routes/reset";
 import { sales } from "./routes/sales";
 import { stock } from "./routes/stock";
 import { stores } from "./routes/stores";
-import type { AppEnv, Role } from "./types";
+import type { AppEnv, Env, Role } from "./types";
 import { isLimited, loadScope } from "./lib/scope";
 
 export type { Env } from "./types";
@@ -138,13 +140,21 @@ scoped.use("*", loadScope);
 // requests, approvals, the goods they hold (my-stock), their area's numbers and the home page. Everything
 // else (cash, stock, invoices, prices, settings, people) is closed to them on
 // the server, not just hidden in the menu.
-const REP_API = [/^\/crm\//, /^\/nas\/(me|leave|allowances|advances|requests\/[^/]+\/[^/]+\/cancel)/, /^\/approvals/, /^\/my-scope$/, /^\/area-numbers$/, /^\/dashboard$/, /^\/my-stock(\/|$)/, /^\/targets(\/|$)/];
+const REP_API = [/^\/crm\//, /^\/nas\/(me|leave|allowances|advances|requests\/[^/]+\/[^/]+\/cancel)/, /^\/approvals/, /^\/my-scope$/, /^\/area-numbers$/, /^\/dashboard$/, /^\/my-stock(\/|$)/, /^\/targets(\/|$)/, /^\/notifications(\/|$)/, /^\/push(\/|$)/];
 scoped.use("*", async (c, next) => {
   if (c.get("role") === "rep") {
     const rest = c.req.path.replace(/^\/api\/c\/[^/]+/, "");
     if (!REP_API.some((r) => r.test(rest))) return c.json({ error: "forbidden" }, 403);
   }
   await next();
+});
+
+// After any change: tell approvers about new requests and requesters about decisions, without holding up the answer.
+scoped.use("*", async (c, next) => {
+  await next();
+  if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method) && c.res.status < 400) {
+    c.executionCtx.waitUntil(flushApprovals(c.env, c.get("companyId")).catch((e) => console.error("notify", String(e))));
+  }
 });
 
 /** What part of the company the current member sees (the screens hide what is out of reach). */
@@ -179,7 +189,11 @@ scoped.route("/", brand);
 scoped.route("/", print);
 scoped.route("/", targets);
 scoped.route("/", delivery);
+scoped.route("/", notifications);
 
 app.route("/api/c/:companyId", scoped);
 
-export default app;
+export default {
+  fetch: app.fetch,
+  scheduled: (event, env, ctx) => ctx.waitUntil(morningRound(env, new Date(event.scheduledTime))),
+} satisfies ExportedHandler<Env>;
