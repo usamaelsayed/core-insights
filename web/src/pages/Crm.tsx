@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, qs } from "../api";
 import { EntityForm, useFieldError, type Field } from "../components/form";
@@ -43,7 +43,7 @@ function OutcomeTag({ o }: { o?: string | null }) {
 }
 function LocBadge({ s, d }: { s: string; d?: number | null }) {
   const { t } = useI18n();
-  return <Badge value={LOC_TONE[s] ?? ""} label={`${t(LOC[s] ?? "locNone")}${d != null && s === "far" ? ` (${n(d)} m)` : ""}`} />;
+  return <Badge value={LOC_TONE[s] ?? ""} label={`${t(LOC[s] ?? "locNone")}${d != null && s === "far" ? ` (${n(d)} ${t("metres")})` : ""}`} />;
 }
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 const errOf = (e: unknown, errText: (c: string) => string) =>
@@ -120,6 +120,8 @@ export function CrmToday() {
     }
   };
 
+  const leads = ["owner", "sales_manager", "accountant", "viewer"].includes(useCompany()?.role ?? "");
+
   return (
     <>
       <PageHead title={t("crmToday")}>
@@ -130,8 +132,10 @@ export function CrmToday() {
         </Async>
       </PageHead>
       <Async q={res}>
-        {(d) => !d.employee ? <p className="state">{t("noEmployeeLink")}</p> : (
+        {(d) => !d.employee ? (leads ? <TeamToday date={date ?? today()} /> : <p className="state">{t("noEmployeeLink")}</p>) : (
           <>
+            {leads && !target && <TeamToday date={d.date} />}
+            {leads && !target && <h2 className="sub-head">{t("myVisits")}</h2>}
             {offline && <p className="notice warn">{t("offlineNotice")}</p>}
             {(d.opened ?? []).length > 0 && (
               <p className="notice">
@@ -167,7 +171,7 @@ export function CrmToday() {
                 <Card title={t("todaysPlan")}>
                   {!d.planned.length ? <p className="muted">{t("nothingPlanned")}</p> : (
                     <ul className="visit-list">
-                      {d.planned.map((p) => (
+                      {[...d.planned].sort((a, b) => Number(!!a.visitId) - Number(!!b.visitId)).map((p) => (
                         <li key={p.id} className={p.visitId ? "done" : ""}>
                           <div>
                             <div className="strong">{p.name} <ClassTag p={p.potential} l={p.loyalty} /></div>
@@ -188,6 +192,7 @@ export function CrmToday() {
                   <Table<Visit>
                     rows={d.visits}
                     empty={t("noVisitsYet")}
+                    brief={(v) => ({ title: v.name, side: <ClassTag p={v.potential} />, sub: v.products ?? t("pc_noProducts"), badge: v.status === "void" ? <Badge value="void" label={t("undone")} /> : v.locStatus === "ok" ? undefined : <LocBadge s={v.locStatus} d={v.distanceM} />, off: v.status === "void" })}
                     cols={[
                       { key: "name", label: t("doctor"), className: "strong", render: (v) => <>{v.name} <ClassTag p={v.potential} l={v.loyalty} />{v.status === "void" && <> <Badge value="void" label={t("undone")} /></>}</> },
                       { key: "products", label: t("productsDiscussed"), render: (v) => v.products ?? "—" },
@@ -214,6 +219,37 @@ export function CrmToday() {
         )}
       </Async>
     </>
+  );
+}
+
+type TeamDay = { people: { id: string; name: string }[]; items: { id: string; employeeId: string; date: string; visitedOn: string | null; extra: number }[] };
+/** For whoever leads a team: how each rep's day is going. Tap a rep to open their week. */
+function TeamToday({ date }: { date: string }) {
+  const { t } = useI18n();
+  const { companyId } = useParams();
+  const navigate = useNavigate();
+  const res = useApi<TeamDay>(`/c/${companyId}/crm/team-plans${qs({ month: date.slice(0, 7) })}`);
+  if (!res.data?.people.length) return null;
+  const rows = res.data.people.map((p) => {
+    const mine = res.data!.items.filter((i) => i.employeeId === p.id);
+    return { ...p, planned: mine.filter((i) => i.date === date && !i.extra).length, done: mine.filter((i) => i.visitedOn === date).length, extra: mine.filter((i) => i.visitedOn === date && i.extra).length };
+  });
+  type R = (typeof rows)[number];
+  const total = (k: "planned" | "done") => rows.reduce((s, x) => s + x[k], 0);
+  return (
+    <Card title={`${t("teamToday")} · ${n(total("done"))} / ${n(total("planned"))}`} extra={<Link to="../team-plans" className="small">{t("teamPlans")}</Link>}>
+      <Table<R>
+        rows={rows}
+        onRow={(x) => navigate(`../crm-plan${qs({ week: date, employeeId: x.id })}`)}
+        brief={(x) => ({ title: x.name, side: <span className={!x.done && x.planned ? "bad-text" : ""}>{n(x.done)} / {n(x.planned)}</span>, sub: !x.planned && !x.done ? t("tp_nothing") : x.extra ? `${t("unplanned")}: ${n(x.extra)}` : t("teamTodayDone") })}
+        cols={[
+          { key: "name", label: t("rep"), className: "strong" },
+          { key: "planned", label: t("plannedToday"), num: true },
+          { key: "done", label: t("visitsDone"), num: true, render: (x) => <span className={!x.done && x.planned ? "bad-text" : ""}>{n(x.done)}</span> },
+          { key: "extra", label: t("unplanned"), num: true },
+        ]}
+      />
+    </Card>
   );
 }
 
@@ -334,7 +370,7 @@ function VisitForm({ day, target, onCancel, onSaved }: { day: Day; target: Targe
         };
     try {
       const r = await api<{ locStatus: string; distance: number | null; planned: boolean }>(`/c/${companyId}/crm/visits`, { body });
-      onSaved(`${t("visitSaved")}: ${target.name} · ${t(LOC[r.locStatus])}${r.distance != null && r.locStatus === "far" ? ` (${n(r.distance)} m)` : ""}${r.planned ? "" : ` · ${t("unplanned")}`}`);
+      onSaved(`${t("visitSaved")}: ${target.name} · ${t(LOC[r.locStatus])}${r.distance != null && r.locStatus === "far" ? ` (${n(r.distance)} ${t("metres")})` : ""}${r.planned ? "" : ` · ${t("unplanned")}`}`);
     } catch (e) {
       if (isNetworkError(e)) {
         // No signal: keep it on the phone; it is sent as soon as the connection is back.
@@ -414,7 +450,7 @@ function VisitForm({ day, target, onCancel, onSaved }: { day: Day; target: Targe
   );
 }
 
-// ───────────────────────── Monthly plan ─────────────────────────
+// ───────────────────────── Weekly plan ─────────────────────────
 
 type PlanItem = { id: string; date: string; plannedDate: string | null; doctorId: string | null; customerId: string | null; name: string; specialty: string | null; potential: string | null; loyalty: string | null; brick: string; visitedOn: string | null };
 /** Arabic-friendly match: أ/إ/آ = ا, ة = ه, ى = ي, case and extra spaces ignored. */
@@ -429,7 +465,7 @@ function DoctorSearch({ doctors, value, onChange }: { doctors: PlanDoc[]; value:
   if (chosen) {
     return (
       <div className="doc-chosen">
-        <span><b>{chosen.name}</b> <ClassTag p={chosen.potential} l={chosen.loyalty} /> <span className="muted small">{chosen.specialty} · {chosen.brick} · {chosen.planned}/{chosen.required}</span></span>
+        <span><b>{chosen.name}</b> <ClassTag p={chosen.potential} l={chosen.loyalty} /> <span className="muted small">{chosen.specialty} · {chosen.brick} · {chosen.visited + chosen.ahead}/{chosen.required}</span></span>
         <button type="button" className="tiny" onClick={() => onChange("")} aria-label={t("cancel")}>✕</button>
       </div>
     );
@@ -437,7 +473,7 @@ function DoctorSearch({ doctors, value, onChange }: { doctors: PlanDoc[]; value:
   const k = norm(q);
   const shown = doctors
     .filter((d) => !k || norm(`${d.name} ${d.specialty} ${d.brick}`).includes(k))
-    .sort((a, b) => (b.required - b.planned) - (a.required - a.planned) || a.name.localeCompare(b.name))
+    .sort((a, b) => (b.required - b.visited - b.ahead) - (a.required - a.visited - a.ahead) || a.name.localeCompare(b.name))
     .slice(0, 40);
   return (
     <div className="doc-search">
@@ -448,7 +484,7 @@ function DoctorSearch({ doctors, value, onChange }: { doctors: PlanDoc[]; value:
             <li key={d.id} className="clickable" onClick={() => { onChange(d.id); setQ(""); setOpen(false); }}>
               <div>
                 <div className="strong">{d.name} <ClassTag p={d.potential} l={d.loyalty} /></div>
-                <div className="muted small">{d.specialty} · {d.brick} · {d.planned}/{d.required}</div>
+                <div className="muted small">{d.specialty} · {d.brick} · {d.visited + d.ahead}/{d.required}</div>
               </div>
             </li>
           ))}
@@ -666,12 +702,17 @@ export function Doctors() {
   const [q, setQ] = useState("");
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [open, setOpen] = useState<string | null>(null);
+  const [sp, setSp] = useSearchParams();
+  const open = sp.get("id");
+  const setOpen = (id: string, edit = false) => setSp({ id, ...(edit ? { edit: "1" } : {}) });
   const [flash, setFlash] = useState<string | null>(null);
   const res = useApi<Doctor[]>(`/c/${companyId}/crm/doctors`);
+  // Back from a doctor (by the button or the phone's Back): show what was changed.
+  const wasOpen = useRef(open);
+  useEffect(() => { if (wasOpen.current && !open) res.reload(); wasOpen.current = open; /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [open]);
   const fields = useDoctorFields();
 
-  if (open) return <DoctorCard id={open} onBack={() => { setOpen(null); res.reload(); }} />;
+  if (open) return <DoctorCard key={open} id={open} edit={!!sp.get("edit")} onBack={() => setSp({})} />;
   return (
     <>
       <PageHead title={t("doctors")}>
@@ -726,7 +767,7 @@ export function Doctors() {
               { key: "rep", label: t("rep"), render: (d) => d.rep ?? "—" },
               { key: "visitsThisMonth", label: t("visitsThisMonth"), num: true, render: (d) => <span className={d.status === "approved" && d.visitsThisMonth < d.required ? "warn-text" : ""}>{d.visitsThisMonth} / {d.required}</span> },
               { key: "lastVisit", label: t("lastVisit"), render: (d) => fmtDate(d.lastVisit) },
-              ...(company.role !== "viewer" ? [{ key: "edit", label: "", render: (d: Doctor) => <button className="small" onClick={(e) => { e.stopPropagation(); setOpen(d.id); }}>{t("edit")}</button> } as Col<Doctor>] : []),
+              ...(company.role !== "viewer" ? [{ key: "edit", label: "", render: (d: Doctor) => <button className="small" onClick={(e) => { e.stopPropagation(); setOpen(d.id, true); }}>{t("edit")}</button> } as Col<Doctor>] : []),
             ]}
           />
         )}
@@ -757,12 +798,14 @@ export function DoctorEdit({ id, onSaved, onCancel }: { id: string; onSaved: () 
   );
 }
 
-function DoctorCard({ id, onBack }: { id: string; onBack: () => void }) {
+function DoctorCard({ id, edit, onBack }: { id: string; edit?: boolean; onBack: () => void }) {
   const { t } = useI18n();
   const { companyId } = useParams();
   const company = useCompany();
   const res = useApi<{ doctor: Record<string, any>; visits: Visit[]; classLog: { date: string; potential: string; loyalty: string }[] }>(`/c/${companyId}/crm/doctors/${id}`);
   const [saved, setSaved] = useState(false);
+  const [editing, setEditing] = useState(!!edit);
+  const month = thisMonth();
   return (
     <Async q={res}>
       {({ doctor: d, visits, classLog }) => (
@@ -776,22 +819,38 @@ function DoctorCard({ id, onBack }: { id: string; onBack: () => void }) {
               </button>
             )}
           </PageHead>
-          <div className="grid-2">
+          {saved && <p className="notice">{t("saved")}</p>}
+          {editing ? (
             <Card title={t("edit")}>
-              {saved && <p className="notice">{t("saved")}</p>}
-              <DoctorEdit key={JSON.stringify(d)} id={id} onSaved={() => { setSaved(true); res.reload(); }} />
+              <DoctorEdit key={JSON.stringify(d)} id={id} onCancel={() => setEditing(false)} onSaved={() => { setSaved(true); setEditing(false); res.reload(); }} />
             </Card>
+          ) : (
+            <Card title={t("doctorInfo")} extra={company.role !== "viewer" && <button className="small" onClick={() => { setSaved(false); setEditing(true); }}>{t("edit")}</button>}>
+              <dl className="doc-info">
+                <div><dt>{t("doctorClass")}</dt><dd><ClassTag p={d.potential} l={d.loyalty} /></dd></div>
+                <div><dt>{t("specialty")}</dt><dd>{d.specialty}</dd></div>
+                <div><dt>{t("area")}</dt><dd>{d.brick}</dd></div>
+                <div><dt>{t("visitsThisMonth")}</dt><dd>{n(visits.filter((v) => v.date.startsWith(month)).length)}</dd></div>
+                {d.best_time && <div><dt>{t("bestVisitTime")}</dt><dd>{d.best_time}</dd></div>}
+                {d.phone && <div><dt>{t("phone")}</dt><dd><a href={`tel:${d.phone}`} dir="ltr">{d.phone}</a></dd></div>}
+                {(d.place || d.address) && <div className="wide"><dt>{t("clinic")}</dt><dd>{[d.place, d.address].filter(Boolean).join(" · ")}</dd></div>}
+                {(d.place2 || d.address2) && <div className="wide"><dt>{t("secondPlace")}</dt><dd>{[d.place2, d.address2].filter(Boolean).join(" · ")}</dd></div>}
+                {d.note && <div className="wide"><dt>{t("note")}</dt><dd>{d.note}</dd></div>}
+              </dl>
+            </Card>
+          )}
+          <Card title={`${t("visitsHistory")} (${n(visits.length)})`}>
+            <VisitTable rows={visits} showEmployee />
+          </Card>
+          <ClinicSpot doctorId={id} lat={d.lat} lng={d.lng} visits={visits} canEdit={company.role !== "rep"} onChange={res.reload} />
+          {classLog.length > 0 && (
             <Card title={t("classHistory")}>
               <Table rows={classLog.map((x, i) => ({ ...x, id: String(i) }))} cols={[
                 { key: "date", label: t("date"), render: (x) => fmtDate(x.date) },
                 { key: "cls", label: t("doctorClass"), render: (x) => <ClassTag p={x.potential} l={x.loyalty} /> },
               ]} />
             </Card>
-          </div>
-          <ClinicSpot doctorId={id} lat={d.lat} lng={d.lng} visits={visits} canEdit={company.role !== "rep"} onChange={res.reload} />
-          <Card title={t("visitsHistory")}>
-            <VisitTable rows={visits} showEmployee />
-          </Card>
+          )}
           <DoctorActivities doctorId={id} />
         </>
       )}
@@ -861,20 +920,23 @@ function VisitTable({ rows, showEmployee, showName, onJoined }: { rows: Visit[];
   const { t } = useI18n();
   const [joining, setJoining] = useState<Visit | null>(null);
   const cols: Col<Visit>[] = [
-    { key: "date", label: t("date"), render: (v) => <>{fmtDate(v.date)}{v.late ? <span className="muted small"> ({t("lateLog")})</span> : null}</> },
+    { key: "date", label: t("date"), render: (v) => <>{fmtDate(v.date)}{v.late ? <span className="muted small"> ({t("lateLog")})</span> : null}{v.unplanned ? <div className="muted small">{t("unplanned")}</div> : null}</> },
     ...(showEmployee ? [{ key: "employee", label: t("rep") } as Col<Visit>] : []),
     ...(showName ? [{ key: "name", label: t("doctor"), className: "strong", render: (v: Visit) => <>{v.name} <ClassTag p={v.potential} l={v.loyalty} /></> } as Col<Visit>] : []),
     { key: "feedback", label: t("visitFeedback"), className: "visit-notes", render: (v) => <><OutcomeTag o={v.outcome} /> <span className="muted">{[v.feedback, v.nextStep && `${t("pc_next")}: ${v.nextStep}`, v.coachNote].filter(Boolean).join(" · ")}</span></> },
-    { key: "unplanned", label: t("plan"), render: (v) => (v.unplanned ? <Badge value="pending" label={t("unplanned")} /> : t("planned")) },
-    { key: "products", label: t("productsDiscussed"), render: (v) => v.products ?? "—" },
-    { key: "samples", label: t("samples"), render: (v) => v.samples ?? "—" },
+    { key: "products", label: t("productsDiscussed"), render: (v) => <>{v.products ?? "—"}{v.samples && <div className="muted small">{t("samples")}: {v.samples}</div>}</> },
     { key: "loc", label: t("location"), render: (v) => <LocBadge s={v.locStatus} d={v.distanceM} /> },
     { key: "doubleWith", label: t("doubleVisit"), render: (v) => (v.joinable && onJoined && !(v.doubleWith && v.doubleStatus !== "denied") ? <button type="button" className="small" onClick={() => setJoining(v)}>{t("iWasThere")}</button> : v.doubleWith ? <>{v.doubleWith} {v.doubleStatus && <Badge value={v.doubleStatus === "confirmed" ? "approved" : v.doubleStatus === "denied" ? "rejected" : "pending"} label={t(v.doubleStatus as Key)} />}{v.coachRating ? ` ${"★".repeat(v.coachRating)}` : ""}</> : "—") },
   ];
   return (
     <>
       {joining && <CoachCard v={joining} join onDone={() => { setJoining(null); onJoined?.(); }} onCancel={() => setJoining(null)} />}
-      <Table<Visit> rows={rows} cols={cols} empty={t("noVisitsYet")} />
+      <Table<Visit> rows={rows} cols={cols} empty={t("noVisitsYet")} brief={(v) => ({
+        title: showName ? v.name : fmtDate(v.date),
+        side: <OutcomeTag o={v.outcome} />,
+        sub: [showName ? fmtDate(v.date) : showEmployee ? v.employee : null, v.feedback].filter(Boolean).join(" · "),
+        badge: v.locStatus === "far" ? <LocBadge s={v.locStatus} /> : v.unplanned ? <Badge value="pending" label={t("unplanned")} /> : undefined,
+      })} />
     </>
   );
 }
@@ -890,6 +952,8 @@ export function CrmTeam() {
   const [month, setMonth] = useState(thisMonth());
   const [tab, setTab] = useState<"team" | "double" | "samples">("team");
   const [who, setWho] = useState<TeamRow | null>(null);
+  const whoRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (who) whoRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }, [who]);
   const base = `/c/${companyId}/crm`;
   const team = useApi<TeamRow[]>(`${base}/team${qs({ month })}`);
   const doubles = useApi<Visit[]>(`${base}/double-visits`);
@@ -899,7 +963,6 @@ export function CrmTeam() {
   return (
     <>
       <PageHead title={t("crmTeam")}>
-        <Link className="button" to="../team-plans">{t("teamPlans")}</Link>
         <label>{t("month")} <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
       </PageHead>
       <div className="tabs">
@@ -915,6 +978,7 @@ export function CrmTeam() {
               <Table<TeamRow>
                 rows={rows}
                 onRow={(r) => setWho(who?.id === r.id ? null : r)}
+                brief={(r) => ({ title: r.name, side: `${n(r.visits)} / ${n(r.planned)}`, sub: `${t("doctorsSeen")}: ${n(r.doctorsSeen)} / ${n(r.doctors)}`, badge: r.far ? <span className="bad-text small">{t("locFar")}: {n(r.far)}</span> : r.pendingWeeks ? <Badge value="pending" label={t("waitingApproval")} /> : undefined })}
                 cols={[
                   { key: "name", label: t("rep"), className: "strong" },
                   { key: "manager", label: t("manager"), render: (r) => r.manager ?? "—" },
@@ -929,6 +993,7 @@ export function CrmTeam() {
               />
             )}
           </Async>
+          <div ref={whoRef} className="tp-dayref" />
           {who && <UnlockCard employeeId={who.id} name={who.name} />}
           {who && (
             <Card title={`${t("visitsOf")} ${who.name} · ${month}`}>

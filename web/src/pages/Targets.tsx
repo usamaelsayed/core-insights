@@ -71,6 +71,7 @@ export function Targets() {
           <Table<ListRow>
             rows={d.rows}
             onRow={(r) => nav(`${r.id}/${quarter}`)}
+            brief={(r) => ({ title: r.name, side: `${t("achieved")} ${egp(r.sales, false)}`, sub: r.value ? `${t("targetValue")}: ${egp(r.value, false)}` : <StatusBadge status={r.status} note={r.note} />, badge: r.value ? <Pct v={pctOf(r.sales, r.value)} /> : <span className="muted small">{t("collectionRate")} {rate(r.collectionRate)}</span> })}
             cols={[
               { key: "name", label: t("rep"), className: "strong" },
               { key: "manager", label: t("manager"), render: (r) => r.manager ?? "—", className: "col-minor" },

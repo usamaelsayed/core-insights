@@ -1014,3 +1014,9 @@ td.pick-col input:disabled { cursor: not-allowed; opacity: .35; }
 .plan-due { display: block; grid-column: 1 / -1; margin: 0; color: inherit; font-weight: 600; }
 @media (max-width: 640px) { .plan-weeks { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; } .plan-week b { font-size: 12px; letter-spacing: -.2px; } }
 @media (max-width: 360px) { .plan-week b { font-size: 10.5px; letter-spacing: -.3px; } }
+.doc-info { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px 16px; margin: 0; }
+.doc-info dt { color: var(--muted); font-size: 12.5px; }
+.doc-info dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.doc-info .wide { grid-column: 1 / -1; }
+.sub-head { font-size: 16px; margin: 18px 0 8px; }
+@media (max-width: 640px) { .kpis.compact:has(> :nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); } .doc-info { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

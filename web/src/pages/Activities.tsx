@@ -119,7 +119,7 @@ export function ActivityTable({ rows, hideDoctor }: { rows: Row[]; hideDoctor?: 
   const stepLabel = useStepLabel();
   return (
     <Card>
-      <Table rows={rows} onRow={(r) => nav(`/c/${companyId}/crm-activities/${r.id}`)} empty={t("noActivities")} cols={[
+      <Table rows={rows} onRow={(r) => nav(`/c/${companyId}/crm-activities/${r.id}`)} empty={t("noActivities")} brief={(r) => ({ title: hideDoctor ? r.type : r.doctor, side: egp(r.paidAmount ?? r.estCost), sub: [hideDoctor ? null : r.type, r.rep, fmtDate(r.createdAt.slice(0, 10))].filter(Boolean).join(" · "), badge: <Badge value={STATUS_TONE[r.status] ?? "info"} label={t(r.waitingOnMe ? "waitingOnMe" : (`act_${r.status}` as Key))} /> })} cols={[
         { key: "createdAt", label: t("date"), render: (r) => fmtDate(r.createdAt.slice(0, 10)) },
         ...(hideDoctor ? [] : [{ key: "doctor", label: t("doctor"), className: "strong" } as const]),
         { key: "type", label: t("serviceType") },
