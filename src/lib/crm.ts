@@ -14,7 +14,7 @@ export type CrmSettings = {
   lateDays: number;       // a visit may be logged this many days late
   radiusM: number;        // a visit farther than this from the doctor's spot is flagged
   maxProducts: number;    // products discussed per visit
-  planOpensDay: number;   // next month's plan can be drafted from this day
+  planOpensDay: number;   // from when plans were monthly; no longer used
   /** Who approves new doctors: the nearest manager at this position's rank or above; null = the direct manager. Unset = the "مدير منطقة" position. */
   doctorApprover?: string | null;
 };
@@ -144,3 +144,7 @@ export function addDays(date: string, k: number) {
   d.setUTCDate(d.getUTCDate() + k);
   return d.toISOString().slice(0, 10);
 }
+/** The Saturday that starts this date's week. */
+export const weekStart = (date: string) => addDays(date, -((new Date(date + "T00:00:00Z").getUTCDay() + 1) % 7));
+/** The same in SQL, for a date column. */
+export const weekSql = (col: string) => `date(${col}, '-' || ((strftime('%w', ${col}) + 1) % 7) || ' days')`;

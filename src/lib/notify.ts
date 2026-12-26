@@ -1,4 +1,6 @@
 import type { Env } from "../types";
+import { approverFor } from "./approvals";
+import { weekStart } from "./crm";
 import { sendPush } from "./push";
 
 // Notices to people: kept for the bell in the app, and pushed to the devices that
@@ -46,7 +48,7 @@ export async function usersWithRole(db: D1Database, co: string, ...roles: string
 }
 
 /** The login of each employee: their own, or the member linked to their rep record. */
-async function loginsOfEmployees(db: D1Database, co: string) {
+export async function loginsOfEmployees(db: D1Database, co: string) {
   const { results } = await db.prepare(
     `SELECT e.id, COALESCE(m.user_id, e.user_id) AS userId FROM employees e
        LEFT JOIN reps r ON r.company_id = e.company_id AND r.employee_id = e.id
@@ -68,7 +70,7 @@ export async function usersOfStore(db: D1Database, co: string, storeId: string) 
 
 // ───────────────────────── Requests and decisions ─────────────────────────
 
-const WHAT: Record<string, string> = { leave: "إجازة", allowance: "بدل", advance: "سلفة", doctor: "إضافة طبيب", visit_plan: "خطة زيارات", activity: "نشاط طبيب", target: "تارجت" };
+const WHAT: Record<string, string> = { leave: "إجازة", allowance: "بدل", advance: "سلفة", doctor: "إضافة طبيب", visit_plan: "خطة أسبوع", activity: "نشاط طبيب", target: "تارجت" };
 const BACK: Record<string, string> = { leave: "my-requests", allowance: "my-requests", advance: "my-requests", doctor: "doctors", visit_plan: "crm-plan", target: "targets" };
 
 type Req = { id: string; kind: string; entity_id: string | null; status: string; requested_by: string; decided_by: string | null; requester_employee_id: string | null; approver_employee_id: string | null };
@@ -122,7 +124,7 @@ export async function flushApprovals(env: Env, co: string) {
     out.push(rs.length > 1
       ? { userId, kind: "result", link: "approvals", title: "ردود على طلباتك", body: `اترد على ${rs.length} من طلباتك` }
       : {
-          userId, kind: "result", link: r.kind === "activity" ? `crm-activities/${r.entity_id}` : BACK[r.kind] ?? "approvals",
+          userId, kind: "result", link: r.kind === "activity" ? `crm-activities/${r.entity_id}` : r.kind === "visit_plan" ? `crm-plan/${r.entity_id}` : BACK[r.kind] ?? "approvals",
           title: r.status === "approved" ? "طلبك اتوافق عليه" : returned ? "طلبك رجع لك للتعديل" : "طلبك اترفض",
           body: WHAT[r.kind] ?? "طلب",
         });
@@ -130,7 +132,7 @@ export async function flushApprovals(env: Env, co: string) {
   await notify(env, co, out);
 }
 
-// ───────────────────────── Every morning ─────────────────────────
+// ───────────────────────── Every morning, and Friday evening ─────────────────────────
 
 const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * 86_400_000).toISOString().slice(0, 10);
 const cairo = (at: Date) => {
@@ -151,18 +153,56 @@ async function fresh(db: D1Database, co: string, prefix: string, now: string[]) 
   return added.length;
 }
 
-/** The 8 o'clock (Cairo) round. The timer fires twice, for summer and winter time; the wrong one does nothing. */
+/** The 8 o'clock (Cairo) round, and the Friday 8 in the evening one. The timer fires twice, for summer and winter time; the wrong one does nothing. */
 export async function morningRound(env: Env, at: Date) {
   const { day, hour } = cairo(at);
-  if (hour !== 8) return;
+  const friday = hour === 20 && weekStart(addDays(day, 1)) === addDays(day, 1);
+  if (hour !== 8 && !friday) return;
   const { results } = await env.DB.prepare("SELECT id, expiry_warn_days AS warn, default_reorder_level AS reorder FROM companies").all<{ id: string; warn: number | null; reorder: number | null }>();
   for (const co of results) {
     try {
-      if (await fresh(env.DB, co.id, "day", [day])) await morningOf(env, co, day);
+      if (friday) {
+        if (await fresh(env.DB, co.id, "fri", [day])) await notify(env, co.id, await weekReminders(env.DB, co.id, addDays(day, 1), false));
+      } else if (await fresh(env.DB, co.id, "day", [day])) await morningOf(env, co, day);
     } catch (e) {
       console.error("morning round", co.id, String(e));
     }
   }
+}
+
+/**
+ * Who has not sent this week's plan: each such rep is reminded and, on Saturday,
+ * the manager who approves gets the count and the names. Only where plans are in use.
+ */
+async function weekReminders(db: D1Database, co: string, week: string, tellManagers: boolean): Promise<Notice[]> {
+  if (!(await db.prepare("SELECT 1 FROM plan_weeks WHERE company_id = ? AND week >= ? AND week < ? LIMIT 1").bind(co, addDays(week, -42), week).first())) return [];
+  const { results: reps } = await db.prepare(
+    `SELECT e.id, e.full_name AS name, EXISTS (SELECT 1 FROM plan_weeks w WHERE w.company_id = e.company_id AND w.employee_id = e.id AND w.week = ? AND w.status <> 'draft') AS sent
+       FROM employees e WHERE e.company_id = ? AND e.status = 'active' AND EXISTS (SELECT 1 FROM reps r WHERE r.company_id = e.company_id AND r.employee_id = e.id AND r.active = 1)
+      ORDER BY e.full_name`,
+  ).bind(week, co).all<{ id: string; name: string; sent: number }>();
+  const logins = await loginsOfEmployees(db, co);
+  const out: Notice[] = [];
+  for (const r of reps) {
+    const userId = logins.get(r.id);
+    if (userId && !r.sent) out.push({ userId, kind: "plan", link: `crm-plan?week=${week}`, title: "خطة الأسبوع الجديد", body: "لسه ما بعتهاش. جهّزها وابعتها لمديرك." });
+  }
+  if (!tellManagers) return out;
+  const owners = await usersWithRole(db, co, "owner");
+  const per = new Map<string, typeof reps>();
+  for (const r of reps) {
+    const boss = await approverFor(db, co, r.id);
+    const login = boss ? logins.get(boss) : undefined;
+    for (const u of login ? [login] : owners) per.set(u, [...(per.get(u) ?? []), r]);
+  }
+  for (const [userId, team] of per) {
+    const late = team.filter((r) => !r.sent);
+    out.push({
+      userId, kind: "plan", link: "team-plans", title: "خطط الأسبوع الجديد",
+      body: late.length ? `بعت ${team.length - late.length} من ${team.length} · لسه: ${late.slice(0, 4).map((r) => r.name).join("، ")}${late.length > 4 ? ` و${late.length - 4} كمان` : ""}` : "كل الفريق بعت خطته",
+    });
+  }
+  return out;
 }
 
 async function morningOf(env: Env, co: { id: string; warn: number | null; reorder: number | null }, day: string) {
@@ -170,8 +210,8 @@ async function morningOf(env: Env, co: { id: string; warn: number | null; reorde
   const [plans, cheques, low, expiring] = await db.batch<any>([
     db.prepare(
       `SELECT p.employee_id AS emp, COUNT(*) AS n FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id
-        WHERE i.company_id = ? AND p.status = 'approved' AND i.date = ? GROUP BY p.employee_id`,
-    ).bind(co.id, day),
+        WHERE i.company_id = ?1 AND i.date = ?2 AND EXISTS (SELECT 1 FROM plan_weeks w WHERE w.company_id = ?1 AND w.employee_id = p.employee_id AND w.week = ?3 AND w.status = 'approved') GROUP BY p.employee_id`,
+    ).bind(co.id, day, weekStart(day)),
     db.prepare(
       `SELECT id, cheque_due AS due FROM receipts WHERE company_id = ? AND method = 'cheque' AND status = 'posted'
           AND cheque_status IN ('received','deposited') AND cheque_due <= ?`,
@@ -189,6 +229,7 @@ async function morningOf(env: Env, co: { id: string; warn: number | null; reorde
     const userId = logins.get(p.emp);
     if (userId) out.push({ userId, kind: "plan", link: "crm-today", title: "خطة زيارات النهارده", body: p.n === 1 ? "عندك زيارة واحدة النهارده" : `عدد زياراتك النهارده: ${p.n}` });
   }
+  if (weekStart(day) === day) out.push(...(await weekReminders(db, co.id, day, true)));
   const due = await fresh(db, co.id, "due", cheques.results.filter((x: any) => x.due <= day).map((x: any) => x.id));
   const soon = await fresh(db, co.id, "soon", cheques.results.filter((x: any) => x.due > day).map((x: any) => x.id));
   if (due || soon) {

@@ -33,6 +33,7 @@ const WIPE = [
   "visit_products",
   "visits",
   "plan_items",
+  "plan_weeks",
   "visit_plans",
   "doctor_class_log",
   "doctors",

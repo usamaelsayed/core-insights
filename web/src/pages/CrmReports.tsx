@@ -143,12 +143,12 @@ function Rest({ kind, d }: { kind: Kind; d: Head & Record<string, any> }) {
   const LOY: Record<string, Key> = { writer: "loyWriter", trial: "loyTrial", non: "loyNon" };
 
   if (kind === "plan") {
-    type R = { id: string; name: string; manager: string | null; planStatus: string | null; planned: number; onDay: number; otherDay: number; missed: number; upcoming: number; unplanned: number; achieved: number | null };
+    type R = { id: string; name: string; manager: string | null; planWeeks: number; approvedWeeks: number; planned: number; onDay: number; otherDay: number; missed: number; upcoming: number; unplanned: number; achieved: number | null };
     const rows = d.rows as R[];
     return (
       <Table<R> rows={rows} cols={[
         { key: "name", label: t("rep"), className: "strong", total: () => t("total") },
-        { key: "planStatus", label: t("visitPlan"), render: (r) => (r.planStatus ? <Badge value={r.planStatus} label={t(r.planStatus === "pending" ? "waitingApproval" : (r.planStatus as Key))} /> : <span className="muted">{t("noPlanYet")}</span>) },
+        { key: "planWeeks", label: t("planWeeksApproved"), value: (r) => r.approvedWeeks, render: (r) => (r.planWeeks ? `${n(r.approvedWeeks)} / ${n(r.planWeeks)}` : <span className="muted">{t("noPlanYet")}</span>) },
         { key: "planned", label: t("rp_planned"), num: true, total: (x) => n(sum(x, (r) => r.planned)) },
         { key: "onDay", label: t("rp_onDay"), num: true, total: (x) => n(sum(x, (r) => r.onDay)) },
         { key: "otherDay", label: t("rp_otherDay"), num: true, total: (x) => n(sum(x, (r) => r.otherDay)) },

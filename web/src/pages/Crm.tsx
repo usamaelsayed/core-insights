@@ -3,7 +3,7 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-r
 import { api, ApiError, qs } from "../api";
 import { EntityForm, useFieldError, type Field } from "../components/form";
 import { Async, Badge, Card, Kpi, PageHead, Table, type Col } from "../components/ui";
-import { date as fmtDate, n } from "../format";
+import { date as fmtDate, n, today } from "../format";
 import { useI18n, type Key } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi } from "../session";
@@ -459,26 +459,35 @@ function DoctorSearch({ doctors, value, onChange }: { doctors: PlanDoc[]; value:
   );
 }
 
-type PlanDoc = { id: string; name: string; specialty: string; potential: string; loyalty: string; brick: string; required: number; planned: number };
+type PlanDoc = { id: string; name: string; specialty: string; potential: string; loyalty: string; brick: string; required: number; visited: number; ahead: number; planned: number };
 type PlanView = {
-  employee: { id: string; name: string } | null; month: string; plan: { id: string; status: string; returnNote: string | null; submittedAt: string | null; approvedAt: string | null } | null;
-  items: PlanItem[]; doctors: PlanDoc[]; workingDays: string[]; isMine: boolean; hasArea: boolean; opensOn: string;
+  employee: { id: string; name: string } | null; week: string; weekEnd: string; month: string; today: string;
+  plan: { id: string; status: string; returnNote: string | null } | null;
+  items: PlanItem[]; doctors: PlanDoc[]; workingDays: string[]; nextWeek: { status: string | null; days: string[] } | null;
+  weeks: { week: string; end: string; planned: number; status: string | null }[];
+  isMine: boolean; open: boolean; canReturn: boolean; hasArea: boolean;
 };
+const dm = (d: string) => `${Number(d.slice(8))}/${Number(d.slice(5, 7))}`;
+const planLabel = (s: string | null | undefined): Key => (!s ? "noPlanYet" : s === "pending" ? "waitingApproval" : (s as Key));
 
+/** One week of visits (Saturday to Friday): the rep fills it and sends it, the manager approves it. */
 export function CrmPlan() {
   const { t, lang } = useI18n();
   const { companyId, planId } = useParams();
-  const [sp, setSp] = useSearchParams();
-  const month = sp.get("month") ?? thisMonth();
+  const navigate = useNavigate();
+  const [sp] = useSearchParams();
+  const week = sp.get("week");
   const employeeId = sp.get("employeeId");
   // Whoever leads the team lands on the team's plans; their own plan opens from there (?mine=1).
-  const leads = useCompany()?.role !== "rep" && !planId && !employeeId && !sp.get("mine") && !sp.get("month");
+  const leads = useCompany()?.role !== "rep" && !planId && !employeeId && !sp.get("mine") && !week;
   const base = `/c/${companyId}/crm`;
-  const res = useApi<PlanView>(planId ? `${base}/plans/${planId}` : `${base}/plan${qs({ month, employeeId })}`);
+  const res = useApi<PlanView>(planId ? `${base}/plans/${planId}` : `${base}/plan${qs({ week, employeeId })}`);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [adding, setAdding] = useState({ doctorId: "", date: "" });
   const errText = useFieldError();
+  const shownWeek = res.data?.week;
+  useEffect(() => { setAdding({ doctorId: "", date: "" }); setErr(null); }, [shownWeek]);
 
   const act = async (fn: () => Promise<unknown>, confirmText?: string) => {
     if (confirmText && !(await ask.confirm(confirmText))) return;
@@ -493,51 +502,69 @@ export function CrmPlan() {
       setBusy(false);
     }
   };
-  const dayName = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", { weekday: "short", day: "numeric", timeZone: "UTC" });
+  const dayName = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-GB", { weekday: "short", day: "numeric", timeZone: "UTC" });
 
   return (
     <Async q={res}>
       {(p) => {
-        if (leads && !p.items?.length) return <Navigate to={`/c/${companyId}/team-plans`} replace />;
+        if (leads && !p.items?.length && !p.plan) return <Navigate to={`/c/${companyId}/team-plans`} replace />;
         if (!p.employee) return <p className="state">{t("noEmployeeLink")}</p>;
-        const status = p.plan?.status ?? "none";
-        const editable = p.isMine && (status === "draft" || status === "none");
+        const status = p.plan?.status ?? null;
+        const editable = p.isMine && p.open && (!status || status === "draft");
+        const over = p.weekEnd < p.today;
         const movable = p.isMine && status !== "pending";
         const byDay = new Map<string, PlanItem[]>();
         for (const i of p.items) byDay.set(i.date, [...(byDay.get(i.date) ?? []), i]);
         const days = [...new Set([...p.workingDays, ...byDay.keys()])].sort();
-        const short = p.doctors.filter((d) => d.planned < d.required);
+        const left = p.workingDays.filter((d) => d >= p.today);
+        const gap = (d: PlanDoc) => Math.max(0, d.required - d.visited - d.ahead);
+        const short = p.doctors.filter((d) => gap(d) > 0);
+        const openWeek = (w: string) => navigate(`/c/${companyId}/crm-plan${qs({ week: w, employeeId: p.isMine ? null : p.employee!.id })}`, { replace: true });
         return (
           <>
-            <PageHead title={`${t("visitPlan")} ${p.month}${p.isMine ? "" : ` · ${p.employee.name}`}`}>
-              {!planId && <label>{t("month")} <input type="month" value={month} onChange={(e) => setSp(employeeId ? { month: e.target.value, employeeId } : { month: e.target.value, ...(sp.get("mine") ? { mine: "1" } : {}) })} /></label>}
-              <Badge value={status === "none" ? "cancelled" : status} label={t(status === "none" ? "noPlanYet" : status === "pending" ? "waitingApproval" : (status as Key))} />
-              {editable && <button disabled={busy} onClick={() => act(() => api(`${base}/plan/generate`, { body: { month: p.month } }), p.items.length ? t("regenerateConfirm") : undefined)}>{p.items.length ? t("regeneratePlan") : t("generatePlan")}</button>}
+            <PageHead title={`${t("crmPlan")}${p.isMine ? "" : ` · ${p.employee.name}`}`}>
+              <Badge value={status ?? "cancelled"} label={t(planLabel(status))} />
+              {editable && left.length > 0 && <button disabled={busy} onClick={() => act(() => api(`${base}/plan/generate`, { body: { week: p.week } }), p.items.length ? t("regenerateConfirm") : undefined)}>{p.items.length ? t("regeneratePlan") : t("generatePlan")}</button>}
               {editable && p.plan && p.items.length > 0 && <button className="primary" disabled={busy} onClick={() => act(() => api(`${base}/plan/${p.plan!.id}/submit`, { body: {} }), t("submitPlanConfirm"))}>{t("submitPlan")}</button>}
-              {!p.isMine && status === "pending" && <Link to="../approvals" className="small">{t("decideInApprovals")}</Link>}
+              {!p.isMine && status === "pending" && <Link to={`/c/${companyId}/approvals`} className="button primary">{t("decideInApprovals")}</Link>}
+              {p.canReturn && <button disabled={busy} onClick={async () => {
+                const note = await ask.prompt(t("planReturnAsk"), { multiline: true, okLabel: t("planReturn") });
+                if (note !== null) await act(() => api(`${base}/plan/${p.plan!.id}/return`, { body: { note } }));
+              }}>{t("planReturn")}</button>}
             </PageHead>
+            <div className="plan-weeks" role="group" aria-label={t("planWeeks")}>
+              {p.weeks.map((w) => (
+                <button key={w.week} type="button" aria-pressed={w.week === p.week} className={`plan-week ${w.week === p.week ? "on" : ""} ${w.week <= p.today && p.today <= w.end ? "now" : ""} s-${w.status ?? "none"}`} onClick={() => openWeek(w.week)}>
+                  <b dir="ltr">{lang === "ar" ? `${dm(w.end)} – ${dm(w.week)}` : `${dm(w.week)} – ${dm(w.end)}`}</b>
+                  <span>{w.planned || w.status ? t(w.status === "pending" ? "planChipPending" : w.status === "approved" ? "planChipApproved" : "draft") : "—"}</span>
+                  <span className="plan-week-n">{w.planned ? `${n(w.planned)} ${t("visitsWord")}` : ""}</span>
+                </button>
+              ))}
+            </div>
             {err && <div className="form-error">{err}</div>}
             {p.plan?.returnNote && status === "draft" && <p className="notice">{t("returnedWithNote")}: {p.plan.returnNote}</p>}
             {p.isMine && !p.hasArea && <p className="notice">{t("noAreaYet")}</p>}
-            {p.isMine && status === "none" && p.hasArea && <p className="muted">{t("planHowTo")} ({t("planOpensOn")} {fmtDate(p.opensOn)})</p>}
+            {editable && !p.items.length && p.hasArea && <p className="muted">{t("planHowTo")}</p>}
+            {editable && p.items.length > 0 && <p className="notice">{t("planNotSentYet")}</p>}
+            {p.isMine && status === "pending" && <p className="muted">{t("planIsPending")}</p>}
+            {p.isMine && status === "approved" && !over && <p className="muted">{t("planIsApproved")}</p>}
+            {over && status !== "approved" && p.items.length > 0 && <p className="muted">{t("planNeverApproved")}</p>}
 
             <div className="kpis compact">
               <Kpi label={t("plannedVisits")} value={n(p.items.length)} />
-              <Kpi label={t("doctorsOnList")} value={n(p.doctors.length)} />
-              <Kpi label={t("visitsNeeded")} value={n(p.doctors.reduce((s, d) => s + d.required, 0))} />
-              <Kpi label={t("doctorsShort")} value={n(short.length)} tone={short.length ? "warn" : "good"} />
               <Kpi label={t("visitsDone")} value={n(p.items.filter((i) => i.visitedOn).length)} />
+              <Kpi label={t("doctorsShort")} value={n(short.length)} tone={short.length ? "warn" : "good"} />
             </div>
 
-            {editable && (
+            {editable && left.length > 0 && (
               <Card title={t("addToPlan")}>
                 <div className="plan-add">
                   <DoctorSearch doctors={p.doctors} value={adding.doctorId} onChange={(id) => setAdding({ ...adding, doctorId: id })} />
-                  <select value={adding.date} onChange={(e) => setAdding({ ...adding, date: e.target.value })}>
+                  <select value={adding.date} aria-label={t("chooseDay")} onChange={(e) => setAdding({ ...adding, date: e.target.value })}>
                     <option value="">{t("chooseDay")}</option>
-                    {p.workingDays.map((d) => <option key={d} value={d}>{dayName(d)}</option>)}
+                    {left.map((d) => <option key={d} value={d}>{dayName(d)}</option>)}
                   </select>
-                  <button disabled={busy || !adding.doctorId || !adding.date} onClick={() => act(() => api(`${base}/plan/items`, { body: adding }))}>{t("add")}</button>
+                  <button disabled={busy || !adding.doctorId || !adding.date} onClick={() => act(async () => { await api(`${base}/plan/items`, { body: adding }); setAdding({ ...adding, doctorId: "" }); })}>{t("add")}</button>
                 </div>
               </Card>
             )}
@@ -546,40 +573,46 @@ export function CrmPlan() {
               {days.map((d) => (
                 <div key={d} className={`plan-day ${p.workingDays.includes(d) ? "" : "off"}`}>
                   <div className="plan-day-head">{dayName(d)} <span className="muted small">{n(byDay.get(d)?.length ?? 0)}</span></div>
-                  {(byDay.get(d) ?? []).map((i) => (
-                    <div key={i.id} className={`plan-item ${i.visitedOn ? "done" : ""}`}>
-                      <span>{i.visitedOn ? "✓ " : ""}{i.name} <ClassTag p={i.potential} /></span>
-                      {movable && !i.visitedOn && (
-                        <span className="row-actions">
-                          <select className="tiny" value={i.date} onChange={(e) => act(() => api(`${base}/plan/items/${i.id}`, { method: "PATCH", body: { date: e.target.value } }))}>
-                            {p.workingDays.map((w) => <option key={w} value={w}>{w.slice(8)}</option>)}
-                          </select>
-                          {editable && <button className="tiny danger" disabled={busy} aria-label={`${t("planRemoveVisit")}: ${i.name}`} onClick={() => act(() => api(`${base}/plan/items/${i.id}`, { method: "DELETE" }))}>{t("planRemoveVisit")}</button>}
-                        </span>
-                      )}
-                    </div>
-                  ))}
+                  {(byDay.get(d) ?? []).map((i) => {
+                    const later = p.nextWeek && (p.nextWeek.status !== "approved" || i.plannedDate) ? p.nextWeek.days : [];
+                    const here = over ? [i.date] : [...new Set([i.date, ...left])].sort();
+                    return (
+                      <div key={i.id} className={`plan-item ${i.visitedOn ? "done" : ""}`}>
+                        <span>{i.visitedOn ? "✓ " : ""}{i.name} <ClassTag p={i.potential} /></span>
+                        {movable && !i.visitedOn && here.length + later.length > 1 && (
+                          <span className="row-actions">
+                            <select className="tiny" value={i.date} disabled={busy} aria-label={`${t("planMove")}: ${i.name}`} onChange={(e) => act(() => api(`${base}/plan/items/${i.id}`, { method: "PATCH", body: { date: e.target.value } }))}>
+                              {here.map((w) => <option key={w} value={w}>{dayName(w)}</option>)}
+                              {later.length > 0 && <optgroup label={t("tp_nextWeek")}>{later.map((w) => <option key={w} value={w}>{dayName(w)}</option>)}</optgroup>}
+                            </select>
+                            {editable && !i.plannedDate && <button className="tiny danger" disabled={busy} aria-label={`${t("planRemoveVisit")}: ${i.name}`} onClick={() => act(() => api(`${base}/plan/items/${i.id}`, { method: "DELETE" }))}>{t("planRemoveVisit")}</button>}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               ))}
             </div>
 
-            <Card title={t("coverageByDoctor")}>
-              {editable && <p className="muted small">{t("planRemoveHint")}</p>}
-              {p.isMine && (status === "pending" || status === "approved") && <p className="muted small">{t("planRemoveLocked")}</p>}
+            <Card title={`${t("coverageByDoctor")} · ${p.month}`}>
+              <p className="muted small">{t("planCoverHint")}</p>
               <Table<PlanDoc>
                 rows={p.doctors}
                 initialSort={{ key: "gap", dir: -1 }}
+                brief={(d) => ({ title: d.name, side: <ClassTag p={d.potential} l={d.loyalty} />, sub: `${d.specialty} · ${d.brick}`, badge: <span className={`num small ${gap(d) ? "warn-text" : "muted"}`}>{n(d.visited + d.ahead)} / {n(d.required)}</span> })}
                 cols={[
                   { key: "name", label: t("doctor"), className: "strong" },
                   { key: "specialty", label: t("specialty") },
                   { key: "cls", label: t("doctorClass"), value: (d) => d.potential + d.loyalty, render: (d) => <ClassTag p={d.potential} l={d.loyalty} /> },
                   { key: "brick", label: t("area") },
                   { key: "required", label: t("visitsNeeded"), num: true },
-                  { key: "planned", label: t("plannedVisits"), num: true },
-                  { key: "gap", label: t("gap"), num: true, value: (d) => d.required - d.planned, render: (d) => (d.required - d.planned > 0 ? <span className="bad-text">{d.required - d.planned}</span> : "✓") },
-                  ...(editable && p.plan ? [{ key: "remove", label: "", render: (d: PlanDoc) => p.items.some((i) => i.doctorId === d.id && !i.visitedOn)
+                  { key: "visited", label: t("visitsDone"), num: true },
+                  { key: "ahead", label: t("planAhead"), num: true },
+                  { key: "gap", label: t("gap"), num: true, value: gap, render: (d) => (gap(d) ? <span className="bad-text">{gap(d)}</span> : "✓") },
+                  ...(editable && p.plan ? [{ key: "remove", label: "", render: (d: PlanDoc) => p.items.some((i) => i.doctorId === d.id && !i.visitedOn && !i.plannedDate)
                     ? <button className="small danger" disabled={busy} onClick={() => act(() => api(`${base}/plan/${p.plan!.id}/doctors/${d.id}`, { method: "DELETE" }), t("planRemoveDoctorConfirm").replace("{name}", d.name))}>{t("planRemoveDoctor")}</button>
-                    : <span className="muted small">{t(d.planned ? "visited" : "planNotIn")}</span> } as Col<PlanDoc>] : []),
+                    : null } as Col<PlanDoc>] : []),
                 ]}
               />
             </Card>
@@ -848,7 +881,7 @@ function VisitTable({ rows, showEmployee, showName, onJoined }: { rows: Visit[];
 
 // ───────────────────────── Team (managers) ─────────────────────────
 
-type TeamRow = { id: string; name: string; code: string; manager: string | null; planId: string | null; planStatus: string | null; planned: number; visits: number; doctorsSeen: number; doctors: number; far: number };
+type TeamRow = { id: string; name: string; code: string; manager: string | null; planWeeks: number; approvedWeeks: number; pendingWeeks: number; planned: number; visits: number; doctorsSeen: number; doctors: number; far: number };
 
 export function CrmTeam() {
   const { t } = useI18n();
@@ -885,8 +918,8 @@ export function CrmTeam() {
                 cols={[
                   { key: "name", label: t("rep"), className: "strong" },
                   { key: "manager", label: t("manager"), render: (r) => r.manager ?? "—" },
-                  { key: "planStatus", label: t("visitPlan"), render: (r) => (r.planId
-                    ? <a href="#" onClick={(e) => { e.preventDefault(); e.stopPropagation(); navigate(`../crm-plan?${new URLSearchParams({ month, employeeId: r.id })}`); }}><Badge value={r.planStatus!} label={t(r.planStatus === "pending" ? "waitingApproval" : (r.planStatus as Key))} /></a>
+                  { key: "planWeeks", label: t("planWeeksApproved"), value: (r) => r.approvedWeeks, render: (r) => (r.planWeeks
+                    ? <><a href="#" onClick={(e) => { e.preventDefault(); e.stopPropagation(); navigate(`../crm-plan?${new URLSearchParams({ week: month === thisMonth() ? today() : `${month}-01`, employeeId: r.id })}`); }}>{n(r.approvedWeeks)} / {n(r.planWeeks)}</a>{r.pendingWeeks > 0 && <> <Badge value="pending" label={t("waitingApproval")} /></>}</>
                     : <span className="muted">{t("noPlanYet")}</span>) },
                   { key: "planned", label: t("plannedVisits"), num: true },
                   { key: "visits", label: t("visitsDone"), num: true },
@@ -1065,7 +1098,6 @@ function CrmSettingsForm({ s, onSaved }: { s: Settings; onSaved: () => void }) {
               {numField("maxProducts", "maxProductsVisit")}
               {numField("lateDays", "lateDaysAllowed")}
               {numField("radiusM", "radiusMeters")}
-              {numField("planOpensDay", "planOpensDayLabel")}
             </div>
           </Card>
           <Card title={t("doctorApproval")}>

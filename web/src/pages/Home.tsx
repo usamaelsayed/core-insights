@@ -16,7 +16,7 @@ type Summary = {
   month: string;
   mine: null | {
     today: { id: string; name: string; specialty: string | null; potential: string | null; done: number }[];
-    planStatus: string | null; planned: number; visits: number; fromPlan: number; visitsToday: number; doctorsSeen: number; doctors: number;
+    planStatus: string | null; send?: { week: string; end: string } | null; planned: number; visits: number; fromPlan: number; visitsToday: number; doctorsSeen: number; doctors: number;
   };
   team: null | { reps: number; planned: number; visits: number; doctorsSeen: number; doctors: number };
   pendingDoctors: number;
@@ -138,12 +138,19 @@ function Bar({ label, value, of, unit }: { label: string; value: number; of: num
   );
 }
 
+const shortDay = (d: string) => `${Number(d.slice(8))}/${Number(d.slice(5, 7))}`;
+
 /** A field person's day: today's plan, the big "log a visit" button, and how the month is going. */
 function Workday({ m }: { m: NonNullable<Summary["mine"]> }) {
   const { t } = useI18n();
   const left = m.today.filter((x) => !x.done).length;
   return (
     <div className="workday">
+      {m.send && (
+        <Link to={`../crm-plan?week=${m.send.week}`} className="notice plan-due">
+          {t("planDue")} <b dir="ltr">{shortDay(m.send.week)}</b> {t("planDueTo")} <b dir="ltr">{shortDay(m.send.end)}</b>
+        </Link>
+      )}
       <Card title={t("todayPlan")} extra={<Link to="../crm-plan" className="small">{t("crmPlan")}</Link>}>
         <Link to="../crm-today" className="big-action">
           <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
@@ -163,7 +170,7 @@ function Workday({ m }: { m: NonNullable<Summary["mine"]> }) {
             </ul>
           </>
         ) : (
-          <p className="muted">{m.planStatus ? t("noPlanToday") : t("noPlanMonth")}{m.visitsToday ? ` · ${n(m.visitsToday)} ${t("doneToday")}` : ""}</p>
+          <p className="muted">{m.planStatus ? t("noPlanToday") : t("noPlanWeek")}{m.visitsToday ? ` · ${n(m.visitsToday)} ${t("doneToday")}` : ""}</p>
         )}
       </Card>
       <Card title={t("monthProgress")} extra={m.planStatus ? <span className="muted small">{t("crmPlan")}: {t(m.planStatus as "draft")}</span> : undefined}>

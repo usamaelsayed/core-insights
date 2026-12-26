@@ -87,7 +87,7 @@ insights.get("/insights", async (c) => {
       `SELECT r.id AS repId,
               (SELECT COUNT(*) FROM visits v WHERE v.company_id = ?1 AND v.employee_id = r.employee_id AND v.status = 'done' AND v.date BETWEEN ?2 AND ?3) AS visits,
               (SELECT COUNT(DISTINCT v.date) FROM visits v WHERE v.company_id = ?1 AND v.employee_id = r.employee_id AND v.status = 'done' AND v.date BETWEEN ?2 AND ?3) AS days,
-              (SELECT COUNT(*) FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id WHERE p.company_id = ?1 AND p.employee_id = r.employee_id AND p.status = 'approved' AND i.date BETWEEN ?2 AND ?3) AS planned,
+              (SELECT COUNT(*) FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id WHERE p.company_id = ?1 AND p.employee_id = r.employee_id AND EXISTS (SELECT 1 FROM plan_weeks w WHERE w.company_id = p.company_id AND w.employee_id = p.employee_id AND w.status = 'approved' AND i.date BETWEEN w.week AND date(w.week, '+6 days')) AND i.date BETWEEN ?2 AND ?3) AS planned,
               (SELECT COUNT(*) FROM visits v WHERE v.company_id = ?1 AND v.employee_id = r.employee_id AND v.status = 'done' AND v.plan_item_id IS NOT NULL AND v.date BETWEEN ?2 AND ?3) AS fromPlan,
               (SELECT COUNT(*) FROM doctors d WHERE d.company_id = ?1 AND d.status = 'approved' AND d.brick_id IN (SELECT a.brick_id FROM rep_brick_assignments a WHERE a.rep_id = r.id AND a.valid_from <= ?3 AND (a.valid_to IS NULL OR a.valid_to >= ?3))) AS doctors,
               (SELECT COUNT(*) FROM doctors d WHERE d.company_id = ?1 AND d.status = 'approved' AND d.potential = 'A' AND d.brick_id IN (SELECT a.brick_id FROM rep_brick_assignments a WHERE a.rep_id = r.id AND a.valid_from <= ?3 AND (a.valid_to IS NULL OR a.valid_to >= ?3))) AS doctorsA,

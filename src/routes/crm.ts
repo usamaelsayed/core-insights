@@ -1,10 +1,11 @@
 import { Hono, type Context } from "hono";
 import { HANDLERS, openApproval, activeDotted } from "../lib/approvals";
 import {
-  addDays, addMonths, cleanCrmSettings, crmSettings, distanceM, isMonth, lastDay, LOYALTIES, monthOf, POTENTIALS, required, spreadPlan,
+  addDays, cleanCrmSettings, crmSettings, distanceM, isMonth, lastDay, LOYALTIES, monthOf, POTENTIALS, required, spreadPlan, weekSql, weekStart,
 } from "../lib/crm";
 import { readFields, v } from "../lib/fields";
 import { auditStmt, requireRole } from "../lib/guard";
+import { loginsOfEmployees, notify } from "../lib/notify";
 import { settingsOn, workingDays } from "../lib/payroll";
 import { customerScope, employeeScope } from "../lib/scope";
 import { readJson, str } from "../lib/validate";
@@ -12,7 +13,7 @@ import type { AppEnv } from "../types";
 import { myEmployee } from "./nas";
 
 /**
- * CRM, release 1: doctors (approved by the manager), the monthly visit plan
+ * CRM, release 1: doctors (approved by the manager), the weekly visit plan
  * (approved by the manager), and the daily visit log with products, samples,
  * location and double visits. Visibility follows the org chart and the map,
  * through the same scope as the rest of the system.
@@ -112,13 +113,18 @@ HANDLERS.doctor = (db, req, decision) => [
 HANDLERS.visit_plan = (db, req, decision) =>
   decision === "approved"
     ? [
-        db.prepare("UPDATE visit_plans SET status = 'approved', approved_at = ?, return_note = NULL WHERE company_id = ? AND id = ? AND status = 'pending'")
+        db.prepare("UPDATE plan_weeks SET status = 'approved', approved_at = ?, return_note = NULL WHERE company_id = ? AND id = ? AND status = 'pending'")
           .bind(new Date().toISOString(), req.company_id, req.entity_id),
-        db.prepare("UPDATE plan_items SET planned_date = date WHERE company_id = ? AND plan_id = ?").bind(req.company_id, req.entity_id),
+        // A visit put off from an approved week keeps its first date.
+        db.prepare(
+          `UPDATE plan_items SET planned_date = COALESCE(planned_date, date) WHERE company_id = ?1 AND id IN (
+             SELECT i.id FROM plan_weeks w JOIN visit_plans p ON p.company_id = w.company_id AND p.employee_id = w.employee_id
+               JOIN plan_items i ON i.plan_id = p.id AND i.date BETWEEN w.week AND date(w.week, '+6 days') WHERE w.company_id = ?1 AND w.id = ?2)`,
+        ).bind(req.company_id, req.entity_id),
       ]
     : [
         // Sent back: the rep edits it and submits again. The manager's note was saved on the request just before.
-        db.prepare("UPDATE visit_plans SET status = 'draft', return_note = (SELECT note FROM approval_requests WHERE id = ?) WHERE company_id = ? AND id = ? AND status = 'pending'")
+        db.prepare("UPDATE plan_weeks SET status = 'draft', return_note = (SELECT note FROM approval_requests WHERE id = ?) WHERE company_id = ? AND id = ? AND status = 'pending'")
           .bind(req.id, req.company_id, req.entity_id),
       ];
 
@@ -497,7 +503,7 @@ crm.get("/crm/doctors/:id", async (c) => {
   return c.json({ doctor: d, visits: visits.results, classLog: log.results });
 });
 
-// ───────────────────────── Monthly plan ─────────────────────────
+// ───────────────────────── Weekly plan (Saturday to Friday) ─────────────────────────
 
 /** Whose plan: the given employee if I can see them, else mine. */
 async function planOwner(c: C, employeeId?: string | null) {
@@ -509,112 +515,206 @@ async function planOwner(c: C, employeeId?: string | null) {
   return myEmployee(c);
 }
 
-async function planView(c: C, emp: { id: string; name: string; code: string }, month: string) {
+type PlanStatus = "draft" | "pending" | "approved";
+type WeekRow = { id: string; status: PlanStatus };
+const isDate = (d: unknown): d is string => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d));
+
+/** The weeks a rep may still plan: this one and the next four. */
+const WEEKS_AHEAD = 4;
+const lastOpenWeek = () => addDays(weekStart(today()), 7 * WEEKS_AHEAD);
+const weekOpen = (week: string) => week >= weekStart(today()) && week <= lastOpenWeek();
+
+const weekRow = (db: D1Database, co: string, employeeId: string, week: string) =>
+  db.prepare("SELECT id, status, return_note AS returnNote, submitted_at AS submittedAt, approved_at AS approvedAt FROM plan_weeks WHERE company_id = ? AND employee_id = ? AND week = ?")
+    .bind(co, employeeId, week).first<WeekRow>();
+async function ensureWeek(db: D1Database, co: string, employeeId: string, week: string) {
+  await db.prepare("INSERT OR IGNORE INTO plan_weeks (id, company_id, employee_id, week) VALUES (?, ?, ?, ?)").bind(crypto.randomUUID(), co, employeeId, week).run();
+  return (await weekRow(db, co, employeeId, week))!;
+}
+/** The month's row that a day's visits hang on. */
+async function monthPlan(db: D1Database, co: string, employeeId: string, month: string) {
+  await db.prepare("INSERT OR IGNORE INTO visit_plans (id, company_id, employee_id, month) VALUES (?, ?, ?, ?)").bind(crypto.randomUUID(), co, employeeId, month).run();
+  return (await db.prepare("SELECT id FROM visit_plans WHERE company_id = ? AND employee_id = ? AND month = ?").bind(co, employeeId, month).first<{ id: string }>())!.id;
+}
+
+/**
+ * Per doctor in a month: visits already made, and planned ones still ahead.
+ * `redo` leaves out the removable visits of a week that is about to be rebuilt.
+ */
+async function monthCover(db: D1Database, co: string, employeeId: string, month: string, redo = "") {
+  const first = `${month}-01`;
+  const { results } = await db.prepare(
+    `SELECT doctorId, SUM(done) AS done, SUM(ahead) AS ahead FROM (
+       SELECT doctor_id AS doctorId, 1 AS done, 0 AS ahead FROM visits
+        WHERE company_id = ?1 AND employee_id = ?2 AND status = 'done' AND doctor_id IS NOT NULL AND date BETWEEN ?3 AND ?4
+       UNION ALL
+       SELECT i.doctor_id, 0, 1 FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id
+        WHERE i.company_id = ?1 AND p.employee_id = ?2 AND i.doctor_id IS NOT NULL AND i.date BETWEEN MAX(?3, ?5) AND ?4
+          AND NOT (?6 <> '' AND i.planned_date IS NULL AND i.date BETWEEN ?6 AND ?7)
+          AND NOT EXISTS (SELECT 1 FROM visits v WHERE v.plan_item_id = i.id AND v.status = 'done'))
+      GROUP BY doctorId`,
+  ).bind(co, employeeId, first, lastDay(month), today(), redo, redo ? addDays(redo, 6) : "").all<{ doctorId: string; done: number; ahead: number }>();
+  return new Map(results.map((r) => [r.doctorId, r]));
+}
+
+async function planView(c: C, emp: { id: string; name: string; code: string }, week: string) {
   const db = c.env.DB;
   const co = c.get("companyId");
   const s = await crmSettings(db, co);
-  const pay = await settingsOn(db, co, `${month}-01`);
-  const days = workingDays(`${month}-01`, lastDay(month), pay);
-  const field = await fieldOf(db, co, emp.id, today() > `${month}-01` ? today() : `${month}-01`);
-  const plan = await db.prepare("SELECT id, month, status, return_note AS returnNote, submitted_at AS submittedAt, approved_at AS approvedAt FROM visit_plans WHERE company_id = ? AND employee_id = ? AND month = ?")
-    .bind(co, emp.id, month).first<{ id: string; status: string }>();
-  const [items, doctors] = await db.batch([
+  const t = today();
+  const cur = weekStart(t);
+  const end = addDays(week, 6);
+  const next = addDays(week, 7);
+  const month = monthOf(addDays(week, 3)); // the month most of the week falls in
+  const field = await fieldOf(db, co, emp.id, t > week ? t : week);
+  // Seven weeks around now; the oldest one shown opens an older one.
+  const from = addDays(week, -7) < addDays(cur, -14) ? addDays(week, -7) : addDays(cur, -14);
+  const to = addDays(from, 48);
+  const plan = await weekRow(db, co, emp.id, week);
+  const [items, doctors, counts, statuses] = await db.batch([
     db.prepare(
       `SELECT i.id, i.date, i.planned_date AS plannedDate, i.doctor_id AS doctorId, i.customer_id AS customerId,
               COALESCE(d.name, cu.name) AS name, d.specialty, d.potential, d.loyalty, COALESCE(db.code, cb.code) AS brick,
               (SELECT v.date FROM visits v WHERE v.plan_item_id = i.id AND v.status = 'done' LIMIT 1) AS visitedOn
-         FROM plan_items i LEFT JOIN doctors d ON d.id = i.doctor_id LEFT JOIN customers cu ON cu.id = i.customer_id
+         FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id LEFT JOIN doctors d ON d.id = i.doctor_id LEFT JOIN customers cu ON cu.id = i.customer_id
          LEFT JOIN bricks db ON db.id = d.brick_id LEFT JOIN bricks cb ON cb.id = cu.brick_id
-        WHERE i.company_id = ?1 AND i.plan_id = ?2 ORDER BY i.date, name`,
-    ).bind(co, plan?.id ?? ""),
+        WHERE i.company_id = ?1 AND p.employee_id = ?2 AND i.date BETWEEN ?3 AND ?4 ORDER BY i.date, name`,
+    ).bind(co, emp.id, week, end),
     db.prepare(
       `SELECT d.id, d.name, d.specialty, d.potential, d.loyalty, b.code AS brick FROM doctors d JOIN bricks b ON b.id = d.brick_id
         WHERE d.company_id = ? AND d.status = 'approved' AND d.brick_id IN (${inList(field.bricks)}) ORDER BY d.potential, d.name`,
     ).bind(co),
+    db.prepare(
+      `SELECT ${weekSql("i.date")} AS week, COUNT(*) AS n FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id
+        WHERE i.company_id = ? AND p.employee_id = ? AND i.date BETWEEN ? AND ? GROUP BY 1`,
+    ).bind(co, emp.id, from, to),
+    db.prepare("SELECT week, status FROM plan_weeks WHERE company_id = ? AND employee_id = ? AND week BETWEEN ? AND ?").bind(co, emp.id, from, to),
   ]);
-  const counts = new Map<string, number>();
-  for (const i of items.results as { doctorId: string | null }[]) if (i.doctorId) counts.set(i.doctorId, (counts.get(i.doctorId) ?? 0) + 1);
+  const cover = await monthCover(db, co, emp.id, month);
+  const inWeek = new Map<string, number>();
+  for (const i of items.results as { doctorId: string | null }[]) if (i.doctorId) inWeek.set(i.doctorId, (inWeek.get(i.doctorId) ?? 0) + 1);
+  const count = new Map((counts.results as { week: string; n: number }[]).map((r) => [r.week, r.n]));
+  const status = new Map((statuses.results as { week: string; status: PlanStatus }[]).map((r) => [r.week, r.status]));
+  const nextStatus = (await weekRow(db, co, emp.id, next))?.status ?? null;
   const me = await myEmployee(c);
+  const isMine = me?.id === emp.id;
   return {
     employee: emp,
+    week,
+    weekEnd: end,
     month,
+    today: t,
     plan,
     items: items.results,
-    doctors: (doctors.results as { id: string; potential: string; loyalty: string }[]).map((d) => ({ ...d, required: required(s, d.potential, d.loyalty), planned: counts.get(d.id) ?? 0 })),
-    workingDays: days,
-    isMine: me?.id === emp.id,
+    doctors: (doctors.results as { id: string; potential: string; loyalty: string }[]).map((d) => ({
+      ...d, required: required(s, d.potential, d.loyalty), visited: cover.get(d.id)?.done ?? 0, ahead: cover.get(d.id)?.ahead ?? 0, planned: inWeek.get(d.id) ?? 0,
+    })),
+    workingDays: workingDays(week, end, await settingsOn(db, co, week)),
+    // Where a visit may be put off to.
+    nextWeek: weekOpen(next) && nextStatus !== "pending" ? { status: nextStatus, days: workingDays(next, addDays(next, 6), await settingsOn(db, co, next)) } : null,
+    weeks: Array.from({ length: 7 }, (_, k) => addDays(from, 7 * k)).map((w) => ({ week: w, end: addDays(w, 6), planned: count.get(w) ?? 0, status: status.get(w) ?? null })),
+    isMine,
+    open: weekOpen(week),
+    canReturn: !isMine && plan?.status === "approved" && end >= t && ["owner", "sales_manager"].includes(c.get("role")),
     hasArea: field.bricks.length > 0,
-    opensOn: `${addMonths(month, -1)}-${String(s.planOpensDay).padStart(2, "0")}`,
   };
 }
 
-crm.get("/crm/plan", async (c) => {
-  const month = c.req.query("month") ?? monthOf(today());
-  if (!isMonth(month)) return invalid(c, { month: "invalid" });
-  const emp = await planOwner(c, c.req.query("employeeId"));
-  if (!emp) return c.json({ employee: null });
-  return c.json(await planView(c, emp, month));
-});
-
-/** The plan behind an approval request (the manager opens it from the inbox). */
-crm.get("/crm/plans/:id", async (c) => {
-  const p = await c.env.DB.prepare("SELECT employee_id, month FROM visit_plans WHERE company_id = ? AND id = ?").bind(c.get("companyId"), c.req.param("id"))
-    .first<{ employee_id: string; month: string }>();
-  const emp = p && (await planOwner(c, p.employee_id));
-  if (!p || !emp) return c.json({ error: "not_found" }, 404);
-  return c.json(await planView(c, emp, p.month));
-});
-
-/** My own draft plan for a month, or 409 when it is already sent or approved. */
-async function myDraft(c: C, month: string, create: boolean) {
-  const db = c.env.DB;
-  const co = c.get("companyId");
-  const me = await myEmployee(c);
-  if (!me) return { error: invalid(c, { _: "no_employee" }) };
-  let plan = await db.prepare("SELECT id, status FROM visit_plans WHERE company_id = ? AND employee_id = ? AND month = ?").bind(co, me.id, month).first<{ id: string; status: string }>();
-  if (plan && plan.status !== "draft") return { error: c.json({ error: "conflict", detail: "plan_locked" }, 409) };
-  if (!plan && create) {
-    plan = { id: crypto.randomUUID(), status: "draft" };
-    await db.prepare("INSERT INTO visit_plans (id, company_id, employee_id, month) VALUES (?, ?, ?, ?)").bind(plan.id, co, me.id, month).run();
-  }
-  return { me, plan };
+/** The week to show when none is asked for: from Thursday, my next week if it is not sent yet. */
+async function planWeekNow(c: C, employeeId: string, mine: boolean) {
+  const t = today();
+  const cur = weekStart(t);
+  const next = addDays(cur, 7);
+  if (!mine || t < addDays(cur, 5)) return cur;
+  const row = await weekRow(c.env.DB, c.get("companyId"), employeeId, next);
+  return !row || row.status === "draft" ? next : cur;
 }
 
-const monthOpen = (month: string, opensDay: number) => {
-  const t = today();
-  const cur = monthOf(t);
-  if (month < cur) return false;
-  if (month === cur) return true;
-  return month === addMonths(cur, 1) && Number(t.slice(8, 10)) >= opensDay;
-};
+crm.get("/crm/plan", async (c) => {
+  const asked = c.req.query("week");
+  if (asked && !isDate(asked)) return invalid(c, { week: "invalid" });
+  const emp = await planOwner(c, c.req.query("employeeId"));
+  if (!emp) return c.json({ employee: null });
+  const week = asked ? weekStart(asked) : await planWeekNow(c, emp.id, !c.req.query("employeeId"));
+  return c.json(await planView(c, emp, week > lastOpenWeek() ? lastOpenWeek() : week));
+});
 
-/** Fills my draft for the month from the matrix (replacing what the draft had). */
+/** The plan behind an approval request (the manager opens it from the inbox). Requests from before weekly plans open their first week. */
+crm.get("/crm/plans/:id", async (c) => {
+  const p = await c.env.DB.prepare(
+    `SELECT employee_id, week AS day FROM plan_weeks WHERE company_id = ?1 AND id = ?2
+     UNION ALL
+     SELECT p.employee_id, COALESCE((SELECT MIN(i.date) FROM plan_items i WHERE i.plan_id = p.id), p.month || '-01') FROM visit_plans p WHERE p.company_id = ?1 AND p.id = ?2 LIMIT 1`,
+  ).bind(c.get("companyId"), c.req.param("id")).first<{ employee_id: string; day: string }>();
+  const emp = p && (await planOwner(c, p.employee_id));
+  if (!p || !emp) return c.json({ error: "not_found" }, 404);
+  return c.json(await planView(c, emp, weekStart(p.day)));
+});
+
+const locked = (c: C) => c.json({ error: "conflict", detail: "plan_locked" }, 409);
+
+/** My own draft week, made if needed, or the answer that says why it can't change. */
+async function myDraftWeek(c: C, week: string) {
+  const me = await myEmployee(c);
+  if (!me) return { error: invalid(c, { _: "no_employee" }) };
+  if (!weekOpen(week)) return { error: invalid(c, { date: "plan_not_open" }) };
+  const row = await ensureWeek(c.env.DB, c.get("companyId"), me.id, week);
+  if (row.status !== "draft") return { error: locked(c) };
+  return { me, row };
+}
+
+/** Fills my draft week from the matrix: what each doctor still needs this month, spread over the days left in it. */
 crm.post("/crm/plan/generate", async (c) => {
   const db = c.env.DB;
   const co = c.get("companyId");
   const body = await readJson(c);
-  const month = body?.month;
-  if (!isMonth(month)) return invalid(c, { month: "invalid" });
-  const s = await crmSettings(db, co);
-  if (!monthOpen(month, s.planOpensDay)) return invalid(c, { month: "plan_not_open" });
-  const r = await myDraft(c, month, true);
+  if (!isDate(body?.week)) return invalid(c, { week: "invalid" });
+  const week = weekStart(body.week);
+  const end = addDays(week, 6);
+  const r = await myDraftWeek(c, week);
   if (r.error) return r.error;
-  const field = await fieldOf(db, co, r.me.id, today() > `${month}-01` ? today() : `${month}-01`);
+  const s = await crmSettings(db, co);
+  const t = today();
+  const field = await fieldOf(db, co, r.me.id, t > week ? t : week);
   if (!field.bricks.length) return invalid(c, { _: "no_area" });
   const { results: docs } = await db
     .prepare(`SELECT id, potential, loyalty FROM doctors WHERE company_id = ? AND status = 'approved' AND brick_id IN (${inList(field.bricks)})`)
     .bind(co).all<{ id: string; potential: string; loyalty: string }>();
-  const pay = await settingsOn(db, co, `${month}-01`);
-  // This month: only the days still ahead.
-  const from = month === monthOf(today()) ? today() : `${month}-01`;
-  const days = workingDays(from, lastDay(month), pay);
-  const items = spreadPlan(days, docs.map((d) => ({ id: d.id, potential: d.potential, visits: required(s, d.potential, d.loyalty) })));
+  // Visits that stay whatever happens (made, or carried over from an approved week).
+  const kept = await db.prepare(
+    `SELECT i.doctor_id AS doctorId, i.date FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id
+      WHERE i.company_id = ?1 AND p.employee_id = ?2 AND i.date BETWEEN ?3 AND ?4
+        AND (i.planned_date IS NOT NULL OR EXISTS (SELECT 1 FROM visits v WHERE v.plan_item_id = i.id AND v.status = 'done'))`,
+  ).bind(co, r.me.id, week, end).all<{ doctorId: string | null; date: string }>();
+  const taken = new Set(kept.results.map((k) => `${k.doctorId}|${k.date}`));
+  const from = t > week ? t : week;
+  const chosen: { doctorId: string; date: string; planId: string }[] = [];
+  // A doctor gets a week's share at most, so a late month is not piled into its last week.
+  const share = new Map(docs.map((d) => [d.id, Math.ceil(required(s, d.potential, d.loyalty) / 4)]));
+  for (const month of [...new Set([monthOf(week), monthOf(end)])]) {
+    const first = `${month}-01`;
+    const days = workingDays(from > first ? from : first, lastDay(month), await settingsOn(db, co, first));
+    const cover = await monthCover(db, co, r.me.id, month, week);
+    const weeksLeft = new Set(days.map(weekStart)).size;
+    const left = docs.map((d) => ({ id: d.id, potential: d.potential, visits: Math.min(share.get(d.id)! * weeksLeft, Math.max(0, required(s, d.potential, d.loyalty) - (cover.get(d.id)?.done ?? 0) - (cover.get(d.id)?.ahead ?? 0))) }));
+    const picks = spreadPlan(days, left).filter((x) => x.date >= week && x.date <= end && !taken.has(`${x.doctorId}|${x.date}`)).filter((x) => {
+      const n = share.get(x.doctorId)!;
+      share.set(x.doctorId, n - 1);
+      return n > 0;
+    });
+    if (!picks.length) continue;
+    const planId = await monthPlan(db, co, r.me.id, month);
+    chosen.push(...picks.map((x) => ({ ...x, planId })));
+  }
   const stmts = [
-    db.prepare("DELETE FROM plan_items WHERE company_id = ? AND plan_id = ?").bind(co, r.plan!.id),
-    ...items.map((i) => db.prepare("INSERT INTO plan_items (id, company_id, plan_id, date, doctor_id) VALUES (?, ?, ?, ?, ?)").bind(crypto.randomUUID(), co, r.plan!.id, i.date, i.doctorId)),
+    db.prepare(
+      `DELETE FROM plan_items WHERE company_id = ?1 AND plan_id IN (SELECT id FROM visit_plans WHERE company_id = ?1 AND employee_id = ?2) AND date BETWEEN ?3 AND ?4 AND planned_date IS NULL
+          AND NOT EXISTS (SELECT 1 FROM visits v WHERE v.plan_item_id = plan_items.id AND v.status = 'done')`,
+    ).bind(co, r.me.id, week, end),
+    ...chosen.map((i) => db.prepare("INSERT INTO plan_items (id, company_id, plan_id, date, doctor_id) VALUES (?, ?, ?, ?, ?)").bind(crypto.randomUUID(), co, i.planId, i.date, i.doctorId)),
   ];
   for (let k = 0; k < stmts.length; k += 200) await db.batch(stmts.slice(k, k + 200));
-  return c.json({ id: r.plan!.id, items: items.length });
+  return c.json({ id: r.row.id, items: chosen.length });
 });
 
 crm.post("/crm/plan/items", async (c) => {
@@ -624,10 +724,7 @@ crm.post("/crm/plan/items", async (c) => {
   const date = v.date()(body?.date);
   if (!date.ok) return invalid(c, { date: date.error });
   const d = val(date) as string;
-  const month = monthOf(d);
-  const s = await crmSettings(db, co);
-  if (!monthOpen(month, s.planOpensDay)) return invalid(c, { date: "plan_not_open" });
-  const r = await myDraft(c, month, true);
+  const r = await myDraftWeek(c, weekStart(d));
   if (r.error) return r.error;
   const field = await fieldOf(db, co, r.me.id, today());
   const doctorId = typeof body?.doctorId === "string" ? body.doctorId : null;
@@ -637,9 +734,10 @@ crm.post("/crm/plan/items", async (c) => {
     ? await db.prepare(`SELECT 1 FROM doctors WHERE company_id = ? AND id = ? AND status = 'approved' AND brick_id IN (${inList(field.bricks)})`).bind(co, doctorId).first()
     : await db.prepare(`SELECT 1 FROM customers WHERE company_id = ? AND id = ? AND active = 1 AND brick_id IN (${inList(field.bricks)})`).bind(co, customerId).first();
   if (!ok) return invalid(c, { [doctorId ? "doctorId" : "customerId"]: "invalid_choice" });
-  if (await sameDay(db, r.plan!.id, d, doctorId, customerId, "")) return invalid(c, { date: "already_planned" });
+  const planId = await monthPlan(db, co, r.me.id, monthOf(d));
+  if (await sameDay(db, planId, d, doctorId, customerId, "")) return invalid(c, { date: "already_planned" });
   const id = crypto.randomUUID();
-  await db.prepare("INSERT INTO plan_items (id, company_id, plan_id, date, doctor_id, customer_id) VALUES (?, ?, ?, ?, ?, ?)").bind(id, co, r.plan!.id, d, doctorId, customerId).run();
+  await db.prepare("INSERT INTO plan_items (id, company_id, plan_id, date, doctor_id, customer_id) VALUES (?, ?, ?, ?, ?, ?)").bind(id, co, planId, d, doctorId, customerId).run();
   return c.json({ id }, 201);
 });
 
@@ -648,70 +746,120 @@ const sameDay = (db: D1Database, planId: string, date: string, doctorId: string 
   db.prepare("SELECT 1 FROM plan_items WHERE plan_id = ? AND date = ? AND (doctor_id = ? OR customer_id = ?) AND id <> ?")
     .bind(planId, date, doctorId ?? "", customerId ?? "", except).first();
 
-/** Move a planned visit to another day of the same month (draft or approved; not while waiting). */
+type MyItem = { id: string; date: string; planned_date: string | null; doctor_id: string | null; customer_id: string | null; visited: number | null; status: PlanStatus | null };
+/** A visit of mine, with the state of its week. */
+async function myItem(c: C, employeeId: string, id: string) {
+  return c.env.DB.prepare(
+    `SELECT i.id, i.date, i.planned_date, i.doctor_id, i.customer_id, w.status, (SELECT 1 FROM visits v WHERE v.plan_item_id = i.id AND v.status = 'done') AS visited
+       FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id
+       LEFT JOIN plan_weeks w ON w.company_id = p.company_id AND w.employee_id = p.employee_id AND w.week = ${weekSql("i.date")}
+      WHERE i.company_id = ? AND i.id = ? AND p.employee_id = ?`,
+  ).bind(c.get("companyId"), id, employeeId).first<MyItem>();
+}
+
+/** Move a planned visit: inside its week (draft or approved; not while waiting), or put it off to a coming week. */
 crm.patch("/crm/plan/items/:id", async (c) => {
   const db = c.env.DB;
   const co = c.get("companyId");
   const me = await myEmployee(c);
-  const it = await db.prepare(
-    `SELECT i.id, i.plan_id, i.doctor_id, i.customer_id, p.month, p.status, p.employee_id, (SELECT 1 FROM visits v WHERE v.plan_item_id = i.id AND v.status = 'done') AS visited
-       FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id WHERE i.company_id = ? AND i.id = ?`,
-  ).bind(co, c.req.param("id")).first<{ id: string; plan_id: string; doctor_id: string | null; customer_id: string | null; month: string; status: string; employee_id: string; visited: number | null }>();
-  if (!it || !me || it.employee_id !== me.id) return c.json({ error: "not_found" }, 404);
-  if (it.status === "pending" || it.visited) return c.json({ error: "conflict", detail: "plan_locked" }, 409);
+  const it = me && (await myItem(c, me.id, c.req.param("id")));
+  if (!me || !it) return c.json({ error: "not_found" }, 404);
+  if (it.status === "pending" || it.visited) return locked(c);
   const date = v.date()((await readJson(c))?.date);
-  if (!date.ok || monthOf(val(date) as string) !== it.month) return invalid(c, { date: "invalid_date" });
-  if (await sameDay(db, it.plan_id, val(date) as string, it.doctor_id, it.customer_id, it.id)) return invalid(c, { date: "already_planned" });
-  await db.prepare("UPDATE plan_items SET date = ? WHERE id = ?").bind(val(date), it.id).run();
+  if (!date.ok) return invalid(c, { date: "invalid_date" });
+  const d = val(date) as string;
+  const to = weekStart(d);
+  if (!weekOpen(to)) return invalid(c, { date: "plan_not_open" });
+  if (to !== weekStart(it.date)) {
+    if (d < today()) return invalid(c, { date: "invalid_date" });
+    const target = await ensureWeek(db, co, me.id, to);
+    // A visit nobody approved can't slip into an approved week.
+    if (target.status === "pending" || (target.status === "approved" && !it.planned_date)) return locked(c);
+  }
+  const planId = await monthPlan(db, co, me.id, monthOf(d));
+  if (await sameDay(db, planId, d, it.doctor_id, it.customer_id, it.id)) return invalid(c, { date: "already_planned" });
+  await db.prepare("UPDATE plan_items SET date = ?, plan_id = ? WHERE id = ?").bind(d, planId, it.id).run();
   return c.json({ ok: true });
 });
 
 crm.delete("/crm/plan/items/:id", async (c) => {
-  const db = c.env.DB;
-  const co = c.get("companyId");
   const me = await myEmployee(c);
-  const it = await db.prepare("SELECT i.id, p.status, p.employee_id FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id WHERE i.company_id = ? AND i.id = ?")
-    .bind(co, c.req.param("id")).first<{ id: string; status: string; employee_id: string }>();
-  if (!it || !me || it.employee_id !== me.id) return c.json({ error: "not_found" }, 404);
-  if (it.status !== "draft") return c.json({ error: "conflict", detail: "plan_locked" }, 409);
-  await db.prepare("DELETE FROM plan_items WHERE id = ?").bind(it.id).run();
+  const it = me && (await myItem(c, me.id, c.req.param("id")));
+  if (!it) return c.json({ error: "not_found" }, 404);
+  // planned_date: it was approved in another week and put off to this one.
+  if ((it.status ?? "draft") !== "draft" || it.visited || it.planned_date) return locked(c);
+  await c.env.DB.prepare("DELETE FROM plan_items WHERE id = ?").bind(it.id).run();
   return c.json({ ok: true });
 });
 
-/** Takes a doctor out of my draft plan: every visit to them this month that has not been made yet. */
+type MyWeek = { id: string; week: string; status: PlanStatus; employee_id: string };
+const weekById = (c: C) => c.env.DB.prepare("SELECT id, week, status, employee_id FROM plan_weeks WHERE company_id = ? AND id = ?").bind(c.get("companyId"), c.req.param("id")!).first<MyWeek>();
+
+/** Takes a doctor out of my draft week: every visit to them in it that has not been made yet. */
 crm.delete("/crm/plan/:id/doctors/:doctorId", async (c) => {
   const db = c.env.DB;
   const co = c.get("companyId");
   const me = await myEmployee(c);
-  const p = await db.prepare("SELECT id, status, employee_id FROM visit_plans WHERE company_id = ? AND id = ?").bind(co, c.req.param("id"))
-    .first<{ id: string; status: string; employee_id: string }>();
-  if (!p || !me || p.employee_id !== me.id) return c.json({ error: "not_found" }, 404);
-  if (p.status !== "draft") return c.json({ error: "conflict", detail: "plan_locked" }, 409);
+  const w = await weekById(c);
+  if (!w || !me || w.employee_id !== me.id) return c.json({ error: "not_found" }, 404);
+  if (w.status !== "draft") return locked(c);
   const r = await db.prepare(
-    `DELETE FROM plan_items WHERE company_id = ? AND plan_id = ? AND doctor_id = ?
+    `DELETE FROM plan_items WHERE company_id = ?1 AND plan_id IN (SELECT id FROM visit_plans WHERE company_id = ?1 AND employee_id = ?2) AND doctor_id = ?3 AND date BETWEEN ?4 AND ?5 AND planned_date IS NULL
        AND NOT EXISTS (SELECT 1 FROM visits v WHERE v.plan_item_id = plan_items.id AND v.status = 'done')`,
-  ).bind(co, p.id, c.req.param("doctorId")).run();
+  ).bind(co, me.id, c.req.param("doctorId"), w.week, addDays(w.week, 6)).run();
   return c.json({ ok: true, removed: r.meta.changes });
 });
+
+const dm = (d: string) => `${Number(d.slice(8))}/${Number(d.slice(5, 7))}`;
 
 crm.post("/crm/plan/:id/submit", async (c) => {
   const db = c.env.DB;
   const co = c.get("companyId");
   const me = await myEmployee(c);
+  const w = await weekById(c);
+  if (!w || !me || w.employee_id !== me.id) return c.json({ error: "not_found" }, 404);
+  if (w.status !== "draft") return locked(c);
+  if (!weekOpen(w.week)) return invalid(c, { _: "plan_not_open" });
+  const end = addDays(w.week, 6);
   const p = await db.prepare(
-    `SELECT p.id, p.month, p.status, p.employee_id, COUNT(i.id) AS items, COUNT(DISTINCT i.doctor_id) AS doctors, COUNT(i.customer_id) AS pharmacies
-       FROM visit_plans p LEFT JOIN plan_items i ON i.plan_id = p.id WHERE p.company_id = ? AND p.id = ? GROUP BY p.id`,
-  ).bind(co, c.req.param("id")).first<{ id: string; month: string; status: string; employee_id: string; items: number; doctors: number; pharmacies: number }>();
-  if (!p || !me || p.employee_id !== me.id) return c.json({ error: "not_found" }, 404);
-  if (p.status !== "draft") return c.json({ error: "conflict", detail: "plan_locked" }, 409);
-  if (!p.items) return invalid(c, { _: "plan_empty" });
-  const summary = `خطة زيارات ${p.month} · ${p.items} زيارة · ${p.doctors} طبيب${p.pharmacies ? ` · ${p.pharmacies} زيارة صيدلية` : ""}`;
-  const ap = await openApproval(db, { companyId: co, kind: "visit_plan", entityId: p.id, summary, requesterEmployeeId: me.id, requestedBy: c.get("user").id });
+    `SELECT COUNT(*) AS items, COUNT(DISTINCT i.doctor_id) AS doctors, COUNT(i.customer_id) AS pharmacies
+       FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id WHERE i.company_id = ? AND p.employee_id = ? AND i.date BETWEEN ? AND ?`,
+  ).bind(co, me.id, w.week, end).first<{ items: number; doctors: number; pharmacies: number }>();
+  if (!p?.items) return invalid(c, { _: "plan_empty" });
+  const summary = `خطة أسبوع ${dm(w.week)} إلى ${dm(end)} · ${p.items} زيارة · ${p.doctors} طبيب${p.pharmacies ? ` · ${p.pharmacies} زيارة صيدلية` : ""}`;
+  const ap = await openApproval(db, { companyId: co, kind: "visit_plan", entityId: w.id, summary, requesterEmployeeId: me.id, requestedBy: c.get("user").id });
+  // Claimed first, so a double tap sends one request.
+  const claimed = await db.prepare("UPDATE plan_weeks SET status = 'pending', submitted_at = ? WHERE id = ? AND status = 'draft'").bind(new Date().toISOString(), w.id).run();
+  if (!claimed.meta.changes) return locked(c);
+  try {
+    await db.batch([ap.stmt, audit(c, "plan_weeks", w.id, "update", { sent: w.week, items: p.items })]);
+  } catch (e) {
+    await db.prepare("UPDATE plan_weeks SET status = 'draft' WHERE id = ?").bind(w.id).run();
+    throw e;
+  }
+  return c.json({ ok: true });
+});
+
+/** The manager opens an approved week again so the rep can change it and send it once more. */
+crm.post("/crm/plan/:id/return", requireRole("owner", "sales_manager"), async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const me = await myEmployee(c);
+  const w = await weekById(c);
+  if (!w || !seesEmployee(c, w.employee_id) || w.employee_id === me?.id) return c.json({ error: "not_found" }, 404);
+  const end = addDays(w.week, 6);
+  if (w.status !== "approved" || end < today()) return locked(c);
+  const note = str((await readJson(c))?.note, 500);
   await db.batch([
-    db.prepare("UPDATE visit_plans SET status = 'pending', submitted_at = ? WHERE id = ? AND status = 'draft'").bind(new Date().toISOString(), p.id),
-    ap.stmt,
-    audit(c, "visit_plans", p.id, "update", { items: p.items }),
+    db.prepare("UPDATE plan_weeks SET status = 'draft', approved_at = NULL, return_note = ? WHERE id = ? AND status = 'approved'").bind(note, w.id),
+    db.prepare(
+      `UPDATE plan_items SET planned_date = NULL WHERE company_id = ?1 AND plan_id IN (SELECT id FROM visit_plans WHERE company_id = ?1 AND employee_id = ?2) AND date BETWEEN ?3 AND ?4
+          AND NOT EXISTS (SELECT 1 FROM visits v WHERE v.plan_item_id = plan_items.id AND v.status = 'done')`,
+    ).bind(co, w.employee_id, w.week, end),
+    audit(c, "plan_weeks", w.id, "update", { returned: w.week, note }),
   ]);
+  const to = (await loginsOfEmployees(db, co)).get(w.employee_id);
+  if (to) c.executionCtx.waitUntil(notify(c.env, co, [{ userId: to, kind: "result", title: "خطة الأسبوع رجعت لك للتعديل", body: `أسبوع ${dm(w.week)} إلى ${dm(end)}`, link: `crm-plan/${w.id}` }]));
   return c.json({ ok: true });
 });
 
@@ -1028,6 +1176,11 @@ crm.post("/crm/visits/:id/join", async (c) => {
 
 // ───────────────────────── Manager: team, double visits, samples ─────────────────────────
 
+/** Of an employee "e": weeks touching the month ?2..?3 that hold visits, and how many are approved or waiting. */
+const WEEKS_OF = ["planWeeks|1", "approvedWeeks|w.status = 'approved'", "pendingWeeks|w.status = 'pending'"].map((x) => x.split("|")).map(([name, cond]) =>
+  `(SELECT COUNT(*) FROM plan_weeks w WHERE w.company_id = ?1 AND w.employee_id = e.id AND w.week BETWEEN date(?2, '-6 days') AND ?3 AND ${cond}
+      AND EXISTS (SELECT 1 FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id WHERE p.company_id = w.company_id AND p.employee_id = w.employee_id AND i.date BETWEEN MAX(w.week, ?2) AND MIN(date(w.week, '+6 days'), ?3))) AS ${name}`).join(", ");
+
 /** Field people I can see, with this month's plan and visits. */
 crm.get("/crm/team", async (c) => {
   const db = c.env.DB;
@@ -1035,49 +1188,53 @@ crm.get("/crm/team", async (c) => {
   const month = isMonth(c.req.query("month")) ? c.req.query("month")! : monthOf(today());
   const t = today();
   const { results } = await db.prepare(
-    `SELECT e.id, e.full_name AS name, e.code, m.full_name AS manager, p.id AS planId, p.status AS planStatus,
-            (SELECT COUNT(*) FROM plan_items i WHERE i.plan_id = p.id) AS planned,
+    `SELECT e.id, e.full_name AS name, e.code, m.full_name AS manager,
+            ${WEEKS_OF},
+            (SELECT COUNT(*) FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id WHERE p.company_id = ?1 AND p.employee_id = e.id AND i.date BETWEEN ?2 AND ?3) AS planned,
             (SELECT COUNT(*) FROM visits v WHERE v.company_id = ?1 AND v.employee_id = e.id AND v.status = 'done' AND v.date BETWEEN ?2 AND ?3) AS visits,
             (SELECT COUNT(DISTINCT v.doctor_id) FROM visits v WHERE v.company_id = ?1 AND v.employee_id = e.id AND v.status = 'done' AND v.date BETWEEN ?2 AND ?3) AS doctorsSeen,
             (SELECT COUNT(*) FROM doctors d WHERE d.company_id = ?1 AND d.status = 'approved' AND d.brick_id IN
                (SELECT a.brick_id FROM rep_brick_assignments a WHERE a.rep_id = r.id AND a.valid_from <= ?4 AND (a.valid_to IS NULL OR a.valid_to >= ?4))) AS doctors,
             (SELECT COUNT(*) FROM visits v WHERE v.company_id = ?1 AND v.employee_id = e.id AND v.status = 'done' AND v.date BETWEEN ?2 AND ?3 AND v.loc_status = 'far') AS far
        FROM employees e JOIN reps r ON r.employee_id = e.id LEFT JOIN employees m ON m.id = e.manager_id
-       LEFT JOIN visit_plans p ON p.company_id = e.company_id AND p.employee_id = e.id AND p.month = ?5
       WHERE e.company_id = ?1 AND e.status = 'active' AND ${employeeScope(c, "e")}
       ORDER BY m.full_name, e.full_name`,
-  ).bind(co, `${month}-01`, lastDay(month), t, month).all();
+  ).bind(co, `${month}-01`, lastDay(month), t).all();
   return c.json(results);
 });
 
-/** My team's plans for a month, line by line: what was planned, when it was visited, and visits made outside the plan. */
+/** My team's plans for the weeks of a month, line by line: what was planned, when it was visited, and visits made outside the plan. */
 crm.get("/crm/team-plans", async (c) => {
   const db = c.env.DB;
   const co = c.get("companyId");
   const month = isMonth(c.req.query("month")) ? c.req.query("month")! : monthOf(today());
   const scope = employeeScope(c, "e");
-  const [people, items] = await db.batch([
+  // Whole weeks, so a week across two months counts in full.
+  const from = weekStart(`${month}-01`);
+  const to = addDays(weekStart(lastDay(month)), 6);
+  const [people, items, weeks] = await db.batch([
     db.prepare(
-      `SELECT e.id, e.full_name AS name, p.id AS planId, p.status AS planStatus
-         FROM employees e LEFT JOIN visit_plans p ON p.company_id = e.company_id AND p.employee_id = e.id AND p.month = ?2
-        WHERE e.company_id = ?1 AND e.status = 'active' AND (p.id IS NOT NULL OR EXISTS (SELECT 1 FROM reps r WHERE r.employee_id = e.id)) AND ${scope}
+      `SELECT e.id, e.full_name AS name FROM employees e
+        WHERE e.company_id = ?1 AND e.status = 'active' AND (EXISTS (SELECT 1 FROM reps r WHERE r.employee_id = e.id)
+          OR EXISTS (SELECT 1 FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id WHERE p.company_id = ?1 AND p.employee_id = e.id AND i.date BETWEEN ?2 AND ?3)) AND ${scope}
         ORDER BY e.full_name`,
-    ).bind(co, month),
+    ).bind(co, from, to),
     db.prepare(
       `SELECT i.id, p.employee_id AS employeeId, i.date, COALESCE(d.name, cu.name) AS name, d.potential, b.code AS area,
               (SELECT MIN(v.date) FROM visits v WHERE v.plan_item_id = i.id AND v.status = 'done') AS visitedOn, 0 AS extra
          FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id JOIN employees e ON e.id = p.employee_id
          LEFT JOIN doctors d ON d.id = i.doctor_id LEFT JOIN customers cu ON cu.id = i.customer_id LEFT JOIN bricks b ON b.id = COALESCE(d.brick_id, cu.brick_id)
-        WHERE i.company_id = ?1 AND p.month = ?2 AND e.status = 'active' AND ${scope}
+        WHERE i.company_id = ?1 AND i.date BETWEEN ?2 AND ?3 AND e.status = 'active' AND ${scope}
        UNION ALL
        SELECT v.id, v.employee_id, v.date, COALESCE(d.name, cu.name), d.potential, b.code, v.date, 1
          FROM visits v JOIN employees e ON e.id = v.employee_id
          LEFT JOIN doctors d ON d.id = v.doctor_id LEFT JOIN customers cu ON cu.id = v.customer_id LEFT JOIN bricks b ON b.id = COALESCE(d.brick_id, cu.brick_id)
-        WHERE v.company_id = ?1 AND v.status = 'done' AND v.plan_item_id IS NULL AND v.date BETWEEN ?3 AND ?4 AND e.status = 'active' AND ${scope}
+        WHERE v.company_id = ?1 AND v.status = 'done' AND v.plan_item_id IS NULL AND v.date BETWEEN ?2 AND ?3 AND e.status = 'active' AND ${scope}
         ORDER BY 3, 8, 4`,
-    ).bind(co, month, `${month}-01`, lastDay(month)),
+    ).bind(co, from, to),
+    db.prepare(`SELECT w.id, w.employee_id AS employeeId, w.week, w.status FROM plan_weeks w JOIN employees e ON e.id = w.employee_id WHERE w.company_id = ? AND w.week BETWEEN ? AND ? AND ${scope}`).bind(co, from, to),
   ]);
-  return c.json({ month, today: today(), people: people.results, items: items.results });
+  return c.json({ month, today: today(), people: people.results, items: items.results, weeks: weeks.results });
 });
 
 /** The home page numbers: my workday and month (a field person), my team's month (a manager), doctors waiting for approval. */
@@ -1100,30 +1257,36 @@ crm.get("/crm/summary", async (c) => {
              FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id LEFT JOIN doctors d ON d.id = i.doctor_id LEFT JOIN customers cu ON cu.id = i.customer_id
             WHERE i.company_id = ? AND p.employee_id = ? AND i.date = ? ORDER BY d.potential, name`,
         ).bind(co, me.id, t),
-        db.prepare("SELECT p.status, (SELECT COUNT(*) FROM plan_items i WHERE i.plan_id = p.id) AS planned FROM visit_plans p WHERE p.company_id = ? AND p.employee_id = ? AND p.month = ? LIMIT 1")
-          .bind(co, me.id, month),
+        db.prepare("SELECT COUNT(*) AS planned FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id WHERE p.company_id = ? AND p.employee_id = ? AND i.date BETWEEN ? AND ?")
+          .bind(co, me.id, from, to),
         db.prepare(
           `SELECT COUNT(*) AS visits, COUNT(DISTINCT doctor_id) AS doctorsSeen, COALESCE(SUM(plan_item_id IS NOT NULL), 0) AS fromPlan, COALESCE(SUM(date = ?4), 0) AS visitsToday
              FROM visits WHERE company_id = ?1 AND employee_id = ?2 AND status = 'done' AND date BETWEEN ?3 AND ?5`,
         ).bind(co, me.id, from, t, to),
         db.prepare(`SELECT COUNT(*) AS n FROM doctors WHERE company_id = ? AND status = 'approved' AND brick_id IN (${inList(field.bricks)})`).bind(co),
       ]);
-      const p = plan.results[0] as { status: string; planned: number } | undefined;
+      const p = plan.results[0] as { planned: number };
+      const cur = weekStart(t);
+      // From Thursday the week to send is the next one.
+      const due = t >= addDays(cur, 5) ? addDays(cur, 7) : cur;
+      const state = async (w: string) => (await weekRow(db, co, me.id, w))?.status ?? null;
+      const dueStatus = await state(due);
+      const send = field.repId && (dueStatus === null || dueStatus === "draft") ? { week: due, end: addDays(due, 6) } : null;
       const v = done.results[0] as { visits: number; doctorsSeen: number; fromPlan: number; visitsToday: number };
-      mine = { today: day.results, planStatus: p?.status ?? null, planned: p?.planned ?? 0, ...v, doctors: (area.results[0] as { n: number }).n };
+      mine = { today: day.results, planStatus: await state(cur), send, planned: p.planned, ...v, doctors: (area.results[0] as { n: number }).n };
     }
   }
   // Everyone else in my reach who works the field.
   const team = await db.prepare(
     `SELECT COUNT(*) AS reps, COALESCE(SUM(planned), 0) AS planned, COALESCE(SUM(visits), 0) AS visits, COALESCE(SUM(seen), 0) AS doctorsSeen, COALESCE(SUM(doctors), 0) AS doctors FROM (
-       SELECT (SELECT COUNT(*) FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id WHERE p.company_id = ?1 AND p.employee_id = e.id AND p.month = ?5) AS planned,
+       SELECT (SELECT COUNT(*) FROM plan_items i JOIN visit_plans p ON p.id = i.plan_id WHERE p.company_id = ?1 AND p.employee_id = e.id AND i.date BETWEEN ?2 AND ?3) AS planned,
               (SELECT COUNT(*) FROM visits v WHERE v.company_id = ?1 AND v.employee_id = e.id AND v.status = 'done' AND v.date BETWEEN ?2 AND ?3) AS visits,
               (SELECT COUNT(DISTINCT v.doctor_id) FROM visits v WHERE v.company_id = ?1 AND v.employee_id = e.id AND v.status = 'done' AND v.date BETWEEN ?2 AND ?3) AS seen,
               (SELECT COUNT(*) FROM doctors d WHERE d.company_id = ?1 AND d.status = 'approved' AND d.brick_id IN
                  (SELECT a.brick_id FROM rep_brick_assignments a WHERE a.rep_id = r.id AND a.valid_from <= ?4 AND (a.valid_to IS NULL OR a.valid_to >= ?4))) AS doctors
          FROM employees e JOIN reps r ON r.employee_id = e.id
-        WHERE e.company_id = ?1 AND e.status = 'active' AND e.id <> ?6 AND ${employeeScope(c, "e")})`,
-  ).bind(co, from, to, t, month, me?.id ?? "").first<{ reps: number; planned: number; visits: number; doctorsSeen: number; doctors: number }>();
+        WHERE e.company_id = ?1 AND e.status = 'active' AND e.id <> ?5 AND ${employeeScope(c, "e")})`,
+  ).bind(co, from, to, t, me?.id ?? "").first<{ reps: number; planned: number; visits: number; doctorsSeen: number; doctors: number }>();
   const pend = await db.prepare(`SELECT COUNT(*) AS n FROM doctors d WHERE d.company_id = ? AND d.status = 'pending' AND ${customerScope(c, "d").sql}`).bind(co).first<{ n: number }>();
   const dbl = me
     ? await db.prepare("SELECT COUNT(*) AS n FROM visits WHERE company_id = ? AND double_employee_id = ? AND double_status = 'pending' AND status = 'done'").bind(co, me.id).first<{ n: number }>()

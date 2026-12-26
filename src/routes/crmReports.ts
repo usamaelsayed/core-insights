@@ -172,7 +172,9 @@ crmReports.get("/crm/reports/:kind", async (c) => {
 
     case "plan": {
       const rows = await all<{ id: string; planned: number; onDay: number; otherDay: number; missed: number; upcoming: number; unplanned: number }>(
-        `SELECT e.id, e.full_name AS name, m.full_name AS manager, p.status AS planStatus,
+        `SELECT e.id, e.full_name AS name, m.full_name AS manager,
+                (SELECT COUNT(*) FROM plan_weeks w WHERE w.company_id = ?1 AND w.employee_id = e.id AND w.week BETWEEN date(?5 || '-01', '-6 days') AND date(?5 || '-01', '+1 month', '-1 day')) AS planWeeks,
+                (SELECT COUNT(*) FROM plan_weeks w WHERE w.company_id = ?1 AND w.employee_id = e.id AND w.status = 'approved' AND w.week BETWEEN date(?5 || '-01', '-6 days') AND date(?5 || '-01', '+1 month', '-1 day')) AS approvedWeeks,
                 COUNT(i.id) AS planned,
                 SUM(x.date = COALESCE(i.planned_date, i.date)) AS onDay,
                 SUM(x.date IS NOT NULL AND x.date <> COALESCE(i.planned_date, i.date)) AS otherDay,

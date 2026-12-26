@@ -7,9 +7,11 @@ import { useI18n, type Key } from "../i18n";
 import { useApi } from "../session";
 import { ClassTag } from "./Crm";
 
-type Person = { id: string; name: string; planId: string | null; planStatus: string | null };
+type Person = { id: string; name: string };
+type Week = { id: string; employeeId: string; week: string; status: string };
 type Item = { id: string; employeeId: string; date: string; name: string; potential: string | null; area: string | null; visitedOn: string | null; extra: number };
-type Data = { month: string; today: string; people: Person[]; items: Item[] };
+type Data = { month: string; today: string; people: Person[]; items: Item[]; weeks: Week[] };
+const label = (s: string | undefined): Key => (!s ? "noPlanYet" : s === "pending" ? "waitingApproval" : (s as Key));
 
 const DAY = 86_400_000;
 const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -41,12 +43,13 @@ export function TeamPlans() {
           const first = `${x.month}-01`;
           const last = iso(Date.UTC(y, m, 0));
           const inMonth = x.today >= first && x.today <= last;
-          const shownItems = x.items.filter((i) => !who || i.employeeId === who);
+          const shownItems = x.items.filter((i) => (!who || i.employeeId === who) && i.date >= first && i.date <= last);
+          const statusOf = (emp: string, wk: string) => x.weeks.find((w) => w.employeeId === emp && w.week === wk)?.status;
           const planned = (d: string) => shownItems.filter((i) => i.date === d && !i.extra);
           const day = picked ?? (inMonth ? x.today : shownItems[0]?.date ?? first);
           const start = weekOf(first);
           const cells = Array.from({ length: Math.ceil((ms(last) - ms(start) + DAY) / (7 * DAY)) * 7 }, (_, i) => iso(ms(start) + i * DAY));
-          const weeks = Array.from({ length: cells.length / 7 }, (_, i) => cells.slice(i * 7, i * 7 + 7).filter((d) => d >= first && d <= last));
+          const weeks = Array.from({ length: cells.length / 7 }, (_, i) => cells.slice(i * 7, i * 7 + 7));
           const pick = (d: string) => { setPicked(d); requestAnimationFrame(() => { const top = dayRef.current?.getBoundingClientRect().top ?? 0; if (top < 60 || top > innerHeight * 0.7) dayRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }); };
           const shown = x.people.filter((p) => !who || p.id === who);
           const missed = (i: Item) => !i.extra && !i.visitedOn && i.date < x.today;
@@ -86,9 +89,10 @@ export function TeamPlans() {
                       <div className="tp-cols">
                         {shown.map((p) => {
                           const list = here.filter((i) => i.employeeId === p.id);
+                          const st = statusOf(p.id, weekOf(d));
                           return (
                             <div key={p.id} className="tp-col">
-                              <div className="tp-col-head">{p.name} <span className="muted small">{n(list.length)}</span>{p.planStatus !== "approved" && p.planStatus && list.length > 0 && <> <Badge value={p.planStatus} label={t(p.planStatus === "pending" ? "waitingApproval" : (p.planStatus as Key))} /></>}</div>
+                              <div className="tp-col-head">{p.name} <span className="muted small">{n(list.length)}</span>{st && st !== "approved" && list.some((i) => !i.extra) && <> <Badge value={st} label={t(label(st))} /></>}</div>
                               {!list.length && <p className="muted small">{t("tp_nothing")}</p>}
                               {list.map((i) => (
                                 <div key={i.id} className={`tp-item ${i.visitedOn ? "done" : missed(i) ? "missed" : ""}`}>
@@ -115,7 +119,8 @@ export function TeamPlans() {
                     <tr key={p.id}><td>{p.name}</td>{weeks.map((wk) => {
                       const c = x.items.filter((i) => i.employeeId === p.id && !i.extra && wk.includes(i.date)).length;
                       const gap = !c && wk[wk.length - 1] >= x.today;
-                      return <td key={wk[0]} className={`num ${gap ? "gap" : ""} ${wk.includes(x.today) ? "now" : ""}`}>{gap ? t("tp_noPlan") : n(c)}</td>;
+                      const st = statusOf(p.id, wk[0]);
+                      return <td key={wk[0]} className={`num ${gap ? "gap" : ""} ${wk.includes(x.today) ? "now" : ""}`}>{gap ? t("tp_noPlan") : !c ? "—" : <Link to={`../crm-plan${qs({ week: wk[0], employeeId: p.id })}`}><b>{n(c)}</b><span className={`tp-st s-${st ?? "draft"}`}>{t(st === "approved" ? "planChipApproved" : st === "pending" ? "planChipPending" : "draft")}</span></Link>}</td>;
                     })}</tr>
                   ))}</tbody>
                 </table></div>
@@ -123,22 +128,24 @@ export function TeamPlans() {
 
               <div className="tp-people">
                 {x.people.map((p) => {
-                  const mine = x.items.filter((i) => i.employeeId === p.id);
+                  const mine = x.items.filter((i) => i.employeeId === p.id && i.date >= first && i.date <= last);
+                  const wk = inMonth ? weekOf(x.today) : start;
+                  const st = statusOf(p.id, wk);
+                  const waits = x.weeks.some((w) => w.employeeId === p.id && w.status === "pending");
                   const plan = mine.filter((i) => !i.extra);
                   const late = plan.filter(missed).length;
                   return (
                     <Card key={p.id} title={p.name}>
-                      <p><Badge value={p.planStatus ?? "cancelled"} label={t(!p.planStatus ? "noPlanYet" : p.planStatus === "pending" ? "waitingApproval" : (p.planStatus as Key))} /></p>
+                      {inMonth && <p>{t("tp_thisWeek")}: <Badge value={st ?? "cancelled"} label={t(label(st))} /></p>}
                       <dl className="tp-nums">
                         <dt>{t("plannedVisits")}</dt><dd>{n(plan.length)}</dd>
                         <dt>{t("tp_done")}</dt><dd>{n(plan.filter((i) => i.visitedOn).length)}</dd>
                         <dt>{t("tp_missed")}</dt><dd className={late ? "bad-text" : ""}>{n(late)}</dd>
                         <dt>{t("tp_extra")}</dt><dd>{n(mine.length - plan.length)}</dd>
                       </dl>
-                      {p.planStatus === "draft" && plan.length > 0 && <p className="muted small">{t("tp_notSent")}</p>}
                       <div className="row-actions">
-                        {p.planId && <Link className="button small" to={`../crm-plan${qs({ month: x.month, employeeId: p.id })}`}>{t("tp_openPlan")}</Link>}
-                        {p.planStatus === "pending" && <Link className="button small primary" to="../approvals">{t("decideInApprovals")}</Link>}
+                        <Link className="button small" to={`../crm-plan${qs({ week: wk, employeeId: p.id })}`}>{t("tp_openPlan")}</Link>
+                        {waits && <Link className="button small primary" to="../approvals">{t("decideInApprovals")}</Link>}
                       </div>
                     </Card>
                   );
