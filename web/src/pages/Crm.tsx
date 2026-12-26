@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, qs } from "../api";
 import { EntityForm, useFieldError, type Field } from "../components/form";
 import { Async, Badge, Card, Kpi, PageHead, Table, type Col } from "../components/ui";
@@ -471,6 +471,8 @@ export function CrmPlan() {
   const [sp, setSp] = useSearchParams();
   const month = sp.get("month") ?? thisMonth();
   const employeeId = sp.get("employeeId");
+  // Whoever leads the team lands on the team's plans; their own plan opens from there (?mine=1).
+  const leads = useCompany()?.role !== "rep" && !planId && !employeeId && !sp.get("mine") && !sp.get("month");
   const base = `/c/${companyId}/crm`;
   const res = useApi<PlanView>(planId ? `${base}/plans/${planId}` : `${base}/plan${qs({ month, employeeId })}`);
   const [busy, setBusy] = useState(false);
@@ -496,6 +498,7 @@ export function CrmPlan() {
   return (
     <Async q={res}>
       {(p) => {
+        if (leads && !p.items?.length) return <Navigate to={`/c/${companyId}/team-plans`} replace />;
         if (!p.employee) return <p className="state">{t("noEmployeeLink")}</p>;
         const status = p.plan?.status ?? "none";
         const editable = p.isMine && (status === "draft" || status === "none");
@@ -507,7 +510,7 @@ export function CrmPlan() {
         return (
           <>
             <PageHead title={`${t("visitPlan")} ${p.month}${p.isMine ? "" : ` · ${p.employee.name}`}`}>
-              {!planId && <label>{t("month")} <input type="month" value={month} onChange={(e) => setSp(employeeId ? { month: e.target.value, employeeId } : { month: e.target.value })} /></label>}
+              {!planId && <label>{t("month")} <input type="month" value={month} onChange={(e) => setSp(employeeId ? { month: e.target.value, employeeId } : { month: e.target.value, ...(sp.get("mine") ? { mine: "1" } : {}) })} /></label>}
               <Badge value={status === "none" ? "cancelled" : status} label={t(status === "none" ? "noPlanYet" : status === "pending" ? "waitingApproval" : (status as Key))} />
               {editable && <button disabled={busy} onClick={() => act(() => api(`${base}/plan/generate`, { body: { month: p.month } }), p.items.length ? t("regenerateConfirm") : undefined)}>{p.items.length ? t("regeneratePlan") : t("generatePlan")}</button>}
               {editable && p.plan && p.items.length > 0 && <button className="primary" disabled={busy} onClick={() => act(() => api(`${base}/plan/${p.plan!.id}/submit`, { body: {} }), t("submitPlanConfirm"))}>{t("submitPlan")}</button>}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { qs } from "../api";
 import { Async, Badge, Card, PageHead } from "../components/ui";
@@ -17,20 +17,22 @@ const ms = (d: string) => Date.parse(`${d}T00:00:00Z`);
 /** The Saturday that starts this date's week. */
 const weekOf = (d: string) => iso(ms(d) - ((new Date(ms(d)).getUTCDay() + 1) % 7) * DAY);
 
-/** What each person on my team planned, day by day, against what was done. */
+/** My team's month: how much is planned each day and week, and who planned what on the chosen day. */
 export function TeamPlans() {
   const { t, lang } = useI18n();
   const { companyId } = useParams();
   const [month, setMonth] = useState(() => iso(Date.now()).slice(0, 7));
   const [who, setWho] = useState("");
-  const [week, setWeek] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const dayRef = useRef<HTMLDivElement>(null);
   const res = useApi<Data>(/^\d{4}-\d{2}$/.test(month) ? `/c/${companyId}/crm/team-plans${qs({ month })}` : null);
   const dayName = (d: string) => new Date(ms(d)).toLocaleDateString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
 
   return (
     <>
       <PageHead title={t("teamPlans")}>
-        <label>{t("month")} <input type="month" value={month} onChange={(e) => { setMonth(e.target.value); setWeek(null); }} /></label>
+        <label>{t("month")} <input type="month" value={month} onChange={(e) => { setMonth(e.target.value); setPicked(null); }} /></label>
+        <Link className="button" to={`../crm-plan${qs({ mine: "1" })}`}>{t("tp_mine")}</Link>
       </PageHead>
       <Async q={res}>
         {(x) => {
@@ -38,12 +40,87 @@ export function TeamPlans() {
           const [y, m] = x.month.split("-").map(Number);
           const first = `${x.month}-01`;
           const last = iso(Date.UTC(y, m, 0));
-          const start = week ?? weekOf(x.today >= first && x.today <= last ? x.today : first);
-          const days = Array.from({ length: 7 }, (_, i) => iso(ms(start) + i * DAY)).filter((d) => d >= first && d <= last);
+          const inMonth = x.today >= first && x.today <= last;
+          const shownItems = x.items.filter((i) => !who || i.employeeId === who);
+          const planned = (d: string) => shownItems.filter((i) => i.date === d && !i.extra);
+          const day = picked ?? (inMonth ? x.today : shownItems[0]?.date ?? first);
+          const start = weekOf(first);
+          const cells = Array.from({ length: Math.ceil((ms(last) - ms(start) + DAY) / (7 * DAY)) * 7 }, (_, i) => iso(ms(start) + i * DAY));
+          const weeks = Array.from({ length: cells.length / 7 }, (_, i) => cells.slice(i * 7, i * 7 + 7).filter((d) => d >= first && d <= last));
+          const pick = (d: string) => { setPicked(d); requestAnimationFrame(() => { const top = dayRef.current?.getBoundingClientRect().top ?? 0; if (top < 60 || top > innerHeight * 0.7) dayRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }); };
           const shown = x.people.filter((p) => !who || p.id === who);
           const missed = (i: Item) => !i.extra && !i.visitedOn && i.date < x.today;
           return (
             <>
+              <div className="tp-bar">
+                <strong>{t("tp_byDay")}</strong>
+                <select value={who} onChange={(e) => setWho(e.target.value)} aria-label={t("rep")}>
+                  <option value="">{t("tp_everyone")}</option>
+                  {x.people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+                <span className="muted small">{t("tp_pickDay")}</span>
+              </div>
+              <div className="tp-cal">
+                {cells.slice(0, 7).map((d) => <div key={d} className="tp-cal-head">{new Date(ms(d)).toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", { weekday: "short", timeZone: "UTC" })}</div>)}
+                {cells.map((d) => {
+                  if (d < first || d > last) return <span key={d} />;
+                  const list = planned(d), done = list.filter((i) => i.visitedOn).length;
+                  return (
+                    <button key={d} type="button" aria-pressed={d === day} aria-label={`${dayName(d)}: ${list.length} ${t("plannedVisits")}`}
+                      className={`tp-cell ${list.length ? "" : "none"} ${d === day ? "on" : ""} ${d === x.today ? "now" : ""}`} onClick={() => pick(d)}>
+                      <span className="tp-cell-day">{Number(d.slice(8))}</span>
+                      <b>{list.length ? n(list.length) : "—"}</b>
+                      <span className="tp-cell-done">{done ? `✓ ${n(done)}` : ""}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div ref={dayRef} className="tp-dayref" />
+              {[day].map((d) => {
+                const here = x.items.filter((i) => i.date === d && (!who || i.employeeId === who));
+                return (
+                  <section key={d} className={`tp-day ${d === x.today ? "now" : ""}`}>
+                    <h3>{dayName(d)}{d === x.today ? ` · ${t("tp_today")}` : ""} <span className="muted small">{here.length ? n(here.length) : t("tp_nothing")}</span></h3>
+                    {here.length > 0 && (
+                      <div className="tp-cols">
+                        {shown.map((p) => {
+                          const list = here.filter((i) => i.employeeId === p.id);
+                          return (
+                            <div key={p.id} className="tp-col">
+                              <div className="tp-col-head">{p.name} <span className="muted small">{n(list.length)}</span>{p.planStatus !== "approved" && p.planStatus && list.length > 0 && <> <Badge value={p.planStatus} label={t(p.planStatus === "pending" ? "waitingApproval" : (p.planStatus as Key))} /></>}</div>
+                              {!list.length && <p className="muted small">{t("tp_nothing")}</p>}
+                              {list.map((i) => (
+                                <div key={i.id} className={`tp-item ${i.visitedOn ? "done" : missed(i) ? "missed" : ""}`}>
+                                  <span>{i.name} <ClassTag p={i.potential} />{i.area && <span className="muted small"> {i.area}</span>}</span>
+                                  <span className="small nowrap">
+                                    {i.extra ? t("tp_extra") : i.visitedOn ? (i.visitedOn === i.date ? `✓ ${t("tp_done")}` : `✓ ${fmtDate(i.visitedOn)}`) : missed(i) ? t("tp_missed") : ""}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
+
+              <Card title={t("tp_byWeek")}>
+                <p className="muted small">{t("tp_byWeekHint")}</p>
+                <div className="table-wrap"><table className="tp-weeks">
+                  <thead><tr><th>{t("rep")}</th>{weeks.map((wk) => <th key={wk[0]} className="num"><span dir="ltr">{Number(wk[0].slice(8))}–{Number(wk[wk.length - 1].slice(8))}</span></th>)}</tr></thead>
+                  <tbody>{shown.map((p) => (
+                    <tr key={p.id}><td>{p.name}</td>{weeks.map((wk) => {
+                      const c = x.items.filter((i) => i.employeeId === p.id && !i.extra && wk.includes(i.date)).length;
+                      const gap = !c && wk[wk.length - 1] >= x.today;
+                      return <td key={wk[0]} className={`num ${gap ? "gap" : ""} ${wk.includes(x.today) ? "now" : ""}`}>{gap ? t("tp_noPlan") : n(c)}</td>;
+                    })}</tr>
+                  ))}</tbody>
+                </table></div>
+              </Card>
+
               <div className="tp-people">
                 {x.people.map((p) => {
                   const mine = x.items.filter((i) => i.employeeId === p.id);
@@ -67,46 +144,6 @@ export function TeamPlans() {
                   );
                 })}
               </div>
-
-              <div className="tp-bar">
-                <button disabled={start <= first} onClick={() => setWeek(iso(ms(start) - 7 * DAY))}>{t("tp_prevWeek")}</button>
-                <strong>{fmtDate(days[0])} – {fmtDate(days[days.length - 1])}</strong>
-                <button disabled={days[days.length - 1] >= last} onClick={() => setWeek(iso(ms(start) + 7 * DAY))}>{t("tp_nextWeek")}</button>
-                <select value={who} onChange={(e) => setWho(e.target.value)} aria-label={t("rep")}>
-                  <option value="">{t("tp_everyone")}</option>
-                  {x.people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
-              </div>
-
-              {days.map((d) => {
-                const here = x.items.filter((i) => i.date === d && (!who || i.employeeId === who));
-                return (
-                  <section key={d} className={`tp-day ${d === x.today ? "now" : ""}`}>
-                    <h3>{dayName(d)}{d === x.today ? ` · ${t("tp_today")}` : ""} <span className="muted small">{here.length ? n(here.length) : t("tp_nothing")}</span></h3>
-                    {here.length > 0 && (
-                      <div className="tp-cols">
-                        {shown.map((p) => {
-                          const list = here.filter((i) => i.employeeId === p.id);
-                          return (
-                            <div key={p.id} className="tp-col">
-                              <div className="tp-col-head">{p.name} <span className="muted small">{n(list.length)}</span></div>
-                              {!list.length && <p className="muted small">{t("tp_nothing")}</p>}
-                              {list.map((i) => (
-                                <div key={i.id} className={`tp-item ${i.visitedOn ? "done" : missed(i) ? "missed" : ""}`}>
-                                  <span>{i.name} <ClassTag p={i.potential} />{i.area && <span className="muted small"> {i.area}</span>}</span>
-                                  <span className="small nowrap">
-                                    {i.extra ? t("tp_extra") : i.visitedOn ? (i.visitedOn === i.date ? `✓ ${t("tp_done")}` : `✓ ${fmtDate(i.visitedOn)}`) : missed(i) ? t("tp_missed") : ""}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </section>
-                );
-              })}
             </>
           );
         }}
