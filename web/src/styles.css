@@ -914,6 +914,14 @@ td.pick-col input:disabled { cursor: not-allowed; opacity: .35; }
 .pie-legend li.clickable { cursor: pointer; min-height: 32px; }
 .home .ov { margin-block: 16px; }
 @media (max-width: 640px) { .ov .chart .axis { font-size: 20px; } }
+.rp-hint { margin: 0 0 12px; }
+.folds { display: grid; gap: 8px; }
+.folds h3 { margin: 4px 0 2px; }
+.fold { background: var(--card); border: 1px solid var(--line); border-radius: 12px; min-width: 0; }
+.fold-head { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 48px; padding: 8px 14px; border: 0; background: none; font-weight: 600; text-align: start; white-space: normal; }
+.fold-head i { flex: none; width: 8px; height: 8px; margin-bottom: 4px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.fold.on .fold-head i { transform: rotate(225deg); margin-bottom: -4px; }
+.fold-body { padding: 4px 14px 14px; }
 
 /* before and after the call */
 .pre-call { background: var(--brand-soft, #eef6f5); border-inline-start: 4px solid var(--brand); border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }

@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { PieChart } from "../components/charts";
-import { Async, Card, Kpi, Table } from "../components/ui";
+import { Async, Card, Kpi, Table, usePhone } from "../components/ui";
 import { date as fmtDate, n } from "../format";
 import { useI18n } from "../i18n";
 import { useApi } from "../session";
@@ -132,9 +132,26 @@ function CoverBars({ rows, onPick }: { rows: Group[]; onPick?: (id: string) => v
   );
 }
 
+/** Charts opened on a phone stay open when the month or the rep changes. */
+const opened = new Set<string>();
+/** A chart card; on a phone only its title shows until it is tapped. */
+function Fold({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  const phone = usePhone();
+  const [on, setOn] = useState(opened.has(id));
+  if (!phone) return <Card title={title}>{children}</Card>;
+  const flip = () => { if (on) opened.delete(id); else opened.add(id); setOn(!on); };
+  return (
+    <section className={`fold ${on ? "on" : ""}`}>
+      <button type="button" className="fold-head" aria-expanded={on} onClick={flip}><span>{title}</span><i aria-hidden /></button>
+      {on && <div className="fold-body">{children}</div>}
+    </section>
+  );
+}
+
 export function VisitOverview({ d, onRep }: { d: Overview; onRep?: (id: string) => void }) {
   const { t } = useI18n();
   const times = useTimes();
+  const phone = usePhone();
   const [pick, setPick] = useState<number | null>(0);
   const [all, setAll] = useState(false);
   const x = d.totals;
@@ -146,6 +163,87 @@ export function VisitOverview({ d, onRep }: { d: Overview; onRep?: (id: string) 
   const perDay = d.pace.left ? Math.ceil(left / d.pace.left / workers) : null;
   const soFar = d.pace.elapsed ? x.counted / d.pace.elapsed / workers : 0;
   const show = (k: number | null) => { setPick(k); setAll(false); };
+  const main = (
+      <>
+        <Card title={t("ov_seen")}>
+          <SeenPie d={d} onPick={(k) => { show(k); document.getElementById("ov-list")?.scrollIntoView({ behavior: "smooth" }); }} />
+          <p className="muted small">{t("ov_tap")}</p>
+        </Card>
+        <Card title={t("ov_visits")}><VisitsPie d={d} /></Card>
+      </>
+  );
+  const more = (
+      <>
+        <Fold id="ov_needed" title={t("ov_needed")}>
+          <PieChart ordered count unit={t("ov_doctor")} label={t("ov_needed")} rows={need.map((k) => ({
+            label: t("ov_perMonth").replace("{n}", String(k)), value: d.docs.filter((r) => r.required === k).length,
+            color: k === 0 ? REST : ["#6fb8b0", "#2f918a", "#1b6f6b", "#0b4b49"][Math.min(k, 4) - 1],
+          }))} />
+          <p className="muted small">{t("ov_neededHint")}</p>
+        </Fold>
+        <Fold id="ov_plan" title={t("ov_plan")}>
+          <PieChart ordered count unit={t("ov_visit")} label={t("ov_plan")}
+            rows={[{ label: t("ov_inPlan"), value: x.inPlan, color: STEPS[2] }, { label: t("ov_outPlan"), value: x.outPlan, color: NONE }]} />
+          {x.pharmacies > 0 && <p className="muted small">{t("rp_pharmacyVisits")}: {n(x.pharmacies)}</p>}
+        </Fold>
+        <Fold id="ov_calls" title={t("ov_calls")}>
+          <PieChart ordered count unit={t("ov_visit")} label={t("ov_calls")} rows={[
+            ...OUTCOMES.map((o) => ({ label: t(o.label), value: d.calls.outcomes[o.key] ?? 0, color: o.color })),
+            { label: t("pc_noOutcome"), value: d.calls.visits - Object.values(d.calls.outcomes).reduce((a, k) => a + k, 0), color: REST },
+          ]} />
+          <p className="muted small">{t("ov_noted").replace("{a}", n(d.calls.noted)).replace("{b}", n(d.calls.visits))}</p>
+        </Fold>
+      </>
+  );
+  const wide = (
+      <>
+        <Fold id="ov_pace" title={t("ov_pace")}>
+          <PaceChart d={d} />
+          {perDay != null && left > 0 && <p>{t("ov_paceText").replace("{left}", n(left)).replace("{days}", n(d.pace.left)).replace("{per}", n(perDay))}</p>}
+        </Fold>
+        {d.byRep.length > 1 && <Fold id="ov_byRep" title={t("ov_byRep")}><CoverBars rows={d.byRep} onPick={onRep} /></Fold>}
+        {d.byArea.length > Math.max(1, d.byRep.length) && <Fold id="ov_byArea" title={t("ov_byArea")}><CoverBars rows={d.byArea.slice(0, 8)} /></Fold>}
+        <Fold id="ov_bySpecialty" title={t("ov_bySpecialty")}><CoverBars rows={d.bySpecialty.slice(0, 8)} /></Fold>
+        {d.products.length > 0 && (
+          <Fold id="ov_products" title={t("ov_products")}>
+            <ul className="rankbars">
+              {d.products.slice(0, 8).map((p) => (
+                <li key={p.label}>
+                  <div className="rb-line"><span className="rb-label">{p.label}</span><span className="num">{n(p.value)}</span></div>
+                  <div className="rb-track"><div className="rb-fill" style={{ width: `${(100 * p.value) / d.products[0].value}%` }} /></div>
+                  <div className="rb-sub">{n(p.doctors)} {t("ov_doctor")}</div>
+                </li>
+              ))}
+            </ul>
+          </Fold>
+        )}
+      </>
+  );
+  const list = (
+      <div id="ov-list" className="ov-list">
+        <Card title={t("ov_list")}>
+          <div className="periods">
+            <button className={`chip ${pick == null ? "on" : ""}`} onClick={() => show(null)}>{t("all")} ({n(x.doctors)})</button>
+            {[0, 1, 2, 3].map((k) => {
+              const c = d.docs.filter((r) => bucket(r.visits) === k).length;
+              return c > 0 && <button key={k} className={`chip ${pick === k ? "on" : ""}`} onClick={() => show(k)}>{times(k)} ({n(c)})</button>;
+            })}
+          </div>
+          <p className="muted small">{t("ov_listHint")}</p>
+          <Table<OverDoc> key={String(pick)} rows={all || phone ? rows : rows.slice(0, 15)} briefFirst={6}
+            brief={(r) => ({ title: r.name, side: <ClassTag p={r.potential} l={r.loyalty} />, sub: [r.specialty, r.area].filter(Boolean).join(" · "), badge: <span className={`num small ${r.visits < r.required ? "warn-text" : "muted"}`}>{r.visits} / {r.required}</span> })}
+            cols={[
+            { key: "name", label: t("doctor"), className: "strong" },
+            { key: "cls", label: t("rp_class"), value: (r) => r.potential + r.loyalty, render: (r) => <ClassTag p={r.potential} l={r.loyalty} /> },
+            { key: "specialty", label: t("specialty") },
+            { key: "area", label: t("brick"), render: (r) => r.area ?? "—" },
+            { key: "visits", label: t("ov_madeOf"), num: true, render: (r) => `${r.visits} / ${r.required}` },
+            { key: "lastVisit", label: t("lastVisit"), render: (r) => (r.lastVisit ? fmtDate(r.lastVisit) : <span className="warn-text">{t("rp_never")}</span>) },
+          ]} />
+          {!phone && rows.length > 15 && <button onClick={() => setAll(!all)}>{all ? t("ov_less") : `${t("ov_more")} (${n(rows.length)})`}</button>}
+        </Card>
+      </div>
+  );
   return (
     <div className="ov">
       {d.sameClass && (
@@ -160,77 +258,19 @@ export function VisitOverview({ d, onRep }: { d: Overview; onRep?: (id: string) 
         )}
       </div>
 
-      <div className="grid-2">
-        <Card title={t("ov_seen")}>
-          <SeenPie d={d} onPick={(k) => { show(k); document.getElementById("ov-list")?.scrollIntoView({ behavior: "smooth" }); }} />
-          <p className="muted small">{t("ov_tap")}</p>
-        </Card>
-        <Card title={t("ov_visits")}><VisitsPie d={d} /></Card>
-        <Card title={t("ov_needed")}>
-          <PieChart ordered count unit={t("ov_doctor")} label={t("ov_needed")} rows={need.map((k) => ({
-            label: t("ov_perMonth").replace("{n}", String(k)), value: d.docs.filter((r) => r.required === k).length,
-            color: k === 0 ? REST : ["#6fb8b0", "#2f918a", "#1b6f6b", "#0b4b49"][Math.min(k, 4) - 1],
-          }))} />
-          <p className="muted small">{t("ov_neededHint")}</p>
-        </Card>
-        <Card title={t("ov_plan")}>
-          <PieChart ordered count unit={t("ov_visit")} label={t("ov_plan")}
-            rows={[{ label: t("ov_inPlan"), value: x.inPlan, color: STEPS[2] }, { label: t("ov_outPlan"), value: x.outPlan, color: NONE }]} />
-          {x.pharmacies > 0 && <p className="muted small">{t("rp_pharmacyVisits")}: {n(x.pharmacies)}</p>}
-        </Card>
-        <Card title={t("ov_calls")}>
-          <PieChart ordered count unit={t("ov_visit")} label={t("ov_calls")} rows={[
-            ...OUTCOMES.map((o) => ({ label: t(o.label), value: d.calls.outcomes[o.key] ?? 0, color: o.color })),
-            { label: t("pc_noOutcome"), value: d.calls.visits - Object.values(d.calls.outcomes).reduce((a, k) => a + k, 0), color: REST },
-          ]} />
-          <p className="muted small">{t("ov_noted").replace("{a}", n(d.calls.noted)).replace("{b}", n(d.calls.visits))}</p>
-        </Card>
-      </div>
-
-      <div className="grid-2">
-        <Card title={t("ov_pace")}>
-          <PaceChart d={d} />
-          {perDay != null && left > 0 && <p>{t("ov_paceText").replace("{left}", n(left)).replace("{days}", n(d.pace.left)).replace("{per}", n(perDay))}</p>}
-        </Card>
-        {d.byRep.length > 1 && <Card title={t("ov_byRep")}><CoverBars rows={d.byRep} onPick={onRep} /></Card>}
-        {d.byArea.length > Math.max(1, d.byRep.length) && <Card title={t("ov_byArea")}><CoverBars rows={d.byArea.slice(0, 8)} /></Card>}
-        <Card title={t("ov_bySpecialty")}><CoverBars rows={d.bySpecialty.slice(0, 8)} /></Card>
-        {d.products.length > 0 && (
-          <Card title={t("ov_products")}>
-            <ul className="rankbars">
-              {d.products.slice(0, 8).map((p) => (
-                <li key={p.label}>
-                  <div className="rb-line"><span className="rb-label">{p.label}</span><span className="num">{n(p.value)}</span></div>
-                  <div className="rb-track"><div className="rb-fill" style={{ width: `${(100 * p.value) / d.products[0].value}%` }} /></div>
-                  <div className="rb-sub">{n(p.doctors)} {t("ov_doctor")}</div>
-                </li>
-              ))}
-            </ul>
-          </Card>
-        )}
-      </div>
-
-      <div id="ov-list" className="ov-list">
-        <Card title={t("ov_list")}>
-          <div className="periods">
-            <button className={`chip ${pick == null ? "on" : ""}`} onClick={() => show(null)}>{t("all")} ({n(x.doctors)})</button>
-            {[0, 1, 2, 3].map((k) => {
-              const c = d.docs.filter((r) => bucket(r.visits) === k).length;
-              return c > 0 && <button key={k} className={`chip ${pick === k ? "on" : ""}`} onClick={() => show(k)}>{times(k)} ({n(c)})</button>;
-            })}
-          </div>
-          <p className="muted small">{t("ov_listHint")}</p>
-          <Table<OverDoc> key={String(pick)} rows={all ? rows : rows.slice(0, 15)} cols={[
-            { key: "name", label: t("doctor"), className: "strong" },
-            { key: "cls", label: t("rp_class"), value: (r) => r.potential + r.loyalty, render: (r) => <ClassTag p={r.potential} l={r.loyalty} /> },
-            { key: "specialty", label: t("specialty") },
-            { key: "area", label: t("brick"), render: (r) => r.area ?? "—" },
-            { key: "visits", label: t("ov_madeOf"), num: true, render: (r) => `${r.visits} / ${r.required}` },
-            { key: "lastVisit", label: t("lastVisit"), render: (r) => (r.lastVisit ? fmtDate(r.lastVisit) : <span className="warn-text">{t("rp_never")}</span>) },
-          ]} />
-          {rows.length > 15 && <button onClick={() => setAll(!all)}>{all ? t("ov_less") : `${t("ov_more")} (${n(rows.length)})`}</button>}
-        </Card>
-      </div>
+      {phone ? (
+        <>
+          <div className="grid-2">{main}</div>
+          {list}
+          <div className="folds"><h3>{t("ov_moreCharts")}</h3>{wide}{more}</div>
+        </>
+      ) : (
+        <>
+          <div className="grid-2">{main}{more}</div>
+          <div className="grid-2">{wide}</div>
+          {list}
+        </>
+      )}
     </div>
   );
 }

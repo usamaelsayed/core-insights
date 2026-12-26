@@ -92,7 +92,7 @@ export type Brief = { title: ReactNode; side?: ReactNode; sub?: ReactNode; badge
 
 const PHONE = "(max-width: 760px)";
 export const isPhone = () => window.matchMedia(PHONE).matches;
-function usePhone() {
+export function usePhone() {
   const [on, setOn] = useState(isPhone);
   useEffect(() => {
     const m = window.matchMedia(PHONE);
@@ -104,17 +104,17 @@ function usePhone() {
 }
 
 const PAGE = 40;
-function BriefList<T>({ rows, cols, brief, onRow }: { rows: T[]; cols: Col<T>[]; brief: (r: T) => Brief; onRow?: (r: T) => void }) {
+function BriefList<T>({ rows, cols, brief, onRow, first = PAGE, headline }: { rows: T[]; cols: Col<T>[]; brief: (r: T) => Brief; onRow?: (r: T) => void; first?: number; headline?: string }) {
   const { t } = useI18n();
-  const [shown, setShown] = useState(PAGE);
+  const [shown, setShown] = useState(first);
   const [open, setOpen] = useState<string | null>(null);
   const all = cols.filter((c) => c.total);
-  const totals = all.length > 2 ? all.slice(0, 1) : all; // more than two are already on the cards above the list
+  const totals = headline ? cols.filter((c) => c.key === headline && c.total) : all.length > 2 ? all.slice(0, 1) : all; // more than two are already on the cards above the list
   return (
     <div className="brief-list">
       <div className="brief-total">
         <span>{t("total")} ({rows.length})</span>
-        {totals.map((c) => <span key={c.key}>{totals.length > 1 && <small>{c.label} </small>}<b className="num">{c.total!(rows)}</b></span>)}
+        {totals.map((c) => <span key={c.key}>{(headline || totals.length > 1) && c.label !== t("total") && <small>{c.label} </small>}<b className="num">{c.total!(rows)}</b></span>)}
       </div>
       {rows.slice(0, shown).map((r, i) => {
         const b = brief(r);
@@ -143,10 +143,12 @@ function BriefList<T>({ rows, cols, brief, onRow }: { rows: T[]; cols: Col<T>[];
 }
 
 /** A sortable table with an optional totals row. */
-export function Table<T>({ rows, cols, onRow, empty, initialSort, brief }: {
+export function Table<T>({ rows, cols, onRow, empty, initialSort, brief, briefFirst, briefTotal }: {
   rows: T[]; cols: Col<T>[]; onRow?: (r: T) => void; empty?: string; initialSort?: { key: string; dir: 1 | -1 };
   /** Give this for long lists: a phone then shows two lines per row instead of a tall card. */
   brief?: (r: T) => Brief;
+  /** Rows a phone shows before "show more", and the one column whose total heads the list. */
+  briefFirst?: number; briefTotal?: string;
 }) {
   const phone = usePhone();
   const { t } = useI18n();
@@ -181,7 +183,7 @@ export function Table<T>({ rows, cols, onRow, empty, initialSort, brief }: {
     return () => ro.disconnect();
   }, [sorted, cols.length]);
   if (!rows.length) return <div className="state">{empty ?? t("noData")}</div>;
-  if (brief && phone) return <BriefList rows={sorted} cols={cols} brief={brief} onRow={onRow} />;
+  if (brief && phone) return <BriefList rows={sorted} cols={cols} brief={brief} onRow={onRow} first={briefFirst} headline={briefTotal} />;
   const hasTotals = cols.some((c) => c.total);
   return (
     <div className={`table-wrap ${stacked ? "stacked" : ""}`} ref={wrapRef}>

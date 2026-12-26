@@ -770,6 +770,7 @@ const dict = {
   ov_more: ["عرض الكل", "Show all"],
   ov_less: ["عرض أقل", "Show fewer"],
   ov_next: ["ابدأ بدول", "See these first"],
+  ov_moreCharts: ["باقي الرسومات", "More charts"],
   ov_allCharts: ["كل الجرافات", "All charts"],
   ov_noDoctors: ["مفيش دكاترة في المنطقة دي", "No doctors in this area"],
   ov_sameClass: ["{p}% من الدكاترة متصنفين", "{p}% of doctors are classed"],

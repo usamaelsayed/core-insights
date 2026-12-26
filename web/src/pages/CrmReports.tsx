@@ -54,7 +54,7 @@ export function CrmReports() {
           </label>
         )}
       </PageHead>
-      <div className="tabs scroll">
+      <div className="tabs">
         {GROUPS.map((g) => <button key={g.key} className={group === g ? "active" : ""} onClick={() => set("r", g.kinds[0])}>{t(g.key)}</button>)}
       </div>
       {group.kinds.length > 1 && (
@@ -62,7 +62,7 @@ export function CrmReports() {
           {group.kinds.map((k) => <button key={k} className={`chip ${kind === k ? "on" : ""}`} onClick={() => set("r", k)}>{t(`rp_${k}` as Key)}</button>)}
         </div>
       )}
-      <p className="muted small">{t(`rp_${kind}_hint` as Key)}</p>
+      <p className="muted small rp-hint">{t(`rp_${kind}_hint` as Key)}</p>
       <Async q={q}>
         {(d) => d.kind !== kind ? <p className="state">…</p>
           : kind === "overview" ? <VisitOverview key={`${d.month}${employeeId}`} d={d as unknown as Overview} onRep={(id) => { set("employeeId", id); window.scrollTo({ top: 0 }); }} />
@@ -88,7 +88,9 @@ function Report({ kind, d }: { kind: Kind; d: Head & Record<string, any> }) {
           <Kpi label={t("rp_workDays")} value={n(rows.length)} />
           <Kpi label={t("rp_perDay")} value={rows.length ? (sum(rows, (r) => r.total) / rows.length).toFixed(1) : "—"} />
         </div>
-        <Table<R> rows={rows} cols={[
+        <Table<R> rows={rows} briefTotal="total"
+          brief={(r) => ({ title: fmtDate(r.date), side: n(r.total), sub: `${t("rp_doctorVisits")}: ${n(r.doctors)} · ${t("rp_pharmacyVisits")}: ${n(r.pharmacies)}`, badge: r.unplanned ? <span className="muted small">{t("unplanned")}: {n(r.unplanned)}</span> : undefined })}
+          cols={[
           { key: "date", label: t("date"), className: "strong", render: (r) => fmtDate(r.date), total: () => t("total") },
           { key: "doctors", label: t("rp_doctorVisits"), num: true, total: (x) => n(sum(x, (r) => r.doctors)) },
           { key: "pharmacies", label: t("rp_pharmacyVisits"), num: true, total: (x) => n(sum(x, (r) => r.pharmacies)) },
@@ -122,7 +124,9 @@ function Frequency({ rows }: { rows: FR[] }) {
           ))}
           <Kpi label={t("rp_callRate")} value={pct(sum(rows, (r) => Math.min(r.visits, r.required)), sum(rows, (r) => r.required))} />
         </div>
-        <Table<R> rows={shown} initialSort={{ key: "gap", dir: 1 }} cols={[
+        <Table<R> key={only} rows={shown} initialSort={{ key: "gap", dir: 1 }}
+          brief={(r) => ({ title: r.name, side: `${n(r.visits)} / ${n(r.required)}`, sub: `${r.specialty} · ${r.brick}`, badge: <ClassTag p={r.potential} l={r.loyalty} /> })}
+          cols={[
           { key: "name", label: t("doctor"), className: "strong" },
           { key: "specialty", label: t("specialty") },
           { key: "cls", label: t("rp_class"), value: (r) => r.potential + r.loyalty, render: (r) => <ClassTag p={r.potential} l={r.loyalty} /> },
@@ -146,7 +150,9 @@ function Rest({ kind, d }: { kind: Kind; d: Head & Record<string, any> }) {
     type R = { id: string; name: string; manager: string | null; planWeeks: number; approvedWeeks: number; planned: number; onDay: number; otherDay: number; missed: number; upcoming: number; unplanned: number; achieved: number | null };
     const rows = d.rows as R[];
     return (
-      <Table<R> rows={rows} cols={[
+      <Table<R> rows={rows} briefTotal="achieved"
+        brief={(r) => ({ title: r.name, side: r.achieved == null ? "—" : `${r.achieved}%`, sub: r.planned ? `${t("rp_planned")}: ${n(r.planned)} · ${t("ov_made")}: ${n(r.onDay + r.otherDay)}` : t("noPlanYet"), badge: r.missed ? <span className="bad-text small">{t("rp_missed")}: {n(r.missed)}</span> : undefined })}
+        cols={[
         { key: "name", label: t("rep"), className: "strong", total: () => t("total") },
         { key: "planWeeks", label: t("planWeeksApproved"), value: (r) => r.approvedWeeks, render: (r) => (r.planWeeks ? `${n(r.approvedWeeks)} / ${n(r.planWeeks)}` : <span className="muted">{t("noPlanYet")}</span>) },
         { key: "planned", label: t("rp_planned"), num: true, total: (x) => n(sum(x, (r) => r.planned)) },
@@ -171,7 +177,9 @@ function Rest({ kind, d }: { kind: Kind; d: Head & Record<string, any> }) {
           <Kpi label={t("rp_neverVisited")} value={n(rows.filter((r) => !r.lastVisit).length)} tone="bad" />
           <Kpi label={t("rp_classA")} value={n(rows.filter((r) => r.potential === "A").length)} />
         </div>
-        <Table<R> rows={rows} cols={[
+        <Table<R> rows={rows}
+          brief={(r) => ({ title: r.name, side: <ClassTag p={r.potential} l={r.loyalty} />, sub: `${r.specialty} · ${r.brick}`, badge: r.daysSince == null ? <span className="bad-text small">{t("rp_neverVisited")}</span> : <span className="muted small">{n(r.daysSince)} {t("days")}</span> })}
+          cols={[
           { key: "name", label: t("doctor"), className: "strong" },
           { key: "specialty", label: t("specialty") },
           { key: "cls", label: t("rp_class"), value: (r) => r.potential + r.loyalty, render: (r) => <ClassTag p={r.potential} l={r.loyalty} /> },
@@ -193,13 +201,16 @@ function Rest({ kind, d }: { kind: Kind; d: Head & Record<string, any> }) {
       { key: "onTarget", label: t("rp_onTarget"), num: true, value: (r: G) => (r.doctors ? r.onTarget / r.doctors : 0), render: (r: G) => `${n(r.onTarget)} (${pct(r.onTarget, r.doctors)})`, total: (x: G[]) => pct(sum(x, (r) => r.onTarget), sum(x, (r) => r.doctors)) },
       { key: "freq", label: t("rp_callRate"), num: true, value: (r: G) => (r.required ? r.visits / r.required : 0), render: (r: G) => pct(r.visits, r.required), total: (x: G[]) => pct(sum(x, (r) => r.visits), sum(x, (r) => r.required)) },
     ];
+    const byClass = (g: G) => { const [p, l] = g.id.split(":"); return <ClassTag p={p} l={l} />; };
+    const bySpec = (g: G) => <>{g.label}{g.target ? <span className="muted small"> ★</span> : null}</>;
+    const brief = (label: (g: G) => ReactNode) => (g: G) => ({ title: label(g), side: pct(g.visited, g.doctors), sub: `${t("rp_visitedDoctors")}: ${n(g.visited)} / ${n(g.doctors)}`, badge: <span className="muted small">{t("rp_callRate")}: {pct(g.visits, g.required)}</span> });
     return (
       <div className="grid-2">
         <Card title={t("rp_byClass")}>
-          <Table<G> rows={d.byClass} cols={cols("rp_class", (g) => { const [p, l] = g.id.split(":"); return <ClassTag p={p} l={l} />; })} />
+          <Table<G> rows={d.byClass} briefTotal="cov" brief={brief(byClass)} cols={cols("rp_class", byClass)} />
         </Card>
         <Card title={t("rp_bySpecialty")}>
-          <Table<G> rows={d.bySpecialty} cols={cols("specialty", (g) => <>{g.label}{g.target ? <span className="muted small"> ★</span> : null}</>)} />
+          <Table<G> rows={d.bySpecialty} briefTotal="cov" briefFirst={8} brief={brief(bySpec)} cols={cols("specialty", bySpec)} />
         </Card>
       </div>
     );
@@ -210,7 +221,9 @@ function Rest({ kind, d }: { kind: Kind; d: Head & Record<string, any> }) {
     const rows = d.rows as R[];
     const all = sum(rows, (r) => r.total);
     return (
-      <Table<R> rows={rows} cols={[
+      <Table<R> rows={rows} briefTotal="total"
+        brief={(r) => ({ title: r.product, side: n(r.total), sub: `${t("rp_main")}: ${n(r.main)} · ${t("rp_secondary")}: ${n(r.other)}`, badge: <span className="muted small">{pct(r.total, all)}</span> })}
+        cols={[
         { key: "product", label: t("product"), className: "strong", total: () => t("total") },
         { key: "main", label: t("rp_main"), num: true, total: (x) => n(sum(x, (r) => r.main)) },
         { key: "other", label: t("rp_secondary"), num: true, total: (x) => n(sum(x, (r) => r.other)) },
@@ -229,7 +242,9 @@ function Rest({ kind, d }: { kind: Kind; d: Head & Record<string, any> }) {
     return (
       <div className="grid-2">
         <Card title={t("rp_samplesByRep")}>
-          <Table<R> rows={d.rows} cols={[
+          <Table<R> rows={d.rows} briefTotal="qty" briefFirst={8}
+            brief={(r) => ({ title: r.product, side: n(r.qty), sub: r.employee, badge: <span className="muted small">{n(r.doctors)} {t("ov_doctor")}</span> })}
+            cols={[
             { key: "product", label: t("product"), className: "strong", total: () => t("total") },
             { key: "employee", label: t("rep") },
             { key: "qty", label: t("qty"), num: true, total: (x) => n(sum(x, (r) => r.qty)) },
@@ -238,7 +253,9 @@ function Rest({ kind, d }: { kind: Kind; d: Head & Record<string, any> }) {
           ]} />
         </Card>
         <Card title={t("rp_samplesByDoctor")}>
-          <Table<D> rows={d.byDoctor} cols={[
+          <Table<D> rows={d.byDoctor} briefFirst={8}
+            brief={(r) => ({ title: r.doctor, side: n(r.qty), sub: `${r.product} · ${r.specialty}` })}
+            cols={[
             { key: "doctor", label: t("doctor"), className: "strong" },
             { key: "specialty", label: t("specialty") },
             { key: "product", label: t("product") },
@@ -259,7 +276,9 @@ function Rest({ kind, d }: { kind: Kind; d: Head & Record<string, any> }) {
           <Kpi label={t("rp_down")} value={n(rows.filter((r) => r.direction === "down").length)} tone="bad" />
           <Kpi label={t("rp_newWriters")} value={n(rows.filter((r) => r.loyalty === "writer" && r.fromL !== "writer").length)} tone="good" />
         </div>
-        <Table<R> rows={rows} cols={[
+        <Table<R> rows={rows}
+          brief={(r) => ({ title: r.name, side: <><ClassTag p={r.fromP} l={r.fromL} /> › <ClassTag p={r.potential} l={r.loyalty} /></>, sub: `${fmtDate(r.date)} · ${r.specialty}`, badge: r.direction === "up" ? <span className="in-text small">{t("rp_up")}</span> : r.direction === "down" ? <span className="bad-text small">{t("rp_down")}</span> : undefined })}
+          cols={[
           { key: "date", label: t("date"), render: (r) => fmtDate(r.date) },
           { key: "name", label: t("doctor"), className: "strong" },
           { key: "specialty", label: t("specialty") },
@@ -288,7 +307,9 @@ function Rest({ kind, d }: { kind: Kind; d: Head & Record<string, any> }) {
           <Kpi label={t("rp_waiting")} value={n(sum(rows, (r) => r.pending))} />
           <Kpi label={t("coachRating")} value={avg == null ? "—" : `${avg.toFixed(1)} ★`} />
         </div>
-        <Table<R> rows={rows} cols={[
+        <Table<R> rows={rows} briefTotal="confirmed"
+          brief={(r) => ({ title: r.rep, side: n(r.confirmed), sub: `${fmtDate(r.date)} · ${r.manager}`, badge: r.pending ? <span className="warn-text small">{t("rp_waiting")}: {n(r.pending)}</span> : r.rating == null ? undefined : <span className="small">{r.rating} ★</span> })}
+          cols={[
           { key: "date", label: t("date"), className: "strong", render: (r) => fmtDate(r.date), total: () => t("total") },
           { key: "manager", label: t("manager") },
           { key: "rep", label: t("rep") },
@@ -304,7 +325,9 @@ function Rest({ kind, d }: { kind: Kind; d: Head & Record<string, any> }) {
   type R = { id: string; name: string; manager: string | null; visits: number; located: number; far: number; noLocation: number; late: number; noted: number; doubles: number; rating: number | null };
   const rows = d.rows as R[];
   return (
-    <Table<R> rows={rows} cols={[
+    <Table<R> rows={rows} briefTotal="visits"
+      brief={(r) => ({ title: r.name, side: n(r.visits), sub: `${t("rp_located")}: ${pct(r.located, r.visits)} · ${t("rp_noted")}: ${pct(r.noted, r.visits)}`, badge: r.far ? <span className="bad-text small">{t("locFar")}: {n(r.far)}</span> : undefined })}
+      cols={[
       { key: "name", label: t("rep"), className: "strong", total: () => t("total") },
       { key: "manager", label: t("manager"), render: (r) => r.manager ?? "—" },
       { key: "visits", label: t("rp_visits"), num: true, total: (x) => n(sum(x, (r) => r.visits)) },
