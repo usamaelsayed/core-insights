@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import { HANDLERS, openApproval } from "../lib/approvals";
+import { approverFor, HANDLERS, openApproval } from "../lib/approvals";
 import { readFields, updateStmt, v, type Spec } from "../lib/fields";
 import { auditStmt, requireRole } from "../lib/guard";
 import {
@@ -200,7 +200,8 @@ nas.post("/nas/allowances", async (c) => {
   if (Object.keys(errors).length) return invalid(c, errors);
   const id = crypto.randomUUID();
   const summary = `بدل ${CLAIM_AR[values.kind as string]} · ${values.date}${values.note ? ` · ${values.note}` : ""}`;
-  const ap = await openApproval(db, { companyId: co, kind: "allowance", entityId: id, summary, amount: values.amount as number, requesterEmployeeId: emp.id, requestedBy: c.get("user").id });
+  // Money: the direct manager decides, not a dotted-line one.
+  const ap = await openApproval(db, { companyId: co, approverEmployeeId: await approverFor(db, co, emp.id, true), kind: "allowance", entityId: id, summary, amount: values.amount as number, requesterEmployeeId: emp.id, requestedBy: c.get("user").id });
   const row = { id, company_id: co, employee_id: emp.id, ...values, created_by: c.get("user").id };
   await db.batch([
     db.prepare(`INSERT INTO allowance_claims (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?").join(", ")})`).bind(...(Object.values(row) as (string | number | null)[])),
@@ -224,7 +225,7 @@ nas.post("/nas/advances", async (c) => {
   if (Object.keys(errors).length) return invalid(c, errors);
   const id = crypto.randomUUID();
   const summary = `سلفة ${egp(values.amount as number)} ج.م على ${values.installments} قسط${values.note ? ` · ${values.note}` : ""}`;
-  const ap = await openApproval(db, { companyId: co, kind: "advance", entityId: id, summary, amount: values.amount as number, requesterEmployeeId: emp.id, requestedBy: c.get("user").id });
+  const ap = await openApproval(db, { companyId: co, approverEmployeeId: await approverFor(db, co, emp.id, true), kind: "advance", entityId: id, summary, amount: values.amount as number, requesterEmployeeId: emp.id, requestedBy: c.get("user").id });
   const row = { id, company_id: co, employee_id: emp.id, ...values, created_by: c.get("user").id };
   await db.batch([
     db.prepare(`INSERT INTO advances (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?").join(", ")})`).bind(...(Object.values(row) as (string | number | null)[])),

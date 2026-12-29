@@ -566,7 +566,7 @@ const dict = {
   importCenter: ["استيراد البيانات", "Import data"],
   dottedManager: ["مدير بالخط المنقط", "Dotted manager"],
   dottedTeams: ["المديرين بالخط المنقط (مشرف بالإنابة)", "Dotted managers (acting supervisors)"],
-  dottedHint: ["مندوب أول بيشرف على مناديب تانيين تختارهم: بيشوف زياراتهم وخططهم وأطباءهم وتقاريرهم، وطلباتهم (أطباء جداد، إجازات، أنشطة) بتروح له الأول، ومديرهم المباشر يقدر يوافق أو يرفض برضه. مالوش صلاحية فواتير أو تحصيل أو مخزون.", "A senior rep who supervises reps you pick: sees their visits, plans, doctors and reports, and their requests (new doctors, leave, activities) go to them first; their own manager can still approve or reject. No invoices, payments or stock."],
+  dottedHint: ["مندوب أول بيشرف على مناديب تانيين تختارهم: بيشوف زياراتهم وخططهم وأطباءهم وتقاريرهم، وطلباتهم (أطباء جداد، إجازات، أنشطة) بتروح له الأول، ومديرهم المباشر يقدر يوافق أو يرفض برضه. السلف والبدلات بتروح لمديرهم المباشر بس. مالوش صلاحية فواتير أو تحصيل أو مخزون.", "A senior rep who supervises reps you pick: sees their visits, plans, doctors and reports, and their requests (new doctors, leave, activities) go to them first; their own manager can still approve or reject. Advances and allowances go only to their own manager. No invoices, payments or stock."],
   dottedAdd: ["إضافة مدير بالخط المنقط", "Add a dotted manager"],
   dottedLead: ["المندوب المشرف", "Acting supervisor"],
   dottedPickReps: ["المناديب اللي هيشرف عليهم", "Reps they supervise"],

@@ -23,15 +23,16 @@ export const HANDLERS: Record<string, Handler> = {};
 /**
  * The employee who decides for `employeeId`: their dotted-line manager when they
  * have an active one, else the first active manager above them, or null for the owner.
+ * `solidOnly` skips the dotted-line manager: requests for money go to the direct manager.
  */
-export async function approverFor(db: D1Database, companyId: string, employeeId: string | null): Promise<string | null> {
+export async function approverFor(db: D1Database, companyId: string, employeeId: string | null, solidOnly = false): Promise<string | null> {
   if (!employeeId) return null;
   const { results } = await db
     .prepare("SELECT id, manager_id, dotted_manager_id, status FROM employees WHERE company_id = ?")
     .bind(companyId)
     .all<{ id: string; manager_id: string | null; dotted_manager_id: string | null; status: string }>();
   const byId = new Map(results.map((e) => [e.id, e]));
-  const dotted = activeDotted(byId, employeeId);
+  const dotted = solidOnly ? null : activeDotted(byId, employeeId);
   if (dotted) return dotted;
   let cur = byId.get(employeeId)?.manager_id ?? null;
   const seen = new Set<string>();
