@@ -166,7 +166,10 @@ async function readWorkbook(file: File): Promise<Parsed> {
       const r: Raw = {};
       let any = false;
       for (const [col, c] of map) {
-        const v = cellValue(row.getCell(col).value, c.kind);
+        const cell = row.getCell(col);
+        let v = cellValue(cell.value, c.kind);
+        // A batch shown as 001 through a "000" number format is stored as 1: put the zeros back.
+        if (c.key === "batchNo" && typeof cell.value === "number" && /^0+$/.test(cell.numFmt ?? "")) v = String(v).padStart(cell.numFmt.length, "0");
         r[c.key] = v;
         if (v != null && v !== "") any = true;
       }
@@ -267,7 +270,7 @@ export function ImportCenter() {
       help.getColumn(2).alignment = { wrapText: true, vertical: "top" };
       for (const s of SHEETS) {
         const ws = wb.addWorksheet(ar ? s.ar : s.en, { views: [{ rightToLeft: ar, state: "frozen", ySplit: 1 }] });
-        ws.columns = s.cols.map((c) => ({ header: `${ar ? c.ar : c.en}${c.req ? " *" : ""}`, width: Math.max(14, (ar ? c.ar : c.en).length + 6), style: c.kind === "date" ? { numFmt: "yyyy-mm-dd" } : {} }));
+        ws.columns = s.cols.map((c) => ({ header: `${ar ? c.ar : c.en}${c.req ? " *" : ""}`, width: Math.max(14, (ar ? c.ar : c.en).length + 6), style: c.kind === "date" ? { numFmt: "yyyy-mm-dd" } : c.key === "batchNo" ? { numFmt: "@" } : {} }));
         const h = ws.getRow(1);
         h.font = { bold: true, color: { argb: "FFFFFFFF" } };
         h.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0F766E" } };

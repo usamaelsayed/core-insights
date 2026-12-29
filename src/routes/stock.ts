@@ -256,6 +256,24 @@ stock.post("/goods-receipts/:id/correct", voider, async (c) => {
   return receiveStock(c, { id: g.id, number: g.number, reason, moves });
 });
 
+/** Correct a batch's number only (Excel drops leading zeros: 001 arrives as 1). Every document reads it from the batch. */
+stock.post("/batches/:id/number", voider, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const batchNo = str((await readJson(c))?.batchNo, 40);
+  if (!batchNo) return c.json({ error: "invalid", problems: [{ code: "batch_number_empty" }] }, 422);
+  const b = await db.prepare("SELECT id, product_id, batch_no FROM batches WHERE company_id = ? AND id = ?").bind(co, c.req.param("id")).first<{ id: string; product_id: string; batch_no: string }>();
+  if (!b) return c.json({ error: "not_found" }, 404);
+  if (b.batch_no === batchNo) return c.json({ id: b.id, batchNo });
+  const taken = await db.prepare("SELECT 1 FROM batches WHERE company_id = ? AND product_id = ? AND id <> ? AND LOWER(batch_no) = LOWER(?)").bind(co, b.product_id, b.id, batchNo).first();
+  if (taken) return c.json({ error: "invalid", problems: [{ code: "batch_number_taken", batchNo }] }, 409);
+  await db.batch([
+    db.prepare("UPDATE batches SET batch_no = ? WHERE company_id = ? AND id = ?").bind(batchNo, co, b.id),
+    auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "batches", entityId: b.id, action: "update", before: { batchNo: b.batch_no }, after: { batchNo } }),
+  ]);
+  return c.json({ id: b.id, batchNo });
+});
+
 const billPaid = (db: D1Database, receiptId: string) =>
   db
     .prepare("SELECT 1 FROM supplier_bills b JOIN supplier_payment_allocations a ON a.bill_id = b.id JOIN supplier_payments p ON p.id = a.payment_id WHERE b.goods_receipt_id = ? AND b.status = 'posted' AND p.status = 'posted'")

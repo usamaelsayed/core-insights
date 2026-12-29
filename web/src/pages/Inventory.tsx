@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { useParams } from "react-router-dom";
+import { api, ApiError } from "../api";
+import { ask } from "../components/dialog";
 import { StorePicker, StoresSummary, useStores } from "../components/stores";
 import { Async, Badge, Card, Kpi, PageHead, sum, Table } from "../components/ui";
 import { date, egp, n } from "../format";
-import { useI18n } from "../i18n";
+import { useI18n, useProblems } from "../i18n";
+import { useCompany } from "../Layout";
 import { useApi } from "../session";
 
 type Batch = { id: string; product: string; batchNo: string; expiryDate: string; onHand: number; unitCost: number | null; salePrice: number; value: number | null; daysToExpiry: number; status: string };
@@ -15,6 +18,18 @@ export function Inventory() {
   const stores = useStores(`/c/${companyId}`);
   const [storeId, setStoreId] = useState("");
   const q = useApi<{ batches: Batch[]; products: Product[] }>(`/c/${companyId}/inventory${storeId ? `?storeId=${encodeURIComponent(storeId)}` : ""}`);
+  const problemText = useProblems();
+  const canFix = ["owner", "accountant"].includes(useCompany()?.role ?? "");
+  async function fixNumber(b: Batch) {
+    const batchNo = (await ask.prompt(`${b.product}\n${t("batchNumberAsk")}`, { value: b.batchNo, required: true, okLabel: t("save") }))?.trim();
+    if (!batchNo || batchNo === b.batchNo) return;
+    try {
+      await api(`/c/${companyId}/batches/${b.id}/number`, { body: { batchNo } });
+      q.reload();
+    } catch (e) {
+      ask.alert(e instanceof ApiError && e.body?.problems ? problemText(e.body.problems).join(" · ") : t("genericError"));
+    }
+  }
   const multi = (stores.data ?? []).filter((s) => s.kind !== "transit").length > 1 || (stores.data ?? []).some((s) => s.kind === "transit");
 
   return (
@@ -57,6 +72,7 @@ export function Inventory() {
                     { key: "value", label: t("value"), num: true, render: (b: Batch) => egp(b.value), total: (rs: Batch[]) => egp(sum(rs, (b) => b.value)) },
                   ] : []),
                   { key: "status", label: t("status"), render: (b) => <Badge value={b.status} /> },
+                  ...(canFix ? [{ key: "x", label: "", render: (b: Batch) => <button type="button" className="small" onClick={() => fixNumber(b)}>{t("batchNumberFix")}</button> }] : []),
                 ]} />
               </Card>
             </>

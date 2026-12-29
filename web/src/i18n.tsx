@@ -518,6 +518,10 @@ const dict = {
   err_must_be_after_current: ["يجب أن يكون بعد تاريخ التعيين الحالي", "Must be after the current assignment's start"],
   // more posting problems
   prob_supplier_not_found: ["اختر المورد", "Choose the supplier"],
+  batchNumberFix: ["تعديل الرقم", "Edit number"],
+  batchNumberAsk: ["اكتب رقم التشغيلة زي ما هو على العبوة، بالأصفار (مثلاً 001). هيتغير في كل الفواتير القديمة والجديدة.", "Enter the batch number as printed on the pack, zeros included (such as 001). It changes on all past and new invoices."],
+  prob_batch_number_empty: ["اكتب رقم التشغيلة", "Enter the batch number"],
+  prob_batch_number_taken: ["فيه تشغيلة تانية لنفس المنتج برقم {batchNo}", "Another batch of this product already has the number {batchNo}"],
   prob_batch_no_required: ["السطر {line}: اكتب رقم التشغيلة", "Line {line}: enter the batch number"],
   prob_duplicate_batch: ["السطر {line}: التشغيلة {batchNo} مكررة", "Line {line}: batch {batchNo} is repeated"],
   prob_batch_exists_different: ["السطر {line}: التشغيلة {batchNo} موجودة بتكلفة أو سعر أو صلاحية مختلفة", "Line {line}: batch {batchNo} already exists with a different cost, price or expiry"],
