@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { api } from "../api";
 import { PrintButtons } from "../print";
 import { useStoreLabel } from "../components/stores";
 import { Async, Badge } from "../components/ui";
@@ -9,10 +11,52 @@ import { useCan, useCompany } from "../Layout";
 import { PrintHead } from "./DeliveryNotes";
 import { useApi } from "../session";
 
-export type InvoiceLine = { lineNo: number; product: string; batchNo: string; expiryDate: string; qty: number; unitPrice: number; discountBp: number; net: number; vat: number };
+export type InvoiceLine = { lineNo: number; product: string; productAr?: string | null; batchNo: string; expiryDate: string; qty: number; unitPrice: number; discountBp: number; net: number; vat: number };
+
+/** Arabic or usual product names on a printed paper. `missing`: products with no Arabic name yet. */
+export function NamesPicker({ arabic, onChange, missing, busy }: { arabic: boolean; onChange: (arabic: boolean) => void; missing: string[]; busy?: boolean }) {
+  const { t } = useI18n();
+  return (
+    <div className="names-pick no-print">
+      <div className="names-row" role="group" aria-label={t("printNames")}>
+        <span>{t("printNames")}</span>
+        <span className="names-opts">
+          <button type="button" aria-pressed={!arabic} disabled={busy} onClick={() => arabic && onChange(false)}>{t("namesEn")}</button>
+          <button type="button" aria-pressed={arabic} disabled={busy} onClick={() => !arabic && onChange(true)}>{t("namesAr")}</button>
+        </span>
+      </div>
+      {arabic && missing.length > 0 && <p className="notice">{t("namesMissing")} <bdi>{[...new Set(missing)].join("، ")}</bdi></p>}
+    </div>
+  );
+}
+
+/** The same choice on a saved invoice or sample: kept with it at once. */
+export function SavedNames({ path, arabic, lines, onDone }: { path: string; arabic: boolean; lines: InvoiceLine[]; onDone: () => void }) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const change = async (to: boolean) => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await api(`${path}/names`, { method: "POST", body: { arabic: to } });
+      onDone();
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <NamesPicker arabic={arabic} onChange={change} busy={busy} missing={lines.filter((l) => !l.productAr).map((l) => l.product)} />
+      {failed && <p className="form-error no-print">{t("namesFailed")}</p>}
+    </>
+  );
+}
 
 /** The items and totals, as printed on invoices and sample invoices. */
-export function InvoiceLines({ lines, total }: { lines: InvoiceLine[]; total: number }) {
+export function InvoiceLines({ lines, total, arabic = false }: { lines: InvoiceLine[]; total: number; arabic?: boolean }) {
   const { t } = useI18n();
   const subtotal = lines.reduce((s, l) => s + l.net, 0);
   const vat = lines.reduce((s, l) => s + l.vat, 0);
@@ -29,7 +73,7 @@ export function InvoiceLines({ lines, total }: { lines: InvoiceLine[]; total: nu
         <tbody>
           {lines.map((l) => (
             <tr key={l.lineNo}>
-              <td className="line-no">{l.lineNo}</td><td className="line-product">{l.product}</td>
+              <td className="line-no">{l.lineNo}</td><td className="line-product">{arabic && l.productAr ? <bdi>{l.productAr}</bdi> : l.product}</td>
               <td data-label={t("batch")}>{l.batchNo}</td><td data-label={t("expiry")}>{date(l.expiryDate)}</td>
               <td className="num" data-label={t("qty")}>{n(l.qty)}</td><td className="num" data-label={t("unitPrice")}>{egp(l.unitPrice)}</td>
               <td className="num" data-label={t("discount")}>{l.discountBp ? `${n(l.discountBp / 100)}%` : "—"}</td><td className="num" data-label={t("net")}>{egp(l.net)}</td>
@@ -70,6 +114,7 @@ export function InvoiceView() {
                 <PrintButtons primary />
               </div>
             </div>
+            {can.invoice && i.status === "posted" && <SavedNames path={`/c/${companyId}/invoices/${invoiceId}`} arabic={!!i.names_ar} lines={lines} onDone={q.reload} />}
             <article className="invoice">
               <PrintHead d={i} title={t("taxInvoice")} number={i.number} />
               {i.status !== "posted" && <Badge value={i.status} />}
@@ -88,7 +133,7 @@ export function InvoiceView() {
                   <div><dt>{t("brick")}</dt><dd>{[i.region, i.territory, i.brick].filter(Boolean).join(" / ") || "—"}</dd></div>
                 </dl>
               </section>
-              <InvoiceLines lines={lines} total={i.total} />
+              <InvoiceLines lines={lines} total={i.total} arabic={!!i.names_ar} />
               {i.notes && <p className="muted">{i.notes}</p>}
               {i.void_reason && <p className="form-error">{t("void")}: {i.void_reason}</p>}
             </article>

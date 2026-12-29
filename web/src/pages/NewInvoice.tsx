@@ -8,13 +8,14 @@ import { date as fmtDate, egp, n, today } from "../format";
 import { useI18n, useProblems } from "../i18n";
 import { useApi } from "../session";
 import { DateInput } from "../components/DateInput";
+import { NamesPicker } from "./InvoiceView";
 
-type Product = { id: string; name: string; vatBp: number; onHand: number; batches: { id: string; batchNo: string; expiryDate: string; onHand: number; salePrice: number }[] };
+type Product = { id: string; name: string; nameAr: string | null; vatBp: number; onHand: number; batches: { id: string; batchNo: string; expiryDate: string; onHand: number; salePrice: number }[] };
 type Line = { key: number; productId: string; qty: string; discount: string; price: string; batchId: string; overrideReason: string };
 type Preview = {
   dueDate: string; subtotal: number; vatTotal: number; total: number; balanceBefore: number; balanceAfter: number; creditLimit: number;
   creditStatus: string; canOverrideCredit: boolean;
-  lines: { product: string; batchNo: string; expiryDate: string; qty: number; unitPrice: number; discountBp: number; net: number; vat: number; nearExpiry: boolean }[];
+  lines: { productId: string; product: string; batchNo: string; expiryDate: string; qty: number; unitPrice: number; discountBp: number; net: number; vat: number; nearExpiry: boolean }[];
 };
 type Problem = { code: string; [k: string]: unknown };
 
@@ -43,6 +44,7 @@ export function NewInvoice({ sample = false }: { sample?: boolean }) {
   const [date, setDate] = useState(today());
   const [lines, setLines] = useState<Line[]>([blank()]);
   const [notes, setNotes] = useState("");
+  const [namesAr, setNamesAr] = useState(false); // Arabic product names on the printed paper
   const [creditReason, setCreditReason] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [problems, setProblems] = useState<Problem[]>([]);
@@ -57,6 +59,7 @@ export function NewInvoice({ sample = false }: { sample?: boolean }) {
     setStoreId(s.invoice.store_id ?? mainStoreId(companyId!));
     setDate(s.invoice.date);
     setNotes(s.invoice.notes ?? "");
+    setNamesAr(!!s.invoice.names_ar);
     setLines(s.lines.map((l) => ({
       ...blank(), productId: l.productId, qty: String(l.qty), price: String(l.unitPrice / 100),
       discount: l.discountBp ? String(l.discountBp / 100) : "", batchId: l.batchId, overrideReason: l.overrideReason ?? "",
@@ -77,6 +80,7 @@ export function NewInvoice({ sample = false }: { sample?: boolean }) {
       }
       if (s.invoice.store_id) setStoreId(s.invoice.store_id);
       setNotes(s.invoice.notes ?? "");
+      setNamesAr(!!s.invoice.names_ar);
       setLines(merged.map((l) => ({ ...blank(), productId: l.productId, qty: String(l.qty), price: String(l.unitPrice / 100), discount: l.discountBp ? String(l.discountBp / 100) : "" })));
       return api<EntryCustomer>(`${base}/entry/customers/${s.invoice.customer_id}`).then(setCustomer);
     }).catch((e) => setProblems([{ code: e instanceof ApiError ? e.message : String(e) }]));
@@ -133,7 +137,7 @@ export function NewInvoice({ sample = false }: { sample?: boolean }) {
   async function post() {
     setBusy(true);
     try {
-      const r = await api<{ id: string }>(sample ? `${base}/sample-invoices` : editId ? `${base}/invoices/${editId}` : `${base}/invoices`, { method: editId ? "PUT" : "POST", body: payload });
+      const r = await api<{ id: string }>(sample ? `${base}/sample-invoices` : editId ? `${base}/invoices/${editId}` : `${base}/invoices`, { method: editId ? "PUT" : "POST", body: { ...payload, namesAr } });
       nav(`../${sample ? "sample-invoices" : "invoices"}/${r.id}`, { replace: true });
     } catch (e) {
       if (e instanceof ApiError) setProblems(e.body?.problems ?? [{ code: e.message }]);
@@ -146,6 +150,7 @@ export function NewInvoice({ sample = false }: { sample?: boolean }) {
   // Batches the invoice already went out with: keeping them needs no reason.
   const kept = new Set((editId ? saved.data?.lines ?? [] : []).map((l) => l.batchId));
   const prodById = new Map((products.data ?? []).map((p) => [p.id, p]));
+  const nameOf = (p: Product) => (namesAr && p.nameAr) || p.name;
   const over = !sample && preview?.creditStatus === "over_limit";
   const blocking = problems.filter((p) => p.code !== "credit_limit");
   const ready = !!preview && !blocking.length && (!over || (preview.canOverrideCredit && creditReason.trim().length > 0));
@@ -178,7 +183,7 @@ export function NewInvoice({ sample = false }: { sample?: boolean }) {
                 <select value={l.productId} onChange={(e) => set(l.key, { productId: e.target.value, batchId: "", overrideReason: "" })}>
                   <option value="">{t("product")}…</option>
                   {(products.data ?? []).map((p) => (
-                    <option key={p.id} value={p.id} disabled={!p.onHand}>{p.name} — {n(p.onHand)} {t("available")}</option>
+                    <option key={p.id} value={p.id} disabled={!p.onHand}>{nameOf(p)} — {n(p.onHand)} {t("available")}</option>
                   ))}
                 </select>
                 <input className="qty" type="number" min={1} step={1} placeholder={t("qty")} value={l.qty} onChange={(e) => set(l.key, { qty: e.target.value })} />
@@ -199,6 +204,8 @@ export function NewInvoice({ sample = false }: { sample?: boolean }) {
           })}
         </div>
         <button type="button" className="link add-line" onClick={() => setLines((ls) => [...ls, blank()])}>{t("addLine")}</button>
+        <NamesPicker arabic={namesAr} onChange={setNamesAr}
+          missing={lines.map((l) => prodById.get(l.productId)).filter((p) => p && !p.nameAr).map((p) => p!.name)} />
         <label className="notes">{t("notes")}<input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500} /></label>
       </Card>
 
@@ -215,7 +222,7 @@ export function NewInvoice({ sample = false }: { sample?: boolean }) {
                   <tbody>
                     {preview.lines.map((l, i) => (
                       <tr key={i}>
-                        <td>{l.product}</td><td>{l.batchNo}</td>
+                        <td>{(namesAr && prodById.get(l.productId)?.nameAr) || l.product}</td><td>{l.batchNo}</td>
                         <td>{fmtDate(l.expiryDate)} {l.nearExpiry && <Badge value="expiring" label={t("nearExpiryWarn")} />}</td>
                         <td className="num">{n(l.qty)}</td><td className="num">{egp(l.unitPrice)}</td>
                         <td className="num">{l.discountBp ? `${n(l.discountBp / 100)}%` : "—"}</td><td className="num">{egp(l.net)}</td>

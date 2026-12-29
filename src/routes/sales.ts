@@ -127,7 +127,7 @@ sales.get("/invoices/:id", async (c) => {
   const cost = canSeeCost(c);
   const { results: lines } = await db
     .prepare(
-      `SELECT l.line_no AS lineNo, l.product_id AS productId, l.batch_id AS batchId, l.batch_override_reason AS overrideReason, p.name AS product, b.batch_no AS batchNo, b.expiry_date AS expiryDate, l.qty,
+      `SELECT l.line_no AS lineNo, l.product_id AS productId, l.batch_id AS batchId, l.batch_override_reason AS overrideReason, p.name AS product, p.name_ar AS productAr, b.batch_no AS batchNo, b.expiry_date AS expiryDate, l.qty,
               l.unit_price AS unitPrice, l.discount_bp AS discountBp, l.net_amount AS net, l.vat_amount AS vat,
               ${cost ? "l.unit_cost" : "NULL"} AS unitCost
          FROM sales_invoice_lines l JOIN products p ON p.id = l.product_id JOIN batches b ON b.id = l.batch_id

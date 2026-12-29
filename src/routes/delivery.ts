@@ -51,8 +51,9 @@ delivery.get("/delivery-notes-from-invoice/:invoiceId", canWrite, async (c) => {
   ).bind(c.get("companyId"), c.req.param("invoiceId")).first<{ id: string; number: string; recipient: string; address: string | null; phone: string | null }>();
   if (!inv) return c.json({ error: "not_found" }, 404);
   const { results } = await db.prepare(
-    `SELECT l.product_id AS productId, p.name AS item, SUM(l.qty) AS qty FROM sales_invoice_lines l JOIN products p ON p.id = l.product_id
-      WHERE l.invoice_id = ? GROUP BY l.product_id, p.name ORDER BY MIN(l.line_no)`,
+    `SELECT l.product_id AS productId, CASE WHEN i.names_ar = 1 THEN COALESCE(p.name_ar, p.name) ELSE p.name END AS item, SUM(l.qty) AS qty
+       FROM sales_invoice_lines l JOIN products p ON p.id = l.product_id JOIN sales_invoices i ON i.id = l.invoice_id
+      WHERE l.invoice_id = ? GROUP BY l.product_id ORDER BY MIN(l.line_no)`,
   ).bind(inv.id).all();
   return c.json({ invoiceId: inv.id, invoiceNumber: inv.number, recipient: inv.recipient, recipientAddress: inv.address, recipientPhone: inv.phone, lines: results });
 });

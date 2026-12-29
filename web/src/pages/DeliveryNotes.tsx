@@ -55,7 +55,7 @@ export function NewDeliveryNote() {
   const nav = useNavigate();
   const [params] = useSearchParams();
   const fromInvoice = params.get("invoice");
-  const products = useApi<{ id: string; name: string; active: number }[]>(`/c/${companyId}/products`);
+  const products = useApi<{ id: string; name: string; nameAr: string | null; active: number }[]>(`/c/${companyId}/products`);
   const [form, setForm] = useState({ date: today(), recipient: "", recipientAddress: "", recipientPhone: "", notes: "", invoiceId: "", invoiceNumber: "" });
   const [lines, setLines] = useState<Line[]>([blank()]);
   const [err, setErr] = useState<string | null>(null);
@@ -72,7 +72,7 @@ export function NewDeliveryNote() {
     }).catch(() => undefined);
   }, [companyId, fromInvoice]);
 
-  const names = new Map((products.data ?? []).map((p) => [p.name, p.id]));
+  const names = new Map((products.data ?? []).flatMap((p) => [p.name, p.nameAr].filter(Boolean).map((x) => [x as string, p.id] as const)));
   const setLine = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const save = async () => {
     setErr(null);
@@ -107,7 +107,7 @@ export function NewDeliveryNote() {
         {form.invoiceNumber && <p className="muted small">{t("dnFromInvoice")} #{form.invoiceNumber}</p>}
       </Card>
       <Card title={t("dnItems")}>
-        <datalist id="dn-products">{(products.data ?? []).filter((p) => p.active).map((p) => <option key={p.id} value={p.name} />)}</datalist>
+        <datalist id="dn-products">{(products.data ?? []).filter((p) => p.active).flatMap((p) => [p.name, p.nameAr].filter(Boolean).map((x) => <option key={`${p.id}-${x}`} value={x as string} />))}</datalist>
         <table className="dn-lines">
           <thead><tr><th>{t("dnSerial")}</th><th>{t("dnItem")}</th><th className="num">{t("qty")}</th><th /></tr></thead>
           <tbody>

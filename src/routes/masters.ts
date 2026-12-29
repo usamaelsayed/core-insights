@@ -221,6 +221,7 @@ masters.post("/customers/bulk-delete", salesAdmin, async (c) => {
 
 const PRODUCT: Spec = {
   name: { col: "name", check: v.text(150) },
+  nameAr: { col: "name_ar", check: v.optText(150) },
   sku: { col: "sku", check: v.text(40) },
   pack: { col: "pack", check: v.optText(60) },
   etaItemCode: { col: "eta_item_code", check: v.optText(40) },
@@ -231,7 +232,7 @@ const PRODUCT: Spec = {
 
 masters.get("/products", async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT p.id, p.sku, p.name, p.pack, p.eta_item_code AS etaItemCode, p.vat_bp AS vatBp, p.reorder_level AS reorderLevel,
+    `SELECT p.id, p.sku, p.name, p.name_ar AS nameAr, p.pack, p.eta_item_code AS etaItemCode, p.vat_bp AS vatBp, p.reorder_level AS reorderLevel,
             p.list_price AS listPrice, p.active,
             COALESCE((SELECT SUM(on_hand) FROM v_batch_stock s WHERE s.product_id = p.id), 0) AS onHand,
             (SELECT COUNT(*) FROM batches b WHERE b.product_id = p.id) AS batches

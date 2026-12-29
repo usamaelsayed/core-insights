@@ -7,7 +7,7 @@ import { useI18n } from "../i18n";
 import { useCompany } from "../Layout";
 import { useApi } from "../session";
 
-type Product = { id: string; sku: string; name: string; pack: string | null; etaItemCode: string | null; vatBp: number | null; reorderLevel: number | null; listPrice: number; active: number; onHand: number; batches: number };
+type Product = { id: string; sku: string; name: string; nameAr: string | null; pack: string | null; etaItemCode: string | null; vatBp: number | null; reorderLevel: number | null; listPrice: number; active: number; onHand: number; batches: number };
 
 export function Products() {
   const { t } = useI18n();
@@ -20,6 +20,7 @@ export function Products() {
 
   const fields: Field[] = [
     { key: "name", label: t("name"), required: true, wide: true },
+    { key: "nameAr", label: t("productNameAr"), wide: true, hint: t("productNameArHint") },
     { key: "sku", label: t("sku"), required: true, dir: "ltr" },
     { key: "pack", label: t("pack") },
     { key: "listPrice", label: `${t("listPrice")} (${t("egp")})`, type: "money", optional: true },
@@ -50,7 +51,7 @@ export function Products() {
         {(rows) => (
           <Table rows={rows} onRow={canEdit ? (r) => setEditing(r) : undefined} cols={[
             { key: "sku", label: t("sku"), className: "muted" },
-            { key: "name", label: t("name"), className: "strong" },
+            { key: "name", label: t("name"), className: "strong", render: (r) => <>{r.name}{r.nameAr && <div className="muted small" dir="auto">{r.nameAr}</div>}</> },
             { key: "pack", label: t("pack"), render: (r) => r.pack ?? "" },
             { key: "listPrice", label: t("listPrice"), num: true, render: (r) => (r.listPrice ? egp(r.listPrice) : "—") },
             { key: "vatBp", label: t("vatRate"), num: true, render: (r) => (r.vatBp == null ? <span className="muted">—</span> : `${n(r.vatBp / 100)}%`) },

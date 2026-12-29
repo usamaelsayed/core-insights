@@ -235,6 +235,12 @@ button.danger:hover { background: var(--bad-bg); }
 .entry-line input, .entry-line select { min-width: 0; width: 100%; }
 .line-no { text-align: center; }
 .add-line { margin-top: 10px; }
+.names-pick { margin: 14px 0; }
+.names-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; color: var(--ink-2); font-size: 13px; }
+.names-opts { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.names-opts button { border: 0; border-radius: 0; background: none; min-width: 84px; min-height: 40px; }
+.names-opts button[aria-pressed="true"] { background: var(--brand); color: #fff; font-weight: 600; }
+.names-pick .notice { margin: 8px 0 0; }
 .notes { display: grid; gap: 6px; margin-top: 14px; color: var(--ink-2); font-size: 13px; }
 .entry-totals { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; margin-top: 16px; align-items: start; }
 .entry-actions { display: flex; justify-content: flex-end; margin-top: 16px; }

@@ -87,7 +87,7 @@ posting.get("/entry/products", async (c) => {
   const store = await postingStore(c, c.req.query("storeId"), ["main", "branch", "rep"]);
   if (!store) return c.json({ error: "store_not_found" }, 404);
   const { results } = await c.env.DB.prepare(
-    `SELECT p.id, p.name, COALESCE(p.vat_bp, comp.default_vat_bp) AS vatBp,
+    `SELECT p.id, p.name, p.name_ar AS nameAr, COALESCE(p.vat_bp, comp.default_vat_bp) AS vatBp,
             s.batch_id AS batchId, s.batch_no AS batchNo, s.expiry_date AS expiryDate, s.on_hand AS onHand, s.sale_price AS salePrice
        FROM products p JOIN companies comp ON comp.id = p.company_id
        LEFT JOIN (${storeBatchesForSql}) s ON s.product_id = p.id AND s.expiry_date > ?4
@@ -95,10 +95,10 @@ posting.get("/entry/products", async (c) => {
       ORDER BY p.name, s.expiry_date`,
   )
     .bind(co, store.id, c.req.query("invoiceId") ?? "", t)
-    .all<{ id: string; name: string; vatBp: number; batchId: string | null; batchNo: string; expiryDate: string; onHand: number; salePrice: number }>();
-  const map = new Map<string, { id: string; name: string; vatBp: number; onHand: number; batches: unknown[] }>();
+    .all<{ id: string; name: string; nameAr: string | null; vatBp: number; batchId: string | null; batchNo: string; expiryDate: string; onHand: number; salePrice: number }>();
+  const map = new Map<string, { id: string; name: string; nameAr: string | null; vatBp: number; onHand: number; batches: unknown[] }>();
   for (const r of results) {
-    const p = map.get(r.id) ?? { id: r.id, name: r.name, vatBp: r.vatBp, onHand: 0, batches: [] };
+    const p = map.get(r.id) ?? { id: r.id, name: r.name, nameAr: r.nameAr, vatBp: r.vatBp, onHand: 0, batches: [] };
     if (r.batchId) {
       p.onHand += r.onHand;
       p.batches.push({ id: r.batchId, batchNo: r.batchNo, expiryDate: r.expiryDate, onHand: r.onHand, salePrice: r.salePrice });
@@ -287,11 +287,11 @@ posting.post("/invoices", canInvoice, async (c) => {
     db
       .prepare(
         `INSERT INTO sales_invoices (id, company_id, number, date, due_date, customer_id, brick_id, rep_id, status,
-                                     subtotal, vat_total, total, notes, created_by, posted_at, store_id)
+                                     subtotal, vat_total, total, notes, created_by, posted_at, store_id, names_ar)
          VALUES (?1, ?2, (SELECT prefix || next_no FROM number_series WHERE company_id = ?2 AND series = 'invoice'),
-                 ?3, ?4, ?5, ?6, ?7, 'posted', ?8, ?9, ?10, ?11, ?12, ?13, ?14)`,
+                 ?3, ?4, ?5, ?6, ?7, 'posted', ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)`,
       )
-      .bind(id, co, d, preview.dueDate, cu!.id, cu!.brick_id, cu!.rep_id, subtotal, vatTotal, total, notes, user.id, now, store.id),
+      .bind(id, co, d, preview.dueDate, cu!.id, cu!.brick_id, cu!.rep_id, subtotal, vatTotal, total, notes, user.id, now, store.id, body?.namesAr === true ? 1 : 0),
     db.prepare("UPDATE number_series SET next_no = next_no + 1 WHERE company_id = ? AND series = 'invoice'").bind(co),
     ...(sampleId ? [db.prepare("UPDATE sample_invoices SET status = 'converted', invoice_id = ? WHERE company_id = ? AND id = ? AND status = 'open'").bind(id, co, sampleId)] : []),
     ...plan.flatMap((l, i) => [
@@ -348,7 +348,8 @@ posting.put("/invoices/:id", canVoid, async (c) => {
   const { results: oldLines } = await db.prepare("SELECT batch_id, qty, unit_price, discount_bp FROM sales_invoice_lines WHERE invoice_id = ?").bind(inv.id)
     .all<{ batch_id: string; qty: number; unit_price: number; discount_bp: number }>();
   const edit: Editing = { id: inv.id, customerId: inv.customer_id, total: inv.total, batches: new Set(oldLines.map((l) => l.batch_id)), allocated: inv.allocated };
-  const r = await planInvoice(c, await readJson(c), dryRun, edit);
+  const body = await readJson(c);
+  const r = await planInvoice(c, body, dryRun, edit);
   if (!r) return c.json({ error: "invalid", problems: [{ code: "store_not_found" }] }, 422);
   const { problems, preview, plan, cu, store, d, subtotal, vatTotal, total, notes, overLimit, creditReason, balanceAfter, limit } = r;
   if (problems.length) return c.json({ error: "invalid", problems, preview }, 422);
@@ -365,10 +366,11 @@ posting.put("/invoices/:id", canVoid, async (c) => {
   const stmts: D1PreparedStatement[] = [
     db
       .prepare(
-        `UPDATE sales_invoices SET date = ?, due_date = ?, customer_id = ?, brick_id = ?, rep_id = ?, subtotal = ?, vat_total = ?, total = ?, notes = ?, store_id = ?
+        `UPDATE sales_invoices SET date = ?, due_date = ?, customer_id = ?, brick_id = ?, rep_id = ?, subtotal = ?, vat_total = ?, total = ?, notes = ?, store_id = ?,
+                names_ar = COALESCE(?, names_ar)
           WHERE id = ? AND status = 'posted'`,
       )
-      .bind(d, preview.dueDate, cu!.id, cu!.brick_id, cu!.rep_id, subtotal, vatTotal, total, notes, store.id, inv.id),
+      .bind(d, preview.dueDate, cu!.id, cu!.brick_id, cu!.rep_id, subtotal, vatTotal, total, notes, store.id, typeof body?.namesAr === "boolean" ? Number(body.namesAr) : null, inv.id),
     db.prepare("DELETE FROM sales_invoice_lines WHERE invoice_id = ?").bind(inv.id),
     ...held.map((h) => move(h.batch_id, h.qty, "void", h.store_id)),
     ...plan.flatMap((l, i) => [
@@ -442,7 +444,8 @@ posting.post("/invoices/:id/void", canVoid, async (c) => {
 posting.post("/sample-invoices", canInvoice, async (c) => {
   const db = c.env.DB;
   const co = c.get("companyId");
-  const r = await planInvoice(c, await readJson(c), true, null);
+  const body = await readJson(c);
+  const r = await planInvoice(c, body, true, null);
   if (!r) return c.json({ error: "invalid", problems: [{ code: "store_not_found" }] }, 422);
   const { problems, preview, cu, store, d, subtotal, vatTotal, total, notes } = r;
   if (problems.length) return c.json({ error: "invalid", problems, preview }, 422);
@@ -453,9 +456,9 @@ posting.post("/sample-invoices", canInvoice, async (c) => {
   }));
   await db.batch([
     db.prepare(
-      `INSERT INTO sample_invoices (id, company_id, number, date, due_date, customer_id, store_id, lines, subtotal, vat_total, total, notes, created_by)
-       VALUES (?1, ?2, (SELECT COALESCE(MAX(number), 0) + 1 FROM sample_invoices WHERE company_id = ?2), ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
-    ).bind(id, co, d, preview.dueDate, cu!.id, store.id, JSON.stringify(lines), subtotal, vatTotal, total, notes, c.get("user").id),
+      `INSERT INTO sample_invoices (id, company_id, number, date, due_date, customer_id, store_id, lines, subtotal, vat_total, total, notes, created_by, names_ar)
+       VALUES (?1, ?2, (SELECT COALESCE(MAX(number), 0) + 1 FROM sample_invoices WHERE company_id = ?2), ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`,
+    ).bind(id, co, d, preview.dueDate, cu!.id, store.id, JSON.stringify(lines), subtotal, vatTotal, total, notes, c.get("user").id, body?.namesAr === true ? 1 : 0),
     auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "sample_invoices", entityId: id, action: "create", after: { customer: cu!.id, total, lines: lines.length } }),
   ]);
   return c.json({ id }, 201);
@@ -488,7 +491,9 @@ posting.get("/sample-invoices/:id", async (c) => {
   ).bind(c.get("companyId"), c.req.param("id"), ...scope.params).first<Record<string, unknown> & { lines: string }>();
   if (!s) return c.json({ error: "not_found" }, 404);
   const { lines, ...invoice } = s;
-  return c.json({ invoice, lines: JSON.parse(lines) });
+  const { results: names } = await c.env.DB.prepare("SELECT id, name_ar FROM products WHERE company_id = ? AND name_ar IS NOT NULL").bind(c.get("companyId")).all<{ id: string; name_ar: string }>();
+  const arabic = new Map(names.map((p) => [p.id, p.name_ar]));
+  return c.json({ invoice, lines: (JSON.parse(lines) as { productId: string }[]).map((l) => ({ ...l, productAr: arabic.get(l.productId) ?? null })) });
 });
 
 posting.post("/sample-invoices/:id/void", canInvoice, async (c) => {
@@ -507,6 +512,25 @@ posting.post("/sample-invoices/:id/void", canInvoice, async (c) => {
   ]);
   return c.json({ ok: true });
 });
+
+// Which product names a paper is printed with, Arabic or the usual ones. Nothing else in it changes.
+for (const [path, table] of [["invoices", "sales_invoices"], ["sample-invoices", "sample_invoices"]] as const) {
+  posting.post(`/${path}/:id/names`, canInvoice, async (c) => {
+    const db = c.env.DB;
+    const co = c.get("companyId");
+    const arabic = (await readJson(c))?.arabic;
+    if (typeof arabic !== "boolean") return c.json({ error: "invalid" }, 400);
+    const scope = customerScope(c);
+    const doc = await db.prepare(`SELECT d.id, d.names_ar FROM ${table} d JOIN customers cu ON cu.id = d.customer_id WHERE d.company_id = ? AND d.id = ? AND ${scope.sql}`)
+      .bind(co, c.req.param("id"), ...scope.params).first<{ id: string; names_ar: number }>();
+    if (!doc) return c.json({ error: "not_found" }, 404);
+    await db.batch([
+      db.prepare(`UPDATE ${table} SET names_ar = ? WHERE company_id = ? AND id = ?`).bind(Number(arabic), co, doc.id),
+      auditStmt(db, { companyId: co, userId: c.get("user").id, entity: table, entityId: doc.id, action: "update", before: { names_ar: doc.names_ar }, after: { names_ar: Number(arabic) } }),
+    ]);
+    return c.json({ ok: true });
+  });
+}
 
 // ───────────────────────── Receipts ─────────────────────────
 

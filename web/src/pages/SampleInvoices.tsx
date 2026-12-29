@@ -9,7 +9,7 @@ import { useI18n } from "../i18n";
 import { useCan } from "../Layout";
 import { PrintButtons } from "../print";
 import { useApi } from "../session";
-import { InvoiceLines, type InvoiceLine } from "./InvoiceView";
+import { InvoiceLines, SavedNames, type InvoiceLine } from "./InvoiceView";
 import { PrintHead } from "./DeliveryNotes";
 
 type Row = { id: string; number: number; date: string; status: string; total: number; customerId: string; customer: string; area: string | null; invoiceId: string | null; invoiceNumber: string | null };
@@ -70,6 +70,7 @@ export function SampleInvoiceView() {
             </div>
           </div>
           <p className="notice no-print">{t("sampleHint")}</p>
+          {can.invoice && i.status !== "void" && <SavedNames path={path} arabic={!!i.names_ar} lines={lines} onDone={q.reload} />}
           <article className="invoice">
             <PrintHead d={i} title={t("sampleInvoice")} number={`N-${i.number}`} />
             {i.status === "void" && <Badge value="void" />}
@@ -87,7 +88,7 @@ export function SampleInvoiceView() {
                 <div><dt>{t("brick")}</dt><dd>{[i.region, i.territory, i.brick].filter(Boolean).join(" / ") || "—"}</dd></div>
               </dl>
             </section>
-            <InvoiceLines lines={lines} total={i.total} />
+            <InvoiceLines lines={lines} total={i.total} arabic={!!i.names_ar} />
             {i.notes && <p className="muted">{i.notes}</p>}
             {i.void_reason && <p className="form-error">{t("void")}: {i.void_reason}</p>}
           </article>
