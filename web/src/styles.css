@@ -1050,3 +1050,9 @@ td.pick-col input:disabled { cursor: not-allowed; opacity: .35; }
 .doc-info .wide { grid-column: 1 / -1; }
 .sub-head { font-size: 16px; margin: 18px 0 8px; }
 @media (max-width: 640px) { .kpis.compact:has(> :nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); } .doc-info { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Pale grey fades on office printers: small text on paper is black, thin lines darker. The invoice header looks the same on screen. */
+.invoice .inv-head { --muted: #000; }
+@media print {
+  :root, .invoice { --ink: #000; --ink-2: #000; --muted: #000; --line: #8a8f93; }
+  a, .link { color: #000 !important; }
+}
