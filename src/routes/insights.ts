@@ -4,7 +4,7 @@ import { loadPace } from "../lib/pace";
 import { canSeeCost, employeeScope } from "../lib/scope";
 import type { AppEnv } from "../types";
 import { dashScope } from "./reports";
-import { areaResult, quarterOf, quarterRange } from "./targets";
+import { areaResult, LINE_VALUE, quarterOf, quarterRange } from "./targets";
 
 // The detailed half of the dashboard: what changed, who and what is behind it,
 // and what needs a decision. Read-only; figures follow the same definitions as
@@ -268,7 +268,7 @@ insights.get("/insights", async (c) => {
   // ── People ──
   const q = quarterOf(to), qr = quarterRange(q);
   const { results: tv } = await db.prepare(
-    `SELECT t.employee_id AS id, SUM(l.qty * l.unit_value) AS value FROM targets t JOIN target_lines l ON l.target_id = t.id
+    `SELECT t.employee_id AS id, SUM(${LINE_VALUE}) AS value FROM targets t JOIN target_lines l ON l.target_id = t.id
       WHERE t.company_id = ? AND t.quarter = ? AND t.status = 'approved' GROUP BY t.employee_id`,
   ).bind(co, q).all<{ id: string; value: number }>();
   const targetOf = new Map(tv.map((x) => [x.id, x.value]));

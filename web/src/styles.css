@@ -246,7 +246,7 @@ button.danger:hover { background: var(--bad-bg); }
 .quarter-pick { display: grid; gap: 8px; margin-bottom: 14px; }
 .quarter-pick .tabs { margin: 0; }
 .quarter-pick small { display: block; font-size: 11px; font-weight: 400; opacity: .8; }
-@media (max-width: 760px) { .quarter-pick .tabs:last-child { display: grid; grid-template-columns: 1fr 1fr; } }
+@media (max-width: 760px) { .quarter-pick .tabs:last-child { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .quarter-pick .tabs:last-child button { flex-direction: column; gap: 0; white-space: normal; padding-inline: 6px; } }
 .sync-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 14px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card, #fff); }
 .sync-bar.waiting { border-color: var(--brand); background: var(--brand-soft); }
 .sync-bar > div { min-width: 0; }

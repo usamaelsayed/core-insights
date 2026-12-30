@@ -18,8 +18,8 @@ type Detail = {
   employee: { id: string; name: string; code: string };
   quarter: string; from: string; to: string; month: string | null; months: string[];
   target: null | { id: string; status: string; note: string | null; chain: { name: string | null; done: boolean; current: boolean }[] };
-  lines: { productId: string; name: string; qty: number; unitValue: number }[];
-  products: { id: string; name: string; price: number }[];
+  lines: { productId: string; name: string; qty: number; unitValue: number; discountBp: number; realDiscountBp: number | null; needQty: number }[];
+  products: { id: string; name: string; price: number; recentBp: number | null }[];
   quarterResult: Result; monthResult: Result | null;
   can: { edit: boolean; submit: boolean; reopen: boolean };
 };
@@ -137,8 +137,13 @@ export function TargetDetail() {
   );
 }
 
-type Line = { productId: string; qty: string; unitValue: string };
-const toLines = (ls: Detail["lines"]): Line[] => ls.map((l) => ({ productId: l.productId, qty: String(l.qty), unitValue: String(l.unitValue / 100) }));
+const bpText = (bp: number) => `${Math.round(bp / 10) / 10}%`;
+/** Percent typed by hand, to basis points. */
+const toBp = (s: string) => Math.min(10000, Math.max(0, Math.round((Number(s) || 0) * 100)));
+const lineValue = (qty: number, unit: number, bp: number) => Math.round((qty * unit * (10000 - bp)) / 10000);
+
+type Line = { productId: string; qty: string; unitValue: string; discount: string };
+const toLines = (ls: Detail["lines"]): Line[] => ls.map((l) => ({ productId: l.productId, qty: String(l.qty), unitValue: String(l.unitValue / 100), discount: l.discountBp ? String(l.discountBp / 100) : "" }));
 
 function TargetBody({ d, path, reload }: { d: Detail; path: string; reload: () => void }) {
   const { t, lang } = useI18n();
@@ -155,7 +160,7 @@ function TargetBody({ d, path, reload }: { d: Detail; path: string; reload: () =
     filled: JSON.stringify(lines) !== JSON.stringify(toLines(d.lines)),
     title: [d.employee.name, name(d.quarter), picked ? itemsText(lang, picked) : ""].filter(Boolean).join(" · "),
     form: { lines },
-    restore: (f) => setLines(f.lines),
+    restore: (f) => setLines(f.lines.map((l: Line) => ({ ...l, discount: l.discount ?? "" }))),
     onDelete: () => { setLines(toLines(d.lines)); setSp({}, { replace: true }); },
   });
   const saveLines = async () => {
@@ -184,16 +189,16 @@ function TargetBody({ d, path, reload }: { d: Detail; path: string; reload: () =
     }
   };
   const payload = () => ({
-    lines: lines.filter((l) => l.productId && Number(l.qty) > 0).map((l) => ({ productId: l.productId, qty: Math.round(Number(l.qty)), unitValue: Math.round(Number(l.unitValue || 0) * 100) })),
+    lines: lines.filter((l) => l.productId && Number(l.qty) > 0).map((l) => ({ productId: l.productId, qty: Math.round(Number(l.qty)), unitValue: Math.round(Number(l.unitValue || 0) * 100), discountBp: toBp(l.discount) })),
   });
 
         const sold = new Map((d.quarterResult.byProduct ?? []).map((x) => [x.productId, x]));
         const soldM = new Map((d.monthResult?.byProduct ?? []).map((x) => [x.productId, x]));
         const edit = d.can.edit;
         const rows = edit
-          ? lines.map((l) => ({ ...l, name: d.products.find((p) => p.id === l.productId)?.name ?? "", qtyN: Number(l.qty) || 0, unitN: Math.round(Number(l.unitValue || 0) * 100) }))
-          : d.lines.map((l) => ({ productId: l.productId, qty: String(l.qty), unitValue: String(l.unitValue / 100), name: l.name, qtyN: l.qty, unitN: l.unitValue }));
-        const targetValue = rows.reduce((s, r) => s + r.qtyN * r.unitN, 0);
+          ? lines.map((l) => ({ ...l, name: d.products.find((p) => p.id === l.productId)?.name ?? "", qtyN: Number(l.qty) || 0, unitN: Math.round(Number(l.unitValue || 0) * 100), bp: toBp(l.discount), real: null as number | null, need: Number(l.qty) || 0, recent: d.products.find((p) => p.id === l.productId)?.recentBp ?? null }))
+          : d.lines.map((l) => ({ productId: l.productId, qty: String(l.qty), unitValue: String(l.unitValue / 100), discount: "", name: l.name, qtyN: l.qty, unitN: l.unitValue, bp: l.discountBp, real: l.realDiscountBp, need: l.needQty, recent: null as number | null }));
+        const targetValue = rows.reduce((s, r) => s + lineValue(r.qtyN, r.unitN, r.bp), 0);
         const monthTarget = Math.round(targetValue / 3);
         const used = new Set(lines.map((l) => l.productId));
         return (
@@ -238,6 +243,7 @@ function TargetBody({ d, path, reload }: { d: Detail; path: string; reload: () =
                         <th>{t("product")}</th>
                         <th className="num">{t("targetQty")}</th>
                         <th className="num">{t("unitValue")}</th>
+                        <th className="num">{t("targetDiscount")}</th>
                         <th className="num">{t("targetValue")}</th>
                         <th className="num">{t("soldQty")} · {name(d.quarter)}</th>
                         <th className="num">{t("achievement")}</th>
@@ -264,15 +270,22 @@ function TargetBody({ d, path, reload }: { d: Detail; path: string; reload: () =
                               ) : <span className="strong">{r.name}</span>}
                             </td>
                             <td className="num" data-label={t("targetQty")}>
-                              {edit ? <input className="num-in" inputMode="numeric" dir="ltr" value={r.qty} onChange={(e) => setLines(lines.map((l, j) => (j === i ? { ...l, qty: e.target.value } : l)))} /> : n(r.qtyN)}
+                              {edit ? <input className="num-in" inputMode="numeric" dir="ltr" value={r.qty} onChange={(e) => setLines(lines.map((l, j) => (j === i ? { ...l, qty: e.target.value } : l)))} /> : <div>{n(r.qtyN)}{r.need > r.qtyN && <div className="small bad-text" dir="auto">{t("needQty")} {n(r.need)} <bdi dir="ltr">(+{n(r.need - r.qtyN)})</bdi></div>}</div>}
                             </td>
                             <td className="num" data-label={t("unitValue")}>
                               {edit ? <input className="num-in" inputMode="decimal" dir="ltr" value={r.unitValue} onChange={(e) => setLines(lines.map((l, j) => (j === i ? { ...l, unitValue: e.target.value } : l)))} /> : egp(r.unitN)}
                             </td>
-                            <td className="num" data-label={t("targetValue")}>{egp(r.qtyN * r.unitN, false)}</td>
+                            <td className="num" data-label={t("targetDiscount")}>
+                              <div>
+                                {edit ? <input className="num-in" inputMode="decimal" dir="ltr" placeholder="%" aria-label={t("targetDiscount")} value={r.discount} onChange={(e) => setLines(lines.map((l, j) => (j === i ? { ...l, discount: e.target.value } : l)))} /> : bpText(r.bp)}
+                                {r.recent != null && <div className="muted small" dir="auto">{t("discountRecent")} {bpText(r.recent)}</div>}
+                                {r.real != null && <div className={`small ${r.need > r.qtyN ? "bad-text" : "muted"}`} dir="auto">{t("discountReal")} {bpText(r.real)}</div>}
+                              </div>
+                            </td>
+                            <td className="num" data-label={t("targetValue")}>{egp(lineValue(r.qtyN, r.unitN, r.bp), false)}</td>
                             <td className="num" data-label={t("soldQty")}>{n(s?.qty ?? 0)}</td>
-                            <td className="num" data-label={t("achievement")}><Pct v={pctOf(s?.qty ?? 0, r.qtyN)} /></td>
-                            {d.month && <td className="num" data-label={t("monthTarget")}>{n(Math.round(r.qtyN / 3))}</td>}
+                            <td className="num" data-label={t("achievement")}><Pct v={pctOf(s?.qty ?? 0, r.need)} /></td>
+                            {d.month && <td className="num" data-label={t("monthTarget")}>{n(Math.round(r.need / 3))}</td>}
                             {d.month && <td className="num" data-label={t("soldQty")}>{n(sm?.qty ?? 0)}</td>}
                             {edit && <td><button type="button" className="small" onClick={() => setLines(lines.filter((_, j) => j !== i))} aria-label={t("remove")}>✕</button></td>}
                           </tr>
@@ -284,7 +297,7 @@ function TargetBody({ d, path, reload }: { d: Detail; path: string; reload: () =
               ) : !edit && <p className="muted">{t("noTarget")}</p>}
               {edit && (
                 <div className="entry-actions">
-                  <button type="button" onClick={() => setLines([...lines, { productId: "", qty: "", unitValue: "" }])}>{t("addLine")}</button>
+                  <button type="button" onClick={() => setLines([...lines, { productId: "", qty: "", unitValue: "", discount: "" }])}>{t("addLine")}</button>
                   {!lines.length && <button type="button" disabled={busy} onClick={copyPrevious}>{t("targetCopy")}</button>}
                   <button type="button" disabled={busy} onClick={() => run(saveLines)}>{t("save")}</button>
                   <button type="button" className="primary" disabled={busy || !payload().lines.length} onClick={() => run(async () => {
@@ -301,6 +314,7 @@ function TargetBody({ d, path, reload }: { d: Detail; path: string; reload: () =
                   })}>{t("reopen")}</button>
                 </div>
               )}
+              {rows.some((r) => r.need > r.qtyN) && <p className="notice warn">{t("needQtyHint")}</p>}
               {error && <div className="form-error">{error}</div>}
               {edit && <p className="muted small">{t("unitValueHint")}</p>}
             </Card>

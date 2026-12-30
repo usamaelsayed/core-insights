@@ -3,6 +3,7 @@ import { crmSettings, isMonth, lastDay, monthOf, required } from "../lib/crm";
 import { settingsOn, workingDays } from "../lib/payroll";
 import { employeeScope } from "../lib/scope";
 import type { AppEnv } from "../types";
+import { myEmployee } from "./nas";
 
 /**
  * CRM reports for following up visits and doctors. A rep sees only their own
@@ -27,7 +28,8 @@ async function frame(c: C, month: string) {
        FROM employees e JOIN reps r ON r.employee_id = e.id LEFT JOIN employees m ON m.id = e.manager_id
       WHERE e.company_id = ? AND e.status = 'active' AND ${employeeScope(c, "e")} ORDER BY e.full_name`,
   ).bind(co).all<{ id: string; name: string; repId: string; manager: string | null }>();
-  const wanted = c.req.query("employeeId");
+  const asked = c.req.query("employeeId");
+  const wanted = asked === "me" ? (await myEmployee(c))?.id ?? "none" : asked;
   const chosen = wanted ? people.filter((p) => p.id === wanted) : people;
   // A rep's doctors are the areas they cover on the month's last day (or today, if sooner).
   const asOf = lastDay(month) < today() ? lastDay(month) : today();

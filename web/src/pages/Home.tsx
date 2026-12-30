@@ -25,6 +25,7 @@ type Summary = {
   pendingDoubles?: number;
 };
 type MyTarget = {
+  more?: { name: string; extra: number; discountBp: number; realDiscountBp: number }[];
   employeeId?: string; quarter?: string; month?: string;
   target: null | { quarter: number; month: number };
   quarterResult?: { sales: number; collected: number; collectionRate: number | null };
@@ -41,7 +42,7 @@ export function Home() {
   const company = useCompany();
   const base = `/c/${companyId}`;
   const from = today().slice(0, 8) + "01";
-  const dash = useApi<Dash>(`${base}/dashboard${qs({ from, to: today() })}`, true);
+  const dash = useApi<Dash>(`${base}/dashboard${qs({ from, to: today(), mine: company.role === "rep" ? "1" : undefined })}`, true);
   const inbox = useApi<Approval[]>(`${base}/approvals?box=inbox`, true);
   const scope = useApi<{ limited: boolean; areas: number | null; dottedTeam?: number; linked?: boolean }>(`${base}/my-scope`, true);
   const summary = useApi<Summary>(`${base}/crm/summary`, true);
@@ -241,6 +242,12 @@ function TargetCard({ d }: { d: MyTarget }) {
           <Bar label={`${t("quarterToDate")} (${t("egp")})`} value={Math.round(q.sales / 100)} of={Math.round(d.target.quarter / 100)} />
         </>
       ) : <p className="muted">{t("noTarget")}</p>}
+      {!!d.more?.length && (
+        <div className="notice warn">
+          <div>{t("needMore")}</div>
+          {d.more.map((x) => <div key={x.name}><b><bdi>{x.name}</bdi></b>: <bdi dir="ltr">+{n(x.extra)}</bdi> {t("units")} <span className="small">({t("discountReal")} {Math.round(x.realDiscountBp / 10) / 10}% · {t("discountPlanned")} {Math.round(x.discountBp / 10) / 10}%)</span></div>)}
+        </div>
+      )}
       <div className="kpis">
         <Kpi label={`${t("collectionRate")} · ${t("thisMonth")}`} value={rate(m.collectionRate)} sub={`${egp(m.collected, false)} ${t("egp")}`} />
         <Kpi label={`${t("collectionRate")} · ${t("quarterToDate")}`} value={rate(q.collectionRate)} sub={`${egp(q.collected, false)} ${t("egp")}`} />

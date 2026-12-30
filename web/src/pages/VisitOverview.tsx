@@ -279,7 +279,7 @@ export function VisitOverview({ d, onRep }: { d: Overview; onRep?: (id: string) 
 export function MyCoverage({ month }: { month: string }) {
   const { t } = useI18n();
   const { companyId } = useParams();
-  const q = useApi<Overview>(`/c/${companyId}/crm/reports/overview?month=${month}`, true);
+  const q = useApi<Overview>(`/c/${companyId}/crm/reports/overview?month=${month}&employeeId=me`, true);
   return (
     <Async q={q}>
       {(d) => {

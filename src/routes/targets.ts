@@ -15,6 +15,20 @@ import { myEmployee } from "./nas";
 export const targets = new Hono<AppEnv>();
 
 type C = Context<AppEnv>;
+/** Money value of a target line "l": quantity at the price after the planned average discount. */
+export const LINE_VALUE = "CAST(ROUND(l.qty * l.unit_value * (10000 - l.discount_bp) / 10000.0) AS INTEGER)";
+
+/**
+ * When the real average discount runs above the planned one, the same quantity brings in less money:
+ * needQty is how many units reach the target value at the real discount. Differences under half a point are ignored.
+ */
+export function atRealDiscount(l: { qty: number; discountBp: number }, sold?: { gross: number; billed: number }) {
+  if (!sold || sold.gross <= 0) return { realDiscountBp: null, needQty: l.qty };
+  const real = Math.round(10000 * (1 - sold.billed / sold.gross));
+  const higher = real - l.discountBp >= 50 && real < 10000;
+  return { realDiscountBp: real, needQty: higher ? Math.ceil((l.qty * (10000 - l.discountBp)) / (10000 - real)) : l.qty };
+}
+
 const invalid = (c: C, fields: Record<string, string>) => c.json({ error: "invalid", fields }, 400);
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
 const SETTERS = ["owner", "sales_manager"];
@@ -59,12 +73,12 @@ export async function areaResult(db: D1Database, co: string, repId: string, from
   const bricks = inList(br.map((b) => b.brick_id));
   const [lines, money] = await db.batch([
     db.prepare(
-      `SELECT product_id AS productId, SUM(q) AS qty, SUM(v) AS value FROM (
-         SELECT l.product_id, l.qty AS q, l.net_amount AS v FROM sales_invoice_lines l
+      `SELECT product_id AS productId, SUM(q) AS qty, SUM(v) AS value, SUM(g) AS gross, SUM(b) AS billed FROM (
+         SELECT l.product_id, l.qty AS q, l.net_amount AS v, l.qty * l.unit_price AS g, l.net_amount AS b FROM sales_invoice_lines l
            JOIN sales_invoices i ON i.id = l.invoice_id JOIN customers cu ON cu.id = i.customer_id
           WHERE i.company_id = ?1 AND i.status = 'posted' AND i.date BETWEEN ?2 AND ?3 AND cu.brick_id IN (${bricks})
          UNION ALL
-         SELECT nl.product_id, -nl.qty, -nl.net_amount FROM credit_note_lines nl
+         SELECT nl.product_id, -nl.qty, -nl.net_amount, 0, 0 FROM credit_note_lines nl
            JOIN credit_notes n ON n.id = nl.credit_note_id JOIN customers cu ON cu.id = n.customer_id
           WHERE n.company_id = ?1 AND n.status = 'posted' AND n.date BETWEEN ?2 AND ?3 AND cu.brick_id IN (${bricks})
        ) GROUP BY product_id`,
@@ -74,7 +88,7 @@ export async function areaResult(db: D1Database, co: string, repId: string, from
         WHERE r.company_id = ?1 AND r.status = 'posted' AND r.date BETWEEN ?2 AND ?3 AND cu.brick_id IN (${bricks})`,
     ).bind(co, from, to),
   ]);
-  const byProduct = lines.results as { productId: string; qty: number; value: number }[];
+  const byProduct = lines.results as { productId: string; qty: number; value: number; gross: number; billed: number }[];
   const sales = byProduct.reduce((s, x) => s + x.value, 0);
   const collected = (money.results[0] as { collected: number }).collected;
   return { byProduct, sales, collected, collectionRate: sales > 0 ? collected / sales : null };
@@ -137,12 +151,17 @@ targets.get("/targets/mine", async (c) => {
   const { from } = quarterRange(quarter);
   const month = d.slice(0, 7);
   const t = await db.prepare(
-    `SELECT t.id, COALESCE(SUM(l.qty * l.unit_value), 0) AS value FROM targets t LEFT JOIN target_lines l ON l.target_id = t.id
+    `SELECT t.id, COALESCE(SUM(${LINE_VALUE}), 0) AS value FROM targets t LEFT JOIN target_lines l ON l.target_id = t.id
       WHERE t.company_id = ? AND t.employee_id = ? AND t.quarter = ? AND t.status = 'approved' GROUP BY t.id`,
   ).bind(co, me.id, quarter).first<{ id: string; value: number }>();
   const [q, m] = [await areaResult(db, co, rep.id, from, d), await areaResult(db, co, rep.id, `${month}-01`, d)];
+  const planned = t ? (await db.prepare(
+    "SELECT l.product_id AS productId, p.name, l.qty, l.discount_bp AS discountBp FROM target_lines l JOIN products p ON p.id = l.product_id WHERE l.target_id = ? ORDER BY p.name",
+  ).bind(t.id).all<{ productId: string; name: string; qty: number; discountBp: number }>()).results : [];
+  const more = planned.map((l) => ({ ...l, ...atRealDiscount(l, q.byProduct.find((x) => x.productId === l.productId)) }))
+    .filter((l) => l.needQty > l.qty).map((l) => ({ name: l.name, extra: l.needQty - l.qty, discountBp: l.discountBp, realDiscountBp: l.realDiscountBp }));
   return c.json({
-    employeeId: me.id, quarter, month,
+    more, employeeId: me.id, quarter, month,
     target: t ? { quarter: t.value, month: Math.round(t.value / 3) } : null,
     quarterResult: { sales: q.sales, collected: q.collected, collectionRate: q.collectionRate },
     monthResult: { sales: m.sales, collected: m.collected, collectionRate: m.collectionRate },
@@ -160,7 +179,7 @@ targets.get("/targets", async (c) => {
   const { results } = await db.prepare(
     `SELECT e.id, e.full_name AS name, e.code, r.id AS repId, m.full_name AS manager, t.id AS targetId, t.status, t.note,
             (SELECT COALESCE(SUM(l.qty), 0) FROM target_lines l WHERE l.target_id = t.id) AS qty,
-            (SELECT COALESCE(SUM(l.qty * l.unit_value), 0) FROM target_lines l WHERE l.target_id = t.id) AS value,
+            (SELECT COALESCE(SUM(${LINE_VALUE}), 0) FROM target_lines l WHERE l.target_id = t.id) AS value,
             ap.full_name AS waitingOn, (q.id IS NOT NULL AND q.approver_employee_id IS NULL) AS waitingOnOwner
        FROM employees e JOIN reps r ON r.employee_id = e.id LEFT JOIN employees m ON m.id = e.manager_id
        LEFT JOIN targets t ON t.company_id = e.company_id AND t.employee_id = e.id AND t.quarter = ?2
@@ -195,14 +214,16 @@ targets.get("/targets/:employeeId/:quarter", async (c) => {
   const month = months.includes(d.slice(0, 7)) ? d.slice(0, 7) : null;
   const [lines, products, chainNames] = await db.batch([
     db.prepare(
-      `SELECT l.product_id AS productId, p.name, l.qty, l.unit_value AS unitValue FROM target_lines l JOIN products p ON p.id = l.product_id
+      `SELECT l.product_id AS productId, p.name, l.qty, l.unit_value AS unitValue, l.discount_bp AS discountBp FROM target_lines l JOIN products p ON p.id = l.product_id
         WHERE l.target_id = ? ORDER BY p.name`,
     ).bind(visible?.id ?? ""),
     // Products to choose from, with a suggested value per unit (list price, else the latest batch price).
     db.prepare(
-      `SELECT p.id, p.name, COALESCE(NULLIF(p.list_price, 0), (SELECT b.sale_price FROM batches b WHERE b.product_id = p.id ORDER BY b.expiry_date DESC LIMIT 1), 0) AS price
-         FROM products p WHERE p.company_id = ? AND p.active = 1 ORDER BY p.name`,
-    ).bind(co),
+      `SELECT p.id, p.name, COALESCE(NULLIF(p.list_price, 0), (SELECT b.sale_price FROM batches b WHERE b.product_id = p.id ORDER BY b.expiry_date DESC LIMIT 1), 0) AS price,
+              (SELECT CAST(ROUND(10000 - 10000.0 * SUM(l.net_amount) / NULLIF(SUM(l.qty * l.unit_price), 0)) AS INTEGER) FROM sales_invoice_lines l JOIN sales_invoices i ON i.id = l.invoice_id
+                WHERE i.company_id = ?1 AND i.status = 'posted' AND l.product_id = p.id AND i.date >= date(?2, '-90 days')) AS recentBp
+         FROM products p WHERE p.company_id = ?1 AND p.active = 1 ORDER BY p.name`,
+    ).bind(co, d),
     db.prepare(`SELECT id, full_name AS name FROM employees WHERE company_id = ? AND id IN (${inList((JSON.parse(visible?.chain ?? "[]") as (string | null)[]).filter((x): x is string => !!x))})`).bind(co),
   ]);
   const quarterRes = await areaResult(db, co, emp.repId, from, qEnd);
@@ -217,7 +238,8 @@ targets.get("/targets/:employeeId/:quarter", async (c) => {
     employee: { id: emp.id, name: emp.name, code: emp.code },
     quarter, from, to, month, months,
     target: visible ? { id: visible.id, status: visible.status, note: visible.note, chain } : null,
-    lines: lines.results,
+    lines: (lines.results as { productId: string; name: string; qty: number; unitValue: number; discountBp: number }[])
+      .map((l) => ({ ...l, ...atRealDiscount(l, quarterRes.byProduct.find((x) => x.productId === l.productId)) })),
     products: editable ? products.results : [],
     quarterResult: quarterRes,
     monthResult: monthRes,
@@ -225,7 +247,7 @@ targets.get("/targets/:employeeId/:quarter", async (c) => {
   });
 });
 
-/** Save the draft target (the manager). Lines: [{ productId, qty, unitValue }] — qty for the whole quarter, value in piastres. */
+/** Save the draft target (the manager). Lines: [{ productId, qty, unitValue, discountBp }] — qty for the whole quarter, price before discount in piastres. */
 targets.put("/targets/:employeeId/:quarter", async (c) => {
   const db = c.env.DB;
   const co = c.get("companyId");
@@ -238,7 +260,8 @@ targets.put("/targets/:employeeId/:quarter", async (c) => {
   const raw = Array.isArray(body?.lines) ? (body!.lines as any[]) : null;
   if (!raw) return invalid(c, { lines: "required" });
   const lines = raw.filter((l) => l && typeof l.productId === "string" && Number(l.qty) > 0);
-  if (lines.some((l) => !Number.isInteger(Number(l.qty)) || Number(l.qty) > 1_000_000 || !Number.isInteger(Number(l.unitValue)) || Number(l.unitValue) < 0 || Number(l.unitValue) > 100_000_000))
+  if (lines.some((l) => !Number.isInteger(Number(l.qty)) || Number(l.qty) > 1_000_000 || !Number.isInteger(Number(l.unitValue)) || Number(l.unitValue) < 0 || Number(l.unitValue) > 100_000_000
+    || !Number.isInteger(Number(l.discountBp ?? 0)) || Number(l.discountBp ?? 0) < 0 || Number(l.discountBp ?? 0) > 10_000))
     return invalid(c, { lines: "invalid_number" });
   if (new Set(lines.map((l) => l.productId)).size !== lines.length) return invalid(c, { lines: "duplicate" });
   if (lines.length) {
@@ -254,8 +277,8 @@ targets.put("/targets/:employeeId/:quarter", async (c) => {
       ? db.prepare("UPDATE targets SET set_by_employee_id = ? WHERE id = ?").bind(me?.id ?? null, id)
       : db.prepare("INSERT INTO targets (id, company_id, employee_id, quarter, set_by_employee_id, created_by) VALUES (?, ?, ?, ?, ?, ?)").bind(id, co, emp.id, quarter, me?.id ?? null, c.get("user").id),
     db.prepare("DELETE FROM target_lines WHERE target_id = ?").bind(id),
-    ...lines.map((l) => db.prepare("INSERT INTO target_lines (id, company_id, target_id, product_id, qty, unit_value) VALUES (?, ?, ?, ?, ?, ?)")
-      .bind(crypto.randomUUID(), co, id, l.productId, Number(l.qty), Number(l.unitValue))),
+    ...lines.map((l) => db.prepare("INSERT INTO target_lines (id, company_id, target_id, product_id, qty, unit_value, discount_bp) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(crypto.randomUUID(), co, id, l.productId, Number(l.qty), Number(l.unitValue), Number(l.discountBp ?? 0))),
     auditStmt(db, { companyId: co, userId: c.get("user").id, entity: "targets", entityId: id, action: t ? "update" : "create", after: { quarter, lines: lines.length } }),
   ]);
   return c.json({ id });
@@ -280,7 +303,7 @@ targets.post("/targets/:employeeId/:quarter/submit", async (c) => {
   const t = await loadTarget(db, co, emp.id, quarter);
   if (!t) return c.json({ error: "not_found" }, 404);
   if (t.status !== "draft") return c.json({ error: "conflict", detail: "target_locked" }, 409);
-  const sum = await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(qty * unit_value), 0) AS value FROM target_lines WHERE target_id = ?").bind(t.id).first<{ n: number; value: number }>();
+  const sum = await db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(${LINE_VALUE}), 0) AS value FROM target_lines l WHERE target_id = ?`).bind(t.id).first<{ n: number; value: number }>();
   if (!sum?.n) return invalid(c, { lines: "required" });
   const at = new Date().toISOString();
   const uid = c.get("user").id;

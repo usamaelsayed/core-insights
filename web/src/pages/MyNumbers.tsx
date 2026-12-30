@@ -9,7 +9,7 @@ import { useApi } from "../session";
 
 type Cust = { id: string; name: string; brick: string; sales: number; collected: number; balance: number; b0_30: number; b31_60: number; b61_90: number; b90: number; lastOrder: string | null; lastPayment: string | null };
 type Data = {
-  from: string; to: string;
+  from: string; to: string; hasTeam: boolean; team: boolean;
   kpis: { sales: number; collected: number; balance: number; over90: number; target: number | null; monthlyTarget: number | null };
   monthly: { m: string; sales: number; collected: number }[];
   customers: Cust[];
@@ -22,13 +22,20 @@ export function MyNumbers() {
   const { companyId } = useParams();
   const [range, setRange] = useState({ from: today().slice(0, 8) + "01", to: today() });
   const [tab, setTab] = useState<"customers" | "balances" | "products">("customers");
-  const q = useApi<Data>(`/c/${companyId}/area-numbers${qs(range)}`);
+  const [team, setTeam] = useState(false);
+  const q = useApi<Data>(`/c/${companyId}/area-numbers${qs({ ...range, team: team ? "1" : undefined })}`);
 
   return (
     <>
       <PageHead title={t("myNumbers")}>
         <DateRange from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
       </PageHead>
+      {q.data?.hasTeam && (
+        <div className="tabs">
+          <button className={team ? "" : "active"} onClick={() => setTeam(false)}>{t("numbersMine")}</button>
+          <button className={team ? "active" : ""} onClick={() => setTeam(true)}>{t("numbersTeam")}</button>
+        </div>
+      )}
       <Async q={q}>
         {(d) => {
           const k = d.kpis;
@@ -38,8 +45,8 @@ export function MyNumbers() {
               <div className="kpis compact">
                 <Kpi label={t("sales")} value={egp(k.sales, false)} sub={t("egp")} />
                 <Kpi label={t("collected")} value={egp(k.collected, false)} sub={t("egp")} />
-                <Kpi label={t("collectionTarget")} value={k.target != null ? egp(k.target, false) : "—"}
-                  sub={ach != null ? `${t("achievement")} ${Math.round(ach * 100)}%` : t("noTargetSet")} tone={ach == null ? undefined : ach >= 1 ? "good" : ach >= 0.8 ? "warn" : "bad"} />
+                {!d.team && <Kpi label={t("collectionTarget")} value={k.target != null ? egp(k.target, false) : "—"}
+                  sub={ach != null ? `${t("achievement")} ${Math.round(ach * 100)}%` : t("noTargetSet")} tone={ach == null ? undefined : ach >= 1 ? "good" : ach >= 0.8 ? "warn" : "bad"} />}
                 <Kpi label={t("arTotal")} value={egp(k.balance, false)} sub={t("egp")} />
                 <Kpi label={t("over90")} value={egp(k.over90, false)} tone={k.over90 ? "bad" : undefined} sub={t("egp")} />
               </div>

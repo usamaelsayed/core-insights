@@ -35,6 +35,23 @@ async function repScope(c: Context<AppEnv>, repId: string, from: string, to: str
   return { sql: `cu.brick_id IN (${quote(bricks)})`, params: [] as (string | number)[] };
 }
 
+/**
+ * A rep who also leads a team as a dotted-line manager still has an area and targets of their own.
+ * Their personal numbers count only the areas they cover today. null: nobody else in reach, nothing to separate.
+ */
+async function ownScope(c: Context<AppEnv>) {
+  if (c.get("role") !== "rep" || (c.get("scope")?.employees?.length ?? 0) < 2) return null;
+  const me = await myEmployee(c);
+  const { results } = await c.env.DB
+    .prepare(
+      `SELECT DISTINCT a.brick_id FROM rep_brick_assignments a JOIN reps r ON r.id = a.rep_id
+        WHERE a.company_id = ?1 AND r.employee_id = ?2 AND a.valid_from <= ?3 AND (a.valid_to IS NULL OR a.valid_to >= ?3)`,
+    )
+    .bind(c.get("companyId"), me?.id ?? "", today())
+    .all<{ brick_id: string }>();
+  return { sql: `cu.brick_id IN (${quote(results.map((r) => r.brick_id))})`, params: [] as (string | number)[] };
+}
+
 /** The period, rep filter and customer reach shared by the dashboard and its detailed sections. */
 export async function dashScope(c: Context<AppEnv>) {
   const from = isoDate(c.req.query("from"), yearStart());
@@ -42,7 +59,7 @@ export async function dashScope(c: Context<AppEnv>) {
   // A manager may narrow everything to one rep's area.
   const reps = await visibleReps(c);
   const repId = c.req.query("repId");
-  const scope = repId ? await repScope(c, repId, from, to, reps) : customerScope(c);
+  const scope = repId ? await repScope(c, repId, from, to, reps) : (c.req.query("mine") === "1" && (await ownScope(c))) || customerScope(c);
   // With a rep chosen, a document counts only if that rep covered its customer's area on the document's date.
   const docScope = (a: string) =>
     repId
@@ -288,7 +305,10 @@ reports.get("/area-numbers", async (c) => {
   const co = c.get("companyId");
   const to = isoDate(c.req.query("to"), today());
   const from = isoDate(c.req.query("from"), `${to.slice(0, 7)}-01`);
-  const scope = customerScope(c);
+  // The rep's own area unless the whole team is asked for. The collection target is personal, so it never sits next to the team's money.
+  const own = await ownScope(c);
+  const team = !!own && c.req.query("team") === "1";
+  const scope = own && !team ? own : customerScope(c);
   const me = await myEmployee(c);
   const [target, monthly, customers, products] = await db.batch([
     db.prepare("SELECT collection_target AS target FROM employees WHERE company_id = ? AND id = ?").bind(co, me?.id ?? ""),
@@ -330,9 +350,9 @@ reports.get("/area-numbers", async (c) => {
     .filter((r) => r.sales || r.collected || r.balance);
   const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((s, r) => s + f(r), 0);
   const months = monthsBetween(from, to);
-  const t = (target.results[0] as { target: number | null } | undefined)?.target ?? null;
+  const t = team ? null : (target.results[0] as { target: number | null } | undefined)?.target ?? null;
   return c.json({
-    from, to,
+    from, to, hasTeam: !!own, team,
     kpis: {
       sales: sum((r) => r.sales), collected: sum((r) => r.collected), balance: sum((r) => r.balance), over90: sum((r) => r.b90),
       target: t != null ? t * months : null, monthlyTarget: t,
