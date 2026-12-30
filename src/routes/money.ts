@@ -435,7 +435,7 @@ money.get("/cash-position", financeRead, async (c) => {
   const accounts = Object.keys(ACCOUNTS).map((method) => {
     const { inflow = 0, outflow = 0, moved = 0 } = results.find((r) => r.account === method) ?? {};
     return { method, inflow, outflow, moved, balance: (method === "cash" ? comp!.opening_cash : 0) + inflow - outflow + moved };
-  }).filter((a) => a.method === "cash" || a.inflow || a.outflow || a.moved);
+  });
   const chequesInHand = await db
     .prepare("SELECT COALESCE(SUM(amount),0) AS n FROM receipts WHERE company_id = ? AND status = 'posted' AND method = 'cheque' AND cheque_status IN ('received','deposited')")
     .bind(co)
