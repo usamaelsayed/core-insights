@@ -43,6 +43,7 @@ export function quarterRange(q: string) {
   const last = new Date(Date.UTC(y, m0 + 2, 0)).getUTCDate();
   return { from: `${y}-${mm(m0)}-01`, to: `${y}-${mm(m0 + 2)}-${last}`, months: [0, 1, 2].map((i) => `${y}-${mm(m0 + i)}`) };
 }
+const quarterBefore = (q: string) => (q.endsWith("Q1") ? `${+q.slice(0, 4) - 1}-Q4` : `${q.slice(0, 6)}${+q.slice(6) - 1}`);
 const monthEnd = (m: string) => `${m}-${new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)).getUTCDate()}`;
 
 const seesEmployee = (c: C, id: string) => {
@@ -63,12 +64,13 @@ const inList = (ids: string[]) => (ids.length ? ids.map((i) => `'${i.replace(/'/
 
 /**
  * What was sold (net of returns) and collected in a rep's area between two dates:
- * customers in the bricks the rep covered at any point in that period.
+ * customers in the bricks the rep covered at any point in that period (or in "covered", when given:
+ * what the area of one quarter sold in the quarter before).
  */
-export async function areaResult(db: D1Database, co: string, repId: string, from: string, to: string) {
+export async function areaResult(db: D1Database, co: string, repId: string, from: string, to: string, covered = { from, to }) {
   const { results: br } = await db
     .prepare("SELECT DISTINCT brick_id FROM rep_brick_assignments WHERE company_id = ?1 AND rep_id = ?2 AND valid_from <= ?4 AND (valid_to IS NULL OR valid_to >= ?3)")
-    .bind(co, repId, from, to)
+    .bind(co, repId, covered.from, covered.to)
     .all<{ brick_id: string }>();
   const bricks = inList(br.map((b) => b.brick_id));
   const [lines, money] = await db.batch([
@@ -175,6 +177,7 @@ targets.get("/targets", async (c) => {
   const quarter = isQuarter(c.req.query("quarter")) ? c.req.query("quarter")! : quarterOf(today());
   const { from, to } = quarterRange(quarter);
   const end = to < today() ? to : today();
+  const prev = quarterRange(quarterBefore(quarter));
   const isRep = c.get("role") === "rep";
   const { results } = await db.prepare(
     `SELECT e.id, e.full_name AS name, e.code, r.id AS repId, m.full_name AS manager, t.id AS targetId, t.status, t.note,
@@ -191,10 +194,10 @@ targets.get("/targets", async (c) => {
   for (const r of results) {
     // A rep sees only an approved target.
     const hide = isRep && r.status !== "approved";
-    const res = await areaResult(db, co, r.repId, from, end);
-    rows.push({ ...r, ...(hide ? { status: null, value: 0, qty: 0, targetId: null } : {}), sales: res.sales, collected: res.collected, collectionRate: res.collectionRate });
+    const [res, before] = await Promise.all([areaResult(db, co, r.repId, from, end), areaResult(db, co, r.repId, prev.from, prev.to, { from, to })]);
+    rows.push({ ...r, ...(hide ? { status: null, value: 0, qty: 0, targetId: null } : {}), sales: res.sales, collected: res.collected, collectionRate: res.collectionRate, previousSales: before.sales });
   }
-  return c.json({ quarter, from, to, canSet: SETTERS.includes(c.get("role")), rows });
+  return c.json({ quarter, previousQuarter: quarterBefore(quarter), from, to, canSet: SETTERS.includes(c.get("role")), rows });
 });
 
 /** One rep's target for a quarter: lines, achievement for the quarter and the current month, approvals. */
@@ -227,6 +230,9 @@ targets.get("/targets/:employeeId/:quarter", async (c) => {
     db.prepare(`SELECT id, full_name AS name FROM employees WHERE company_id = ? AND id IN (${inList((JSON.parse(visible?.chain ?? "[]") as (string | null)[]).filter((x): x is string => !!x))})`).bind(co),
   ]);
   const quarterRes = await areaResult(db, co, emp.repId, from, qEnd);
+  // What this quarter's area sold in the quarter before: the base for setting the target.
+  const previousQuarter = quarterBefore(quarter), pr = quarterRange(previousQuarter);
+  const previousResult = await areaResult(db, co, emp.repId, pr.from, pr.to, { from, to });
   const monthRes = month ? await areaResult(db, co, emp.repId, `${month}-01`, monthEnd(month) < d ? monthEnd(month) : d) : null;
   const names = new Map((chainNames.results as { id: string; name: string }[]).map((x) => [x.id, x.name]));
   const chain = (JSON.parse(visible?.chain ?? "[]") as (string | null)[]).map((id, i) => ({
@@ -242,6 +248,7 @@ targets.get("/targets/:employeeId/:quarter", async (c) => {
       .map((l) => ({ ...l, ...atRealDiscount(l, quarterRes.byProduct.find((x) => x.productId === l.productId)) })),
     products: editable ? products.results : [],
     quarterResult: quarterRes,
+    previousQuarter, previousResult,
     monthResult: monthRes,
     can: { edit: editable, submit: editable && !!visible && (lines.results.length > 0), reopen: role === "owner" && visible?.status === "approved" },
   });
