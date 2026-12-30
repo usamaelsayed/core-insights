@@ -90,7 +90,7 @@ export function SampleInvoiceView() {
                 <div><dt>{t("brick")}</dt><dd>{[i.region, i.territory, i.brick].filter(Boolean).join(" / ") || "—"}</dd></div>
               </dl>
             </section>
-            <InvoiceLines lines={lines} total={i.total} arabic={!!i.names_ar} />
+            <InvoiceLines lines={lines} total={i.total} arabic={!!i.names_ar} previous={i.previousBalance} />
             {i.notes && <p className="muted">{i.notes}</p>}
             {i.void_reason && <p className="form-error">{t("void")}: {i.void_reason}</p>}
           </article>

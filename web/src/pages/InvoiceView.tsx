@@ -56,7 +56,7 @@ export function SavedNames({ path, arabic, lines, onDone }: { path: string; arab
 }
 
 /** The items and totals, as printed on invoices and sample invoices. */
-export function InvoiceLines({ lines, total, arabic = false }: { lines: InvoiceLine[]; total: number; arabic?: boolean }) {
+export function InvoiceLines({ lines, total, arabic = false, previous }: { lines: InvoiceLine[]; total: number; arabic?: boolean; previous?: number | null }) {
   const { t } = useI18n();
   const subtotal = lines.reduce((s, l) => s + l.net, 0);
   const vat = lines.reduce((s, l) => s + l.vat, 0);
@@ -85,6 +85,9 @@ export function InvoiceLines({ lines, total, arabic = false }: { lines: InvoiceL
         <div><span>{t("subtotal")}</span><span className="num">{egp(subtotal)}</span></div>
         {vat > 0 && <div><span>{t("vat")}</span><span className="num">{egp(vat)}</span></div>}
         <div className="grand"><span>{t("total")} ({t("egp")})</span><span className="num">{egp(total)}</span></div>
+        {/* What the customer owed before this invoice, and with it. A minus is money in their favour. */}
+        {previous != null && <div><span>{t(previous < 0 ? "prevCredit" : "prevBalance")}</span><span className="num">{egp(Math.abs(previous))}</span></div>}
+        {!!previous && <div className="grand"><span>{t(total + previous < 0 ? "leftCredit" : "totalDue")} ({t("egp")})</span><span className="num">{egp(Math.abs(total + previous))}</span></div>}
       </div>
     </>
   );
@@ -133,7 +136,7 @@ export function InvoiceView() {
                   <div><dt>{t("brick")}</dt><dd>{[i.region, i.territory, i.brick].filter(Boolean).join(" / ") || "—"}</dd></div>
                 </dl>
               </section>
-              <InvoiceLines lines={lines} total={i.total} arabic={!!i.names_ar} />
+              <InvoiceLines lines={lines} total={i.total} arabic={!!i.names_ar} previous={i.previousBalance} />
               {i.notes && <p className="muted">{i.notes}</p>}
               {i.void_reason && <p className="form-error">{t("void")}: {i.void_reason}</p>}
             </article>

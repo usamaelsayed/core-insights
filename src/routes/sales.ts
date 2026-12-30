@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { balanceBefore } from "../lib/balance";
 import { canSeeCost, customerScope, isoDate } from "../lib/scope";
 import type { AppEnv } from "../types";
 import { UNUSED_CUSTOMER } from "./masters";
@@ -55,7 +56,7 @@ sales.get("/customers/:id", async (c) => {
          UNION ALL SELECT 'credit_note', id, number, date, 0, total, reason FROM credit_notes WHERE customer_id = ?1 AND status = 'posted'
          UNION ALL SELECT 'receipt', id, number, date, 0, amount, method || COALESCE(' · ' || reference, '') FROM receipts
           WHERE customer_id = ?1 AND status = 'posted' AND COALESCE(cheque_status,'') <> 'bounced'
-       ) ORDER BY date, kind = 'receipt', number`,
+       ) ORDER BY date, CASE kind WHEN 'invoice' THEN 0 WHEN 'credit_note' THEN 1 ELSE 2 END, LENGTH(number), number`,
     )
     .bind(c.req.param("id"))
     .all<{ kind: string; date: string; debit: number; credit: number }>();
@@ -122,8 +123,9 @@ sales.get("/invoices/:id", async (c) => {
         WHERE i.company_id = ? AND i.id = ? AND ${scope.sql}`,
     )
     .bind(c.get("companyId"), c.req.param("id"), ...scope.params)
-    .first();
+    .first<Record<string, unknown> & { id: string; customer_id: string; date: string; number: string; status: string }>();
   if (!inv) return c.json({ error: "not_found" }, 404);
+  const previousBalance = inv.status === "posted" ? await balanceBefore(db, { customerId: inv.customer_id, date: inv.date, number: inv.number, skipId: inv.id }) : null;
   const cost = canSeeCost(c);
   const { results: lines } = await db
     .prepare(
@@ -135,7 +137,7 @@ sales.get("/invoices/:id", async (c) => {
     )
     .bind(c.req.param("id"))
     .all();
-  return c.json({ invoice: inv, lines });
+  return c.json({ invoice: { ...inv, previousBalance }, lines });
 });
 
 sales.get("/receipts", async (c) => {

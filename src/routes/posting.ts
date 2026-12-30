@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { balanceBefore } from "../lib/balance";
 import { auditStmt, requireRole } from "../lib/guard";
 import { customerScope } from "../lib/scope";
 import { readJson, str } from "../lib/validate";
@@ -488,12 +489,13 @@ posting.get("/sample-invoices/:id", async (c) => {
        LEFT JOIN bricks b ON b.id = cu.brick_id LEFT JOIN territories t ON t.id = b.territory_id LEFT JOIN regions rg ON rg.id = t.region_id
        LEFT JOIN stores st ON st.id = s.store_id LEFT JOIN reps sr ON sr.id = st.rep_id LEFT JOIN sales_invoices i ON i.id = s.invoice_id
       WHERE s.company_id = ? AND s.id = ? AND ${scope.sql}`,
-  ).bind(c.get("companyId"), c.req.param("id"), ...scope.params).first<Record<string, unknown> & { lines: string }>();
+  ).bind(c.get("companyId"), c.req.param("id"), ...scope.params).first<Record<string, unknown> & { lines: string; customer_id: string; date: string; status: string; invoice_id: string | null }>();
   if (!s) return c.json({ error: "not_found" }, 404);
   const { lines, ...invoice } = s;
   const { results: names } = await c.env.DB.prepare("SELECT id, name_ar FROM products WHERE company_id = ? AND name_ar IS NOT NULL").bind(c.get("companyId")).all<{ id: string; name_ar: string }>();
   const arabic = new Map(names.map((p) => [p.id, p.name_ar]));
-  return c.json({ invoice, lines: (JSON.parse(lines) as { productId: string }[]).map((l) => ({ ...l, productAr: arabic.get(l.productId) ?? null })) });
+  const previousBalance = s.status === "void" ? null : await balanceBefore(c.env.DB, { customerId: s.customer_id, date: s.date, number: null, skipId: s.invoice_id });
+  return c.json({ invoice: { ...invoice, previousBalance }, lines: (JSON.parse(lines) as { productId: string }[]).map((l) => ({ ...l, productAr: arabic.get(l.productId) ?? null })) });
 });
 
 posting.post("/sample-invoices/:id/void", canInvoice, async (c) => {
