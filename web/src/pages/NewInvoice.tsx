@@ -9,6 +9,7 @@ import { useI18n, useProblems } from "../i18n";
 import { useApi } from "../session";
 import { DateInput } from "../components/DateInput";
 import { NamesPicker } from "./InvoiceView";
+import { draftDate, FreshForm, itemsText, useDraft } from "../components/drafts";
 
 type Product = { id: string; name: string; nameAr: string | null; vatBp: number; onHand: number; batches: { id: string; batchNo: string; expiryDate: string; onHand: number; salePrice: number }[] };
 type Line = { key: number; productId: string; qty: string; discount: string; price: string; batchId: string; overrideReason: string };
@@ -29,7 +30,11 @@ type Saved = { invoice: Record<string, any>; lines: { productId: string; batchId
  * `sample`: a sample invoice instead, which is only a paper. invoices/new?sample=<id> turns one into a real invoice.
  */
 export function NewInvoice({ sample = false }: { sample?: boolean }) {
-  const { t } = useI18n();
+  return <FreshForm><InvoiceForm sample={sample} /></FreshForm>;
+}
+
+function InvoiceForm({ sample }: { sample: boolean }) {
+  const { t, lang } = useI18n();
   const problemText = useProblems();
   const { companyId, invoiceId: editId } = useParams();
   const [params] = useSearchParams();
@@ -50,6 +55,11 @@ export function NewInvoice({ sample = false }: { sample?: boolean }) {
   const [problems, setProblems] = useState<Problem[]>([]);
   const [busy, setBusy] = useState(false);
 
+  // What the form starts from (an invoice, a sample, a customer) still has to load.
+  const fromCustomer = params.get("customer");
+  const fromSample = !editId && !sample ? params.get("sample") : null;
+  const [ready, setReady] = useState(!editId && !fromSample && !fromCustomer);
+
   // Changing an invoice: start from what it holds now (same batches, prices and discounts).
   const [loaded, setLoaded] = useState(!editId);
   useEffect(() => {
@@ -64,15 +74,15 @@ export function NewInvoice({ sample = false }: { sample?: boolean }) {
       ...blank(), productId: l.productId, qty: String(l.qty), price: String(l.unitPrice / 100),
       discount: l.discountBp ? String(l.discountBp / 100) : "", batchId: l.batchId, overrideReason: l.overrideReason ?? "",
     })));
-    api<EntryCustomer>(`${base}/entry/customers/${s.invoice.customer_id}`).then(setCustomer, () => {});
+    api<EntryCustomer>(`${base}/entry/customers/${s.invoice.customer_id}`).then(setCustomer, () => {}).finally(() => setReady(true));
   }, [saved.data, loaded, base, companyId]);
 
   // Turning a sample into a real invoice: same customer, items, prices and discounts.
   // Batches are picked again, since the goods only leave the store now.
-  const sampleId = !editId && !sample ? params.get("sample") : null;
+  const [sampleId, setSampleId] = useState(fromSample);
   useEffect(() => {
-    if (!sampleId) return;
-    api<{ invoice: Record<string, any>; lines: { productId: string; qty: number; unitPrice: number; discountBp: number }[] }>(`${base}/sample-invoices/${sampleId}`).then((s) => {
+    if (!fromSample) return;
+    api<{ invoice: Record<string, any>; lines: { productId: string; qty: number; unitPrice: number; discountBp: number }[] }>(`${base}/sample-invoices/${fromSample}`).then((s) => {
       const merged: { productId: string; qty: number; unitPrice: number; discountBp: number }[] = [];
       for (const l of s.lines) {
         const same = merged.find((m) => m.productId === l.productId && m.unitPrice === l.unitPrice && m.discountBp === l.discountBp);
@@ -83,14 +93,27 @@ export function NewInvoice({ sample = false }: { sample?: boolean }) {
       setNamesAr(!!s.invoice.names_ar);
       setLines(merged.map((l) => ({ ...blank(), productId: l.productId, qty: String(l.qty), price: String(l.unitPrice / 100), discount: l.discountBp ? String(l.discountBp / 100) : "" })));
       return api<EntryCustomer>(`${base}/entry/customers/${s.invoice.customer_id}`).then(setCustomer);
-    }).catch((e) => setProblems([{ code: e instanceof ApiError ? e.message : String(e) }]));
-  }, [base, sampleId]);
+    }).catch((e) => setProblems([{ code: e instanceof ApiError ? e.message : String(e) }])).finally(() => setReady(true));
+  }, [base, fromSample]);
 
   // Opened from a customer card: start with that customer.
   useEffect(() => {
-    const id = params.get("customer");
-    if (id) api<EntryCustomer>(`${base}/entry/customers/${id}`).then(setCustomer, () => {});
-  }, [base, params]);
+    if (fromCustomer) api<EntryCustomer>(`${base}/entry/customers/${fromCustomer}`).then(setCustomer, () => {}).finally(() => setReady(true));
+  }, [base, fromCustomer]);
+
+  const picked = lines.filter((l) => l.productId || l.qty);
+  const draft = useDraft({
+    kind: sample ? "sample" : "invoice", refId: editId ?? null, ready,
+    filled: !!editId || !!fromSample || (!!customer && customer.id !== fromCustomer) || picked.length > 0 || !!notes.trim(),
+    title: [customer?.name, picked.length ? itemsText(lang, picked.length) : ""].filter(Boolean).join(" · "),
+    form: { customerId: customer?.id ?? null, storeId, date: editId ? date : draftDate(date), notes, namesAr, creditReason, sampleId, lines: lines.map(({ key, ...l }) => l) },
+    restore: async (f) => {
+      setStoreId(f.storeId); setDate(f.date ?? today()); setNotes(f.notes); setNamesAr(f.namesAr); setCreditReason(f.creditReason); setSampleId(f.sampleId);
+      setLines(f.lines.length ? f.lines.map((l) => ({ ...blank(), ...l })) : [blank()]);
+      setCustomer(f.customerId ? await api<EntryCustomer>(`${base}/entry/customers/${f.customerId}`).catch(() => null) : null);
+    },
+    onDelete: () => nav(editId ? `../invoices/${editId}` : sample ? "../sample-invoices" : "../invoices", { replace: true }),
+  });
 
   const payload = useMemo(() => ({
     customerId: customer?.id,
@@ -137,7 +160,8 @@ export function NewInvoice({ sample = false }: { sample?: boolean }) {
   async function post() {
     setBusy(true);
     try {
-      const r = await api<{ id: string }>(sample ? `${base}/sample-invoices` : editId ? `${base}/invoices/${editId}` : `${base}/invoices`, { method: editId ? "PUT" : "POST", body: { ...payload, namesAr } });
+      const r = await api<{ id: string }>(sample ? `${base}/sample-invoices` : editId ? `${base}/invoices/${editId}` : `${base}/invoices`, { method: editId ? "PUT" : "POST", body: { ...payload, namesAr }, draft: await draft.claim() });
+      draft.done();
       nav(`../${sample ? "sample-invoices" : "invoices"}/${r.id}`, { replace: true });
     } catch (e) {
       if (e instanceof ApiError) setProblems(e.body?.problems ?? [{ code: e.message }]);
@@ -153,7 +177,7 @@ export function NewInvoice({ sample = false }: { sample?: boolean }) {
   const nameOf = (p: Product) => (namesAr && p.nameAr) || p.name;
   const over = !sample && preview?.creditStatus === "over_limit";
   const blocking = problems.filter((p) => p.code !== "credit_limit");
-  const ready = !!preview && !blocking.length && (!over || (preview.canOverrideCredit && creditReason.trim().length > 0));
+  const canPost = !!preview && !blocking.length && (!over || (preview.canOverrideCredit && creditReason.trim().length > 0));
 
   return (
     <>
@@ -162,6 +186,7 @@ export function NewInvoice({ sample = false }: { sample?: boolean }) {
           onChange={(id) => { setStoreId(id); setLines((ls) => (editId ? ls.map((l) => ({ ...l, batchId: "", overrideReason: "" })) : [blank()])); }} />
         <label>{t("date")} <DateInput value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
       </PageHead>
+      {draft.bar}
 
       {editId && <p className="notice">{t("editInvoiceNote")}</p>}
       {sample && <p className="notice">{t("sampleHint")}</p>}
@@ -255,7 +280,7 @@ export function NewInvoice({ sample = false }: { sample?: boolean }) {
             </>
           )}
           <div className="entry-actions">
-            <button className="primary" disabled={!ready || busy || !loaded} onClick={post}>{busy ? t("posting") : editId ? t("saveInvoiceEdit") : sample ? t("saveSample") : t("postInvoice")}</button>
+            <button className="primary" disabled={!canPost || busy || !loaded} onClick={post}>{busy ? t("posting") : editId ? t("saveInvoiceEdit") : sample ? t("saveSample") : t("postInvoice")}</button>
           </div>
         </Card>
       )}

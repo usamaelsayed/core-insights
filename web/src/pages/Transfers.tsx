@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { VoidButton } from "../components/entry";
 import { mainStoreId, useStoreLabel, useStores } from "../components/stores";
@@ -10,6 +10,7 @@ import { useCompany } from "../Layout";
 import { useApi } from "../session";
 import { ask } from "../components/dialog";
 import { DateInput } from "../components/DateInput";
+import { draftDate, Drafts, FreshForm, itemsText, useDraft } from "../components/drafts";
 
 export type Transfer = {
   id: string; number: string; date: string; status: "sent" | "received" | "cancelled"; short: number; notes: string | null; receiveNote: string | null;
@@ -51,7 +52,10 @@ export function Transfers() {
   const list = useApi<Transfer[]>(`${base}/transfers`);
   const stores = useStores(base);
   const label = useStoreLabel();
-  const [open, setOpen] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const [adding, setOpen] = useState(false);
+  const open = adding || params.has("draft");
+  const close = () => { setOpen(false); setParams({}, { replace: true }); };
   const canSend = role === "owner" || role === "sales_manager";
   const name = (x: Transfer, side: "from" | "to") => label({ name: side === "from" ? x.fromName : x.toName, kind: (side === "from" ? x.fromKind : x.toKind) as never });
 
@@ -68,7 +72,8 @@ export function Transfers() {
         {canSend && !open && <button className="primary" onClick={() => setOpen(true)}>{t("newTransfer")}</button>}
       </PageHead>
       <p className="muted small">{t("transfersHint")}</p>
-      {open && <TransferForm base={base} companyId={companyId!} onDone={() => { setOpen(false); list.reload(); stores.reload(); }} onCancel={() => setOpen(false)} />}
+      {open && <FreshForm><TransferForm base={base} companyId={companyId!} onDone={() => { close(); list.reload(); stores.reload(); }} onCancel={close} /></FreshForm>}
+      {canSend && <Drafts kinds={["transfer"]} />}
       <Async q={list}>
         {(rows) => (
           <Table rows={rows} cols={[
@@ -93,7 +98,7 @@ export function Transfers() {
 let k = 1;
 
 function TransferForm({ base, companyId, onDone, onCancel }: { base: string; companyId: string; onDone: () => void; onCancel: () => void }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const problemText = useProblems();
   const stores = useStores(base);
   const label = useStoreLabel();
@@ -109,13 +114,24 @@ function TransferForm({ base, companyId, onDone, onCancel }: { base: string; com
   const toStore = usable.find((s) => s.id === to);
   const set = (key: number, p: Partial<{ batchId: string; qty: string }>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...p } : l)));
 
+  const picked = lines.filter((l) => l.batchId || l.qty).length;
+  const draft = useDraft({
+    kind: "transfer", ready: true, filled: picked > 0 || !!to || !!notes.trim(),
+    title: [toStore && label(toStore), picked ? itemsText(lang, picked) : ""].filter(Boolean).join(" · "),
+    form: { from, to, date: draftDate(date), notes, lines: lines.map(({ key, ...l }) => l) },
+    restore: (f) => { setFrom(f.from); setTo(f.to); setDate(f.date ?? today()); setNotes(f.notes); setLines(f.lines.map((l) => ({ ...l, key: k++ }))); },
+    onDelete: onCancel,
+  });
+
   async function submit() {
     setBusy(true);
     setProblems([]);
     try {
       await api(`${base}/transfers`, {
+        draft: await draft.claim(),
         body: { date, fromStore: from, toStore: to, notes: notes || undefined, lines: lines.filter((l) => l.batchId).map((l) => ({ batchId: l.batchId, qty: Number(l.qty) })) },
       });
+      draft.done();
       onDone();
     } catch (e) {
       if (e instanceof ApiError) setProblems(e.body?.problems ?? [{ code: e.message }]);
@@ -126,6 +142,7 @@ function TransferForm({ base, companyId, onDone, onCancel }: { base: string; com
 
   return (
     <Card title={t("newTransfer")}>
+      {draft.bar}
       <div className="entity-form">
         <label><span>{t("date")}</span><DateInput value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
         <label><span>{t("trFrom")}</span>
@@ -155,7 +172,7 @@ function TransferForm({ base, companyId, onDone, onCancel }: { base: string; com
       <button type="button" className="link add-line" onClick={() => setLines((ls) => [...ls, { key: k++, batchId: "", qty: "" }])}>{t("addLine")}</button>
       {problems.length > 0 && <ul className="problems">{problemText(problems).map((p) => <li key={p}>{p}</li>)}</ul>}
       <div className="entry-actions">
-        <button type="button" onClick={onCancel}>{t("cancel")}</button>
+        <button type="button" onClick={onCancel}>{t(draft.has ? "close" : "cancel")}</button>
         <button className="primary" disabled={busy || !to || !lines.some((l) => l.batchId && Number(l.qty) > 0)} onClick={submit}>{busy ? t("posting") : t("sendTransfer")}</button>
       </div>
     </Card>

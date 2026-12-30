@@ -5,6 +5,7 @@ import { PeriodChips, usePeriod } from "../components/period";
 import { Async, Badge, DateRange, PageHead, sum, Table, type Col } from "../components/ui";
 import { date, egp } from "../format";
 import { useI18n } from "../i18n";
+import { Drafts } from "../components/drafts";
 import { useCan } from "../Layout";
 import { useApi } from "../session";
 import { useStoreLabel } from "../components/stores";
@@ -41,6 +42,7 @@ export function Invoices() {
         <DateRange from={p.range.from} to={p.range.to} onChange={p.set} />
         {can.invoice && <Link className="button primary" to="new">{t("newInvoice")}</Link>}
       </PageHead>
+      <Drafts kinds={["invoice"]} />
       <PeriodChips range={p.range} set={p.set} />
       {p.everything(dq) && <p className="muted small">{t("searchAllDates")}</p>}
       <Async q={res}>{(rows) => (

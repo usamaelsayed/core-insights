@@ -241,6 +241,13 @@ button.danger:hover { background: var(--bad-bg); }
 .names-opts button { border: 0; border-radius: 0; background: none; min-width: 84px; min-height: 40px; }
 .names-opts button[aria-pressed="true"] { background: var(--brand); color: #fff; font-weight: 600; }
 .names-pick .notice { margin: 8px 0 0; }
+.draft-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 10px; font-size: 13px; }
+.card:has(> .draft-list) { margin-bottom: 14px; }
+.draft-list { list-style: none; margin: 0; padding: 0; }
+.draft-list li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.draft-list li:first-child { border-top: 0; }
+.draft-list li > a:first-child { flex: 1; min-width: 0; color: inherit; }
+.draft-list li > a:first-child .small { display: block; }
 .notes { display: grid; gap: 6px; margin-top: 14px; color: var(--ink-2); font-size: 13px; }
 .entry-totals { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; margin-top: 16px; align-items: start; }
 .entry-actions { display: flex; justify-content: flex-end; margin-top: 16px; }

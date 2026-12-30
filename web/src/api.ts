@@ -1,16 +1,17 @@
 // Small fetch wrapper. Every write is JSON (the API refuses anything else).
+// `draft`: the unfinished form this post completes; the server removes it, and refuses it a second time.
 export class ApiError extends Error {
   constructor(public status: number, public body: any) {
     super(body?.message ?? body?.error ?? `HTTP ${status}`);
   }
 }
 
-export async function api<T = any>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function api<T = any>(path: string, init: { method?: string; body?: unknown; draft?: string } = {}): Promise<T> {
   const method = init.method ?? (init.body === undefined ? "GET" : "POST");
   const res = await fetch(`/api${path}`, {
     method,
     // The server refuses any change not marked as JSON (its cross-site protection), a DELETE without a body included.
-    headers: method === "GET" ? {} : { "content-type": "application/json" },
+    headers: method === "GET" ? {} : { "content-type": "application/json", ...(init.draft ? { "x-draft": init.draft } : {}) },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
     credentials: "same-origin",
   });

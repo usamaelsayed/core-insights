@@ -6,6 +6,7 @@ import { useStoreLabel } from "../components/stores";
 import { Async, Badge, PageHead, Table, type Col } from "../components/ui";
 import { date, egp } from "../format";
 import { useI18n } from "../i18n";
+import { Drafts } from "../components/drafts";
 import { useCan } from "../Layout";
 import { PrintButtons } from "../print";
 import { useApi } from "../session";
@@ -43,6 +44,7 @@ export function SampleInvoices() {
         {can.invoice && <Link className="button primary" to="new">{t("newSampleInvoice")}</Link>}
       </PageHead>
       <p className="muted small">{t("sampleHint")}</p>
+      <Drafts kinds={["sample"]} />
       <Async q={res}>{(rows) => <Table rows={rows} cols={cols} onRow={(r) => nav(r.id)} empty={t("sampleEmpty")} />}</Async>
     </>
   );

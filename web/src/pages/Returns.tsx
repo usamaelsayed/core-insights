@@ -1,3 +1,4 @@
+import { draftDate, Drafts, FreshForm, itemsText, useDraft } from "../components/drafts";
 import { useEffect, useState } from "react";
 import { StorePicker, useStores } from "../components/stores";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -23,6 +24,7 @@ export function Returns() {
   return (
     <>
       <PageHead title={t("returns")}>{canPost && <Link className="button primary" to="new">{t("newReturn")}</Link>}</PageHead>
+      <Drafts kinds={["return"]} />
       <Async q={q}>
         {(rows) => (
           <Table rows={rows} cols={[
@@ -45,7 +47,11 @@ type Returnable = { id: string; lineNo: number; product: string; batchNo: string
 type Batch = { id: string; product: string; batchNo: string; expiryDate: string; onHand: number; salePrice: number };
 
 export function NewReturn() {
-  const { t } = useI18n();
+  return <FreshForm><ReturnForm /></FreshForm>;
+}
+
+function ReturnForm() {
+  const { t, lang } = useI18n();
   const problemText = useProblems();
   const { companyId } = useParams();
   const [params] = useSearchParams();
@@ -83,10 +89,31 @@ export function NewReturn() {
     await loadInvoice(hit.id, hit.number, hit.customer);
   }
   // Opened from an invoice page.
+  const [fromInvoice] = useState(params.get("invoice"));
+  const [ready, setReady] = useState(!fromInvoice);
   useEffect(() => {
-    const id = params.get("invoice");
-    if (id) api<{ invoice: { number: string; customer: string } }>(`${base}/invoices/${id}`).then((r) => loadInvoice(id, r.invoice.number, r.invoice.customer), () => {});
+    const id = fromInvoice;
+    if (id) api<{ invoice: { number: string; customer: string } }>(`${base}/invoices/${id}`).then((r) => loadInvoice(id, r.invoice.number, r.invoice.customer)).catch(() => {}).finally(() => setReady(true));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const picked = mode === "invoice" ? Object.values(qty).filter((x) => Number(x) > 0).length : free.filter((l) => l.batchId).length;
+  const draft = useDraft({
+    kind: "return", ready,
+    filled: picked > 0 || !!reason.trim() || (mode === "invoice" ? !!invoice && invoice.id !== fromInvoice : !!customer),
+    title: [mode === "invoice" ? invoice && `${invoice.customer} · ${t("invoice")} ${invoice.number}` : customer?.name, picked ? itemsText(lang, picked) : ""].filter(Boolean).join(" · "),
+    form: { mode, invoice, qty, restock, customerId: customer?.id ?? null, free: free.map(({ key, ...l }) => l), date: draftDate(date), reason, storeId },
+    restore: async (f) => {
+      setMode(f.mode); setDate(f.date ?? today()); setReason(f.reason); setStoreId(f.storeId);
+      if (f.free.length) setFree(f.free.map((l, i) => ({ key: i + 1, ...l })));
+      if (f.customerId) setCustomer(await api<EntryCustomer>(`${base}/entry/customers/${f.customerId}`).catch(() => null));
+      if (f.invoice) {
+        await loadInvoice(f.invoice.id, f.invoice.number, f.invoice.customer);
+        setQty(f.qty);
+        setRestock((r) => ({ ...r, ...f.restock }));
+      } else { setInvoice(null); setLines([]); }
+    },
+    onDelete: () => nav("../returns", { replace: true }),
+  });
 
   const total = mode === "invoice"
     ? lines.reduce((s, l) => s + Math.round(((Number(qty[l.id]) || 0) * l.unitPrice * (10_000 - l.discountBp)) / 10_000), 0)
@@ -99,7 +126,8 @@ export function NewReturn() {
       const body = mode === "invoice"
         ? { invoiceId: invoice?.id, storeId: storeId || undefined, date, reason, lines: lines.filter((l) => Number(qty[l.id]) > 0).map((l) => ({ invoiceLineId: l.id, qty: Number(qty[l.id]), restock: restock[l.id] })) }
         : { customerId: customer?.id, storeId: storeId || undefined, date, reason, lines: free.filter((l) => l.batchId).map((l) => ({ batchId: l.batchId, qty: Number(l.qty), unitPrice: l.price ? toPiastres(l.price) : undefined, restock: l.restock })) };
-      await api(`${base}/credit-notes`, { body });
+      await api(`${base}/credit-notes`, { body, draft: await draft.claim() });
+      draft.done();
       nav("../returns", { replace: true });
     } catch (e) {
       if (e instanceof ApiError) setProblems(e.body?.problems ?? [{ code: e.message }]);
@@ -113,6 +141,7 @@ export function NewReturn() {
       <PageHead title={t("newReturn")}>
         <label>{t("date")} <DateInput value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
       </PageHead>
+      {draft.bar}
       <Card>
         <div className="tabs">
           <button className={mode === "invoice" ? "active" : ""} onClick={() => setMode("invoice")}>{t("againstInvoice")}</button>

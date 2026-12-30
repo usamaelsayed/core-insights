@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { toPiastres, VoidButton } from "../components/entry";
 import { mainStoreId, StorePicker, useStores } from "../components/stores";
@@ -10,6 +10,7 @@ import { useCompany } from "../Layout";
 import { useApi } from "../session";
 import { ask } from "../components/dialog";
 import { DateInput } from "../components/DateInput";
+import { draftDate, Drafts, FreshForm, itemsText, useDraft } from "../components/drafts";
 
 type GR = { id: string; number: string; date: string; status: string; isOpening: number; notes: string | null; supplier: string | null; batches: number; units: number; value: number };
 type Detail = {
@@ -27,28 +28,36 @@ export function StockIn() {
   const role = useCompany()?.role ?? "";
   const base = `/c/${companyId}`;
   const list = useApi<GR[]>(`${base}/goods-receipts`);
-  const [open, setOpen] = useState(false);
+  // The address says which form is open, so Back and a draft lead to it: ?draft=<id>, ?fix=<receipt>.
+  const [params, setParams] = useSearchParams();
+  const fixId = params.get("fix");
+  const [adding, setOpen] = useState(false);
+  const open = !fixId && (adding || params.has("draft"));
   const [fix, setFix] = useState<Detail | null>(null);
+  const close = () => { setOpen(false); setFix(null); setParams({}, { replace: true }); };
   const canPost = ["owner", "accountant", "warehouse"].includes(role);
   const canVoid = ["owner", "accountant"].includes(role);
 
-  async function correct(r: GR) {
-    try {
-      setFix(await api<Detail>(`${base}/goods-receipts/${r.id}`));
-      setOpen(false);
+  useEffect(() => {
+    if (!fixId) return setFix(null);
+    let live = true;
+    api<Detail>(`${base}/goods-receipts/${fixId}`).then((d) => {
+      if (!live) return;
+      setFix(d);
       window.scrollTo({ top: 0, behavior: "smooth" });
-    } catch {
-      ask.alert(t("genericError"));
-    }
-  }
+    }).catch(() => { if (live) void ask.alert(t("genericError")); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [base, fixId]);
 
   return (
     <>
       <PageHead title={t("stockIn")}>
         {canPost && !open && !fix && <button className="primary" onClick={() => setOpen(true)}>{t("newStockIn")}</button>}
       </PageHead>
-      {open && <StockInForm base={base} onDone={() => { setOpen(false); list.reload(); }} onCancel={() => setOpen(false)} />}
-      {fix && <StockInForm key={fix.receipt.id} base={base} fix={fix} onDone={() => { setFix(null); list.reload(); }} onCancel={() => setFix(null)} />}
+      {open && <FreshForm><StockInForm base={base} onDone={() => { close(); list.reload(); }} onCancel={close} /></FreshForm>}
+      {fix && fixId === fix.receipt.id && <FreshForm key={fix.receipt.id}><StockInForm base={base} fix={fix} onDone={() => { close(); list.reload(); }} onCancel={close} /></FreshForm>}
+      <Drafts kinds={["stock_in"]} />
       <Async q={list}>
         {(rows) => (
           <Table rows={rows} cols={[
@@ -60,7 +69,7 @@ export function StockIn() {
             { key: "value", label: t("value"), num: true, render: (r) => egp(r.value) },
             { key: "notes", label: t("notes"), render: (r) => <span className="muted">{r.notes ?? ""}</span> },
             { key: "status", label: t("status"), render: (r) => <Badge value={r.status} /> },
-            ...(canVoid ? [{ key: "x", label: "", render: (r: GR) => (r.status === "posted" ? <span className="row-actions"><button type="button" className="small" onClick={() => correct(r)}>{t("correctDoc")}</button><VoidButton path={`${base}/goods-receipts/${r.id}/void`} onDone={list.reload} /></span> : null) }] : []),
+            ...(canVoid ? [{ key: "x", label: "", render: (r: GR) => (r.status === "posted" ? <span className="row-actions"><button type="button" className="small" onClick={() => { setOpen(false); setParams({ fix: r.id }); }}>{t("correctDoc")}</button><VoidButton path={`${base}/goods-receipts/${r.id}/void`} onDone={list.reload} /></span> : null) }] : []),
           ]} />
         )}
       </Async>
@@ -70,7 +79,7 @@ export function StockIn() {
 
 /** New receipt, or (with `fix`) a posted one opened for correction. */
 function StockInForm({ base, fix, onDone, onCancel }: { base: string; fix?: Detail; onDone: () => void; onCancel: () => void }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const problemText = useProblems();
   const products = useApi<{ id: string; name: string; active: number }[]>(`${base}/products`);
   const suppliers = useApi<{ id: string; name: string }[]>(`${base}/suppliers`);
@@ -90,11 +99,25 @@ function StockInForm({ base, fix, onDone, onCancel }: { base: string; fix?: Deta
   const set = (key: number, p: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...p } : l)));
   const value = lines.reduce((s, l) => s + (Number(l.qty) || 0) * (toPiastres(l.unitCost) ?? 0), 0);
 
+  const picked = lines.filter((l) => l.productId || l.batchNo || l.qty);
+  const draft = useDraft({
+    kind: "stock_in", refId: fix?.receipt.id ?? null, ready: true,
+    filled: !!fix || picked.length > 0 || !!supplierId || !!notes.trim(),
+    title: [fix?.receipt.number, suppliers.data?.find((s) => s.id === supplierId)?.name, picked.length ? itemsText(lang, picked.length) : ""].filter(Boolean).join(" · "),
+    form: { storeId, date: fix ? date : draftDate(date), supplierId, createBill, supplierRef, notes, reason, lines: lines.map(({ key, ...l }) => l) },
+    restore: (f) => {
+      setStoreId(f.storeId); setDate(f.date ?? today()); setSupplierId(f.supplierId); setCreateBill(f.createBill); setSupplierRef(f.supplierRef); setNotes(f.notes); setReason(f.reason);
+      setLines(f.lines.map((l) => ({ ...l, key: k++ })));
+    },
+    onDelete: onCancel,
+  });
+
   async function submit() {
     setBusy(true);
     setProblems([]);
     try {
       await api(fix ? `${base}/goods-receipts/${fix.receipt.id}/correct` : `${base}/goods-receipts`, {
+        draft: await draft.claim(),
         body: {
           reason: fix ? reason : undefined, date, storeId, supplierId: supplierId || null, createBill: !!supplierId && createBill, supplierRef: supplierRef || undefined, notes: notes || undefined,
           lines: lines.filter((l) => l.productId).map((l) => ({
@@ -103,6 +126,7 @@ function StockInForm({ base, fix, onDone, onCancel }: { base: string; fix?: Deta
           })),
         },
       });
+      draft.done();
       onDone();
     } catch (e) {
       if (e instanceof ApiError) setProblems(e.body?.problems ?? [{ code: e.message }]);
@@ -113,6 +137,7 @@ function StockInForm({ base, fix, onDone, onCancel }: { base: string; fix?: Deta
 
   return (
     <Card title={fix ? `${t("correctDoc")} ${fix.receipt.number}` : t("newStockIn")}>
+      {draft.bar}
       {fix && <p className="muted small">{t("correctStockHint")}</p>}
       <div className="entity-form">
         <label><span>{t("date")}</span><DateInput value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
@@ -149,7 +174,7 @@ function StockInForm({ base, fix, onDone, onCancel }: { base: string; fix?: Deta
       {problems.length > 0 && <ul className="problems">{problemText(problems).map((p) => <li key={p}>{p}</li>)}</ul>}
       <div className="entry-actions">
         <span className="muted">{t("value")}: <b className="num">{egp(value)}</b> {t("egp")}</span>
-        <button type="button" onClick={onCancel}>{t("cancel")}</button>
+        <button type="button" onClick={onCancel}>{t(draft.has ? "close" : "cancel")}</button>
         <button className="primary" disabled={busy || (!!fix && !reason.trim())} onClick={submit}>{busy ? t("posting") : fix ? t("saveCorrection") : t("receiveStock")}</button>
       </div>
     </Card>
@@ -163,86 +188,23 @@ type Batch = { id: string; product: string; batchNo: string; expiryDate: string;
 
 export function Adjustments() {
   const { t } = useI18n();
-  const problemText = useProblems();
   const { companyId } = useParams();
   const role = useCompany()?.role ?? "";
   const base = `/c/${companyId}`;
   const list = useApi<Adj[]>(`${base}/adjustments`);
-  const stores = useStores(base);
-  const [storeId, setStoreId] = useState(mainStoreId(companyId!));
-  const inv = useApi<{ batches: Batch[] }>(`${base}/inventory?storeId=${encodeURIComponent(storeId)}`);
-  const reps = useApi<{ id: string; name: string; active: number }[]>(`${base}/reps`);
-  const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState("expired");
-  const [date, setDate] = useState(today());
-  const [repId, setRepId] = useState("");
-  const [notes, setNotes] = useState("");
-  const [lines, setLines] = useState<{ key: number; batchId: string; qty: string }[]>([{ key: k++, batchId: "", qty: "" }]);
-  const [problems, setProblems] = useState<{ code: string }[]>([]);
+  const [params, setParams] = useSearchParams();
+  const [adding, setOpen] = useState(false);
+  const open = adding || params.has("draft");
+  const close = () => { setOpen(false); setParams({}, { replace: true }); };
   const canPost = ["owner", "accountant", "warehouse"].includes(role);
   const canVoid = ["owner", "accountant"].includes(role);
-
-  async function submit() {
-    setProblems([]);
-    try {
-      await api(`${base}/adjustments`, {
-        body: { date, reason, storeId: reason === "sample" ? mainStoreId(companyId!) : storeId, repId: repId || undefined, notes: notes || undefined, lines: lines.filter((l) => l.batchId).map((l) => ({ batchId: l.batchId, qty: Number(l.qty) })) },
-      });
-      setOpen(false);
-      setLines([{ key: k++, batchId: "", qty: "" }]);
-      list.reload();
-      inv.reload();
-    } catch (e) {
-      if (e instanceof ApiError) setProblems(e.body?.problems ?? [{ code: e.message }]);
-    }
-  }
-
   return (
     <>
       <PageHead title={t("adjustments")}>
         {canPost && !open && <button className="primary" onClick={() => setOpen(true)}>{t("newAdjustment")}</button>}
       </PageHead>
-      {open && (
-        <Card title={t("newAdjustment")}>
-          <div className="entity-form">
-            <label><span>{t("date")}</span><DateInput value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
-            <label><span>{t("reason")}</span>
-              <select value={reason} onChange={(e) => { setReason(e.target.value); if (e.target.value === "sample") setStoreId(mainStoreId(companyId!)); }}>
-                {["expired", "damaged", "sample", "count", "other"].map((r) => <option key={r} value={r}>{t(r as Key)}</option>)}
-              </select>
-            </label>
-            {reason !== "sample" && <StorePicker stores={stores.data} kinds={["main", "branch", "rep"]} value={storeId} onChange={(id) => { setStoreId(id); setLines([{ key: k++, batchId: "", qty: "" }]); }} />}
-            {reason === "sample" && (
-              <label><span>{t("rep")}</span>
-                <select value={repId} onChange={(e) => setRepId(e.target.value)}>
-                  <option value="">{t("choose")}</option>
-                  {reps.data?.filter((r) => r.active).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-                </select>
-              </label>
-            )}
-            <label className="wide"><span>{t("notes")}</span><input value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
-          </div>
-          <p className="muted small">{t("adjQtyHint")}</p>
-          {lines.map((l) => (
-            <div className="adj-row" key={l.key}>
-              <select value={l.batchId} onChange={(e) => setLines((ls) => ls.map((x) => (x.key === l.key ? { ...x, batchId: e.target.value } : x)))}>
-                <option value="">{t("batch")}…</option>
-                {inv.data?.batches.filter((b) => b.onHand > 0 || reason === "count").map((b) => (
-                  <option key={b.id} value={b.id}>{b.product} · {b.batchNo} · {fmtDate(b.expiryDate)} · {n(b.onHand)}</option>
-                ))}
-              </select>
-              <input inputMode="numeric" placeholder={reason === "count" ? "±" : "-"} value={l.qty} dir="ltr"
-                onChange={(e) => setLines((ls) => ls.map((x) => (x.key === l.key ? { ...x, qty: e.target.value } : x)))} />
-            </div>
-          ))}
-          <button type="button" className="link add-line" onClick={() => setLines((ls) => [...ls, { key: k++, batchId: "", qty: "" }])}>{t("addLine")}</button>
-          {problems.length > 0 && <ul className="problems">{problemText(problems).map((p) => <li key={p}>{p}</li>)}</ul>}
-          <div className="entry-actions">
-            <button type="button" onClick={() => setOpen(false)}>{t("cancel")}</button>
-            <button className="primary" onClick={submit}>{t("postAdjustment")}</button>
-          </div>
-        </Card>
-      )}
+      {open && <FreshForm><AdjustmentForm base={base} companyId={companyId!} onDone={() => { close(); list.reload(); }} onCancel={close} /></FreshForm>}
+      <Drafts kinds={["adjustment"]} />
       <Async q={list}>
         {(rows) => (
           <Table rows={rows} cols={[
@@ -258,5 +220,90 @@ export function Adjustments() {
         )}
       </Async>
     </>
+  );
+}
+
+function AdjustmentForm({ base, companyId, onDone, onCancel }: { base: string; companyId: string; onDone: () => void; onCancel: () => void }) {
+  const { t, lang } = useI18n();
+  const problemText = useProblems();
+  const stores = useStores(base);
+  const [storeId, setStoreId] = useState(mainStoreId(companyId!));
+  const inv = useApi<{ batches: Batch[] }>(`${base}/inventory?storeId=${encodeURIComponent(storeId)}`);
+  const reps = useApi<{ id: string; name: string; active: number }[]>(`${base}/reps`);
+  const [reason, setReason] = useState("expired");
+  const [date, setDate] = useState(today());
+  const [repId, setRepId] = useState("");
+  const [notes, setNotes] = useState("");
+  const [lines, setLines] = useState<{ key: number; batchId: string; qty: string }[]>([{ key: k++, batchId: "", qty: "" }]);
+  const [problems, setProblems] = useState<{ code: string }[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const picked = lines.filter((l) => l.batchId || l.qty).length;
+  const draft = useDraft({
+    kind: "adjustment", ready: true, filled: picked > 0 || !!notes.trim(),
+    title: [t(reason as Key), picked ? itemsText(lang, picked) : ""].filter(Boolean).join(" · "),
+    form: { reason, date: draftDate(date), storeId, repId, notes, lines: lines.map(({ key, ...l }) => l) },
+    restore: (f) => { setReason(f.reason); setDate(f.date ?? today()); setStoreId(f.storeId); setRepId(f.repId); setNotes(f.notes); setLines(f.lines.map((l) => ({ ...l, key: k++ }))); },
+    onDelete: onCancel,
+  });
+
+  async function submit() {
+    setProblems([]);
+    setBusy(true);
+    try {
+      await api(`${base}/adjustments`, {
+        draft: await draft.claim(),
+        body: { date, reason, storeId: reason === "sample" ? mainStoreId(companyId!) : storeId, repId: repId || undefined, notes: notes || undefined, lines: lines.filter((l) => l.batchId).map((l) => ({ batchId: l.batchId, qty: Number(l.qty) })) },
+      });
+      draft.done();
+      onDone();
+    } catch (e) {
+      if (e instanceof ApiError) setProblems(e.body?.problems ?? [{ code: e.message }]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card title={t("newAdjustment")}>
+      {draft.bar}
+      <div className="entity-form">
+        <label><span>{t("date")}</span><DateInput value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
+        <label><span>{t("reason")}</span>
+          <select value={reason} onChange={(e) => { setReason(e.target.value); if (e.target.value === "sample") setStoreId(mainStoreId(companyId!)); }}>
+            {["expired", "damaged", "sample", "count", "other"].map((r) => <option key={r} value={r}>{t(r as Key)}</option>)}
+          </select>
+        </label>
+        {reason !== "sample" && <StorePicker stores={stores.data} kinds={["main", "branch", "rep"]} value={storeId} onChange={(id) => { setStoreId(id); setLines([{ key: k++, batchId: "", qty: "" }]); }} />}
+        {reason === "sample" && (
+          <label><span>{t("rep")}</span>
+            <select value={repId} onChange={(e) => setRepId(e.target.value)}>
+              <option value="">{t("choose")}</option>
+              {reps.data?.filter((r) => r.active).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+            </select>
+          </label>
+        )}
+        <label className="wide"><span>{t("notes")}</span><input value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
+      </div>
+      <p className="muted small">{t("adjQtyHint")}</p>
+      {lines.map((l) => (
+        <div className="adj-row" key={l.key}>
+          <select value={l.batchId} onChange={(e) => setLines((ls) => ls.map((x) => (x.key === l.key ? { ...x, batchId: e.target.value } : x)))}>
+            <option value="">{t("batch")}…</option>
+            {inv.data?.batches.filter((b) => b.onHand > 0 || reason === "count").map((b) => (
+              <option key={b.id} value={b.id}>{b.product} · {b.batchNo} · {fmtDate(b.expiryDate)} · {n(b.onHand)}</option>
+            ))}
+          </select>
+          <input inputMode="numeric" placeholder={reason === "count" ? "±" : "-"} value={l.qty} dir="ltr"
+            onChange={(e) => setLines((ls) => ls.map((x) => (x.key === l.key ? { ...x, qty: e.target.value } : x)))} />
+        </div>
+      ))}
+      <button type="button" className="link add-line" onClick={() => setLines((ls) => [...ls, { key: k++, batchId: "", qty: "" }])}>{t("addLine")}</button>
+      {problems.length > 0 && <ul className="problems">{problemText(problems).map((p) => <li key={p}>{p}</li>)}</ul>}
+      <div className="entry-actions">
+        <button type="button" onClick={onCancel}>{t(draft.has ? "close" : "cancel")}</button>
+        <button className="primary" disabled={busy} onClick={submit}>{t("postAdjustment")}</button>
+      </div>
+    </Card>
   );
 }

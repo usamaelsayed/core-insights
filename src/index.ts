@@ -1,3 +1,4 @@
+import { drafts, postedDraft } from "./routes/drafts";
 import { Hono } from "hono";
 import { myEmployee } from "./routes/nas";
 import { targets } from "./routes/targets";
@@ -152,10 +153,12 @@ scoped.use("*", async (c, next) => {
 // After any change: tell approvers about new requests and requesters about decisions, without holding up the answer.
 scoped.use("*", async (c, next) => {
   await next();
-  if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method) && c.res.status < 400) {
+  if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method) && c.res.status < 400 && !/\/drafts\/[^/]+$/.test(c.req.path)) {
     c.executionCtx.waitUntil(flushApprovals(c.env, c.get("companyId")).catch((e) => console.error("notify", String(e))));
   }
 });
+
+scoped.use("*", postedDraft);
 
 /** What part of the company the current member sees (the screens hide what is out of reach). */
 scoped.get("/my-scope", async (c) => {
@@ -190,6 +193,7 @@ scoped.route("/", print);
 scoped.route("/", targets);
 scoped.route("/", delivery);
 scoped.route("/", notifications);
+scoped.route("/", drafts);
 
 app.route("/api/c/:companyId", scoped);
 

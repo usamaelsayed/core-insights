@@ -1,3 +1,4 @@
+import { Drafts } from "../components/drafts";
 import type { CSSProperties } from "react";
 import { Link, useParams } from "react-router-dom";
 import { qs } from "../api";
@@ -70,6 +71,8 @@ export function Home() {
       {waiting > 0 && (
         <Link to="../my-stock" className="notice warn">{t("goodsWaiting")} ({n(waiting)}) ←</Link>
       )}
+
+      {!isRep && <Drafts />}
 
       {mine && <Workday m={mine} />}
       {isRep && mine && <MyCoverage month={today().slice(0, 7)} />}

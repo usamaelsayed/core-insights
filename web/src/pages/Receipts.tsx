@@ -6,6 +6,7 @@ import { Async, DateRange, Kpi, PageHead, sum, Table, type Col } from "../compon
 import { date, egp } from "../format";
 import { useI18n, useLabel } from "../i18n";
 import { VoidButton } from "../components/entry";
+import { Drafts } from "../components/drafts";
 import { useCan } from "../Layout";
 import { useApi } from "../session";
 
@@ -41,6 +42,7 @@ export function Receipts() {
         <DateRange from={p.range.from} to={p.range.to} onChange={p.set} />
         {can.receive && <Link className="button primary" to="new">{t("newReceipt")}</Link>}
       </PageHead>
+      <Drafts kinds={["receipt"]} />
       <PeriodChips range={p.range} set={p.set} />
       {p.everything(dq) && <p className="muted small">{t("searchAllDates")}</p>}
       <Async q={res}>

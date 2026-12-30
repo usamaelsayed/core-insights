@@ -6,10 +6,15 @@ import { Card, PageHead } from "../components/ui";
 import { date as fmtDate, egp, today } from "../format";
 import { useI18n, useProblems, type Key } from "../i18n";
 import { DateInput } from "../components/DateInput";
+import { draftDate, FreshForm, useDraft } from "../components/drafts";
 
 const METHODS = ["cash", "vf_cash", "instapay", "bank_transfer", "cheque"];
 
 export function NewReceipt() {
+  return <FreshForm><ReceiptForm /></FreshForm>;
+}
+
+function ReceiptForm() {
   const { t } = useI18n();
   const problemText = useProblems();
   const { companyId, receiptId } = useParams();
@@ -27,10 +32,11 @@ export function NewReceipt() {
   const [problems, setProblems] = useState<{ code: string }[]>([]);
   const [busy, setBusy] = useState(false);
 
+  const fromCustomer = editing ? null : params.get("customer");
+  const [ready, setReady] = useState(!editing && !fromCustomer);
   useEffect(() => {
-    const id = params.get("customer");
-    if (id && !editing) api<EntryCustomer>(`${base}/entry/customers/${id}`).then(setCustomer, () => {});
-  }, [base, params, editing]);
+    if (fromCustomer) api<EntryCustomer>(`${base}/entry/customers/${fromCustomer}`).then(setCustomer, () => {}).finally(() => setReady(true));
+  }, [base, fromCustomer]);
 
   // Editing: load the receipt and its customer into the form.
   const [chequeLocked, setChequeLocked] = useState(false);
@@ -43,8 +49,21 @@ export function NewReceipt() {
         setChequeLocked(r.method === "cheque" && !!r.chequeStatus && r.chequeStatus !== "received");
         return api<EntryCustomer>(`${base}/entry/customers/${r.customerId}`).then(setCustomer);
       })
+      .then(() => setReady(true))
       .catch(() => setProblems([{ code: "not_found" }]));
   }, [base, receiptId]);
+
+  const draft = useDraft({
+    kind: "receipt", refId: receiptId ?? null, ready,
+    filled: editing || (!!customer && customer.id !== fromCustomer) || !!amount || !!reference || !!notes.trim() || !!cheque.no,
+    title: [customer?.name, amount ? `${amount} ${t("egp")}` : ""].filter(Boolean).join(" · "),
+    form: { customerId: customer?.id ?? null, date: editing ? date : draftDate(date), method, amount, reference, notes, cheque },
+    restore: async (f) => {
+      setDate(f.date ?? today()); setMethod(f.method); setAmount(f.amount); setReference(f.reference); setNotes(f.notes); setCheque(f.cheque);
+      setCustomer(f.customerId ? await api<EntryCustomer>(`${base}/entry/customers/${f.customerId}`).catch(() => null) : null);
+    },
+    onDelete: () => nav("../receipts", { replace: true }),
+  });
 
   // Show how the amount would settle the oldest open invoices.
   const piastres = toPiastres(amount) ?? 0;
@@ -62,11 +81,13 @@ export function NewReceipt() {
     try {
       await api(editing ? `${base}/receipts/${receiptId}` : `${base}/receipts`, {
         method: editing ? "PATCH" : "POST",
+        draft: await draft.claim(),
         body: {
           customerId: customer?.id, date, method, amount: toPiastres(amount), reference: reference || undefined, notes: notes || undefined,
           ...(method === "cheque" ? { chequeNo: cheque.no, chequeBank: cheque.bank || undefined, chequeDue: cheque.due } : {}),
         },
       });
+      draft.done();
       nav(editing ? "../receipts" : customer ? `../customers/${customer.id}` : "../receipts", { replace: true });
     } catch (e) {
       if (e instanceof ApiError) setProblems(e.body?.problems ?? [{ code: e.message }]);
@@ -78,6 +99,7 @@ export function NewReceipt() {
   return (
     <>
       <PageHead title={editing ? t("editReceipt") : t("newReceipt")} />
+      {draft.bar}
       {editing && <p className="hint">{chequeLocked ? t("editReceiptChequeHint") : t("editReceiptHint")}</p>}
       <Card title={t("customer")}>
         <CustomerPicker base={base} value={customer} onChange={setCustomer} />

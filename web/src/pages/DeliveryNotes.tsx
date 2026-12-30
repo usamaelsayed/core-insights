@@ -3,6 +3,7 @@ import { PrintButtons } from "../print";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, qs } from "../api";
 import { DateInput } from "../components/DateInput";
+import { draftDate, Drafts, FreshForm, itemsText, useDraft } from "../components/drafts";
 import { VoidButton } from "../components/entry";
 import { useFieldError } from "../components/form";
 import { Async, Badge, Card, PageHead, Table, type Col } from "../components/ui";
@@ -42,6 +43,7 @@ export function DeliveryNotes() {
         {WRITE.includes(role) && <Link className="button primary" to="new">{t("newDeliveryNote")}</Link>}
       </PageHead>
       <p className="muted small">{t("dnHint")}</p>
+      <Drafts kinds={["delivery_note"]} />
       <Async q={res}>{(rows) => <Table rows={rows} cols={cols} onRow={(r) => nav(r.id)} empty={t("dnEmpty")} />}</Async>
     </>
   );
@@ -50,7 +52,11 @@ export function DeliveryNotes() {
 const blank = (): Line => ({ productId: null, item: "", qty: "" });
 
 export function NewDeliveryNote() {
-  const { t } = useI18n();
+  return <FreshForm><DeliveryNoteForm /></FreshForm>;
+}
+
+function DeliveryNoteForm() {
+  const { t, lang } = useI18n();
   const { companyId } = useParams();
   const nav = useNavigate();
   const [params] = useSearchParams();
@@ -61,6 +67,7 @@ export function NewDeliveryNote() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const errText = useFieldError();
+  const [ready, setReady] = useState(!fromInvoice);
 
   useEffect(() => {
     if (!fromInvoice) return;
@@ -69,8 +76,17 @@ export function NewDeliveryNote() {
     ).then((d) => {
       setForm((f) => ({ ...f, recipient: d.recipient, recipientAddress: d.recipientAddress ?? "", recipientPhone: d.recipientPhone ?? "", invoiceId: d.invoiceId, invoiceNumber: d.invoiceNumber }));
       setLines(d.lines.map((l) => ({ productId: l.productId, item: l.item, qty: String(l.qty) })));
-    }).catch(() => undefined);
+    }).catch(() => undefined).finally(() => setReady(true));
   }, [companyId, fromInvoice]);
+
+  const picked = lines.filter((l) => l.item.trim() || l.qty).length;
+  const draft = useDraft({
+    kind: "delivery_note", ready, filled: !!fromInvoice || picked > 0 || !!form.recipient.trim() || !!form.notes.trim(),
+    title: [form.recipient, picked ? itemsText(lang, picked) : ""].filter(Boolean).join(" · "),
+    form: { ...form, date: draftDate(form.date), lines },
+    restore: ({ lines: ls, date: d, ...f }) => { setForm({ ...f, date: d ?? today() }); setLines(ls.length ? ls : [blank()]); },
+    onDelete: () => nav("../delivery-notes", { replace: true }),
+  });
 
   const names = new Map((products.data ?? []).flatMap((p) => [p.name, p.nameAr].filter(Boolean).map((x) => [x as string, p.id] as const)));
   const setLine = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
@@ -83,7 +99,8 @@ export function NewDeliveryNote() {
         invoiceId: form.invoiceId || undefined,
         lines: lines.filter((l) => l.item.trim() || l.qty).map((l) => ({ productId: l.productId, item: l.item, qty: Number(l.qty) })),
       };
-      const r = await api<{ id: string }>(`/c/${companyId}/delivery-notes`, { body });
+      const r = await api<{ id: string }>(`/c/${companyId}/delivery-notes`, { body, draft: await draft.claim() });
+      draft.done();
       nav(`../delivery-notes/${r.id}`, { replace: true });
     } catch (e) {
       setErr(e instanceof ApiError && e.body?.fields ? [...new Set(Object.values(e.body.fields).map((x) => errText(x as string)))].join(" · ") : String(e));
@@ -97,6 +114,7 @@ export function NewDeliveryNote() {
       <PageHead title={t("newDeliveryNote")}>
         <button className="link" onClick={() => history.back()}>{t("back")}</button>
       </PageHead>
+      {draft.bar}
       <Card>
         <div className="dn-form">
           <label>{t("dnRecipient")} *<input value={form.recipient} onChange={(e) => setForm({ ...form, recipient: e.target.value })} maxLength={200} /></label>
