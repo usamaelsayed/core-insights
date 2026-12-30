@@ -58,6 +58,11 @@ export async function flush(companyId: string): Promise<number> {
   return sent;
 }
 
+/** Signing out, or someone else signing in: the last person's copies go. */
+export const cacheClear = () => {
+  for (const k of Object.keys(localStorage)) if (k.startsWith("ci_cache:")) localStorage.removeItem(k);
+};
+
 /** Last good copy of a GET answer, for opening a screen without signal. */
 export const cacheGet = <T,>(key: string): T | undefined => {
   try {

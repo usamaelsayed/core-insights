@@ -141,7 +141,7 @@ scoped.use("*", loadScope);
 // requests, approvals, the goods they hold (my-stock), their area's numbers and the home page. Everything
 // else (cash, stock, invoices, prices, settings, people) is closed to them on
 // the server, not just hidden in the menu.
-const REP_API = [/^\/crm\//, /^\/nas\/(me|leave|allowances|advances|requests\/[^/]+\/[^/]+\/cancel)/, /^\/approvals/, /^\/my-scope$/, /^\/area-numbers$/, /^\/dashboard$/, /^\/my-stock(\/|$)/, /^\/targets(\/|$)/, /^\/notifications(\/|$)/, /^\/push(\/|$)/];
+const REP_API = [/^\/crm\//, /^\/nas\/(me|leave|allowances|advances|requests\/[^/]+\/[^/]+\/cancel)/, /^\/approvals/, /^\/my-scope$/, /^\/area-numbers$/, /^\/dashboard$/, /^\/my-stock(\/|$)/, /^\/targets(\/|$)/, /^\/notifications(\/|$)/, /^\/push(\/|$)/, /^\/drafts(\/|$)/];
 scoped.use("*", async (c, next) => {
   if (c.get("role") === "rep") {
     const rest = c.req.path.replace(/^\/api\/c\/[^/]+/, "");

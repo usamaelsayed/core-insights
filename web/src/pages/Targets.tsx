@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, qs } from "../api";
 import { ask } from "../components/dialog";
+import { Drafts, FreshForm, itemsText, useDraft } from "../components/drafts";
 import { Async, Badge, Card, Kpi, PageHead, Table } from "../components/ui";
 import { egp, n } from "../format";
 import { useI18n, type Key } from "../i18n";
@@ -34,17 +35,29 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 function QuarterPicker({ value, onChange }: { value: string; onChange: (q: string) => void }) {
   const { t } = useI18n();
-  const now = quarterOf(today());
-  const options = [-2, -1, 0, 1].map((i) => shiftQuarter(now, i));
-  if (!options.includes(value)) options.push(value);
+  const year = +value.slice(0, 4);
+  const now = +today().slice(0, 4);
+  const years = [...new Set([now - 1, now, now + 1, year])].sort();
   return (
-    <label>{t("quarter")}{" "}
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        {options.map((q) => <option key={q} value={q}>{q}</option>)}
-      </select>
-    </label>
+    <div className="quarter-pick">
+      <div className="tabs" role="group" aria-label={t("year")}>
+        {years.map((y) => <button key={y} type="button" aria-pressed={y === year} className={y === year ? "active" : ""} onClick={() => onChange(`${y}-${value.slice(5)}`)}>{y}</button>)}
+      </div>
+      <div className="tabs" role="group" aria-label={t("quarter")}>
+        {([1, 2, 3, 4] as const).map((k) => (
+          <button key={k} type="button" aria-pressed={value.endsWith(`Q${k}`)} className={value.endsWith(`Q${k}`) ? "active" : ""} onClick={() => onChange(`${year}-Q${k}`)}>
+            {t(`q${k}`)}<small>{t(`q${k}months`)}</small>
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
+/** "الربع الأول 2027" */
+const useQuarterName = () => {
+  const { t } = useI18n();
+  return (q: string) => `${t(`q${q.slice(6)}` as Key)} ${q.slice(0, 4)}`;
+};
 
 function StatusBadge({ status, note }: { status: string | null; note?: string | null }) {
   const { t } = useI18n();
@@ -63,9 +76,9 @@ export function Targets() {
   const list = useApi<{ quarter: string; canSet: boolean; rows: ListRow[] }>(`/c/${companyId}/targets${qs({ quarter })}`);
   return (
     <>
-      <PageHead title={t("targets")}>
-        <QuarterPicker value={quarter} onChange={(q) => setSp({ quarter: q })} />
-      </PageHead>
+      <PageHead title={t("targets")} />
+      <QuarterPicker value={quarter} onChange={(q) => setSp({ quarter: q }, { replace: true })} />
+      <Drafts kinds={["target"]} />
       <Async q={list}>
         {(d) => (
           <Table<ListRow>
@@ -103,24 +116,69 @@ function Pct({ v }: { v: number | null }) {
 export function TargetDetail() {
   const { t } = useI18n();
   const { companyId, employeeId, quarter } = useParams();
-  const role = useCompany().role;
+  const nav = useNavigate();
+  const name = useQuarterName();
   const path = `/c/${companyId}/targets/${employeeId}/${quarter}`;
   const q = useApi<Detail>(path);
-  const [lines, setLines] = useState<{ productId: string; qty: string; unitValue: string }[]>([]);
+  return (
+    <Async q={q}>
+      {(d) => (
+        <>
+          <PageHead title={`${t("targets")} · ${d.employee.name} · ${name(quarter!)}`}>
+            <Link to={`../targets?quarter=${quarter}`}>{t("back")}</Link>
+          </PageHead>
+          <QuarterPicker value={quarter!} onChange={(x) => nav(`../targets/${employeeId}/${x}`, { replace: true })} />
+          {/* The answer for the quarter shown before stays until the new one arrives: never edit it under this quarter. */}
+          {d.quarter !== quarter || d.employee.id !== employeeId ? <p className="state">{t("loading")}</p>
+            : <FreshForm key={JSON.stringify([d.quarter, d.target, d.lines])}><TargetBody d={d} path={path} reload={q.reload} /></FreshForm>}
+        </>
+      )}
+    </Async>
+  );
+}
+
+type Line = { productId: string; qty: string; unitValue: string };
+const toLines = (ls: Detail["lines"]): Line[] => ls.map((l) => ({ productId: l.productId, qty: String(l.qty), unitValue: String(l.unitValue / 100) }));
+
+function TargetBody({ d, path, reload }: { d: Detail; path: string; reload: () => void }) {
+  const { t, lang } = useI18n();
+  const role = useCompany().role;
+  const name = useQuarterName();
+  const { companyId } = useParams();
+  const [sp, setSp] = useSearchParams();
+  const [lines, setLines] = useState<Line[]>(() => toLines(d.lines));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    if (q.data) setLines(q.data.lines.map((l) => ({ productId: l.productId, qty: String(l.qty), unitValue: String(l.unitValue / 100) })));
-  }, [q.data]);
+  const picked = lines.filter((l) => l.productId || l.qty).length;
+  const draft = useDraft({
+    kind: d.can.edit ? "target" : undefined, refId: `${d.employee.id}:${d.quarter}`, ready: true,
+    filled: JSON.stringify(lines) !== JSON.stringify(toLines(d.lines)),
+    title: [d.employee.name, name(d.quarter), picked ? itemsText(lang, picked) : ""].filter(Boolean).join(" · "),
+    form: { lines },
+    restore: (f) => setLines(f.lines),
+    onDelete: () => { setLines(toLines(d.lines)); setSp({}, { replace: true }); },
+  });
+  const saveLines = async () => {
+    await api(path, { method: "PUT", body: payload(), draft: await draft.claim() });
+    draft.done();
+    if (sp.has("draft")) setSp({}, { replace: true });
+  };
+  const copyPrevious = () => run(async () => {
+    const prev = await api<Detail>(`/c/${companyId}/targets/${d.employee.id}/${shiftQuarter(d.quarter, -1)}`);
+    if (!prev.lines.length) { await ask.alert(t("targetNoPrevious")); return; }
+    setLines(toLines(prev.lines.filter((l) => d.products.some((p) => p.id === l.productId))));
+  }, false);
 
-  const run = async (fn: () => Promise<unknown>) => {
+  const run = async (fn: () => Promise<unknown>, fresh = true) => {
     setBusy(true);
     setError(null);
     try {
       await fn();
-      q.reload();
+      if (fresh) reload();
     } catch (e) {
-      setError(e instanceof ApiError ? t("genericError") + (e.body?.detail ? ` (${e.body.detail})` : "") : t("genericError"));
+      const code = e instanceof ApiError ? e.body?.problems?.[0]?.code : undefined;
+      if (code === "draft_done") setError(t("prob_draft_done"));
+      else setError(e instanceof ApiError ? t("genericError") + (e.body?.detail ? ` (${e.body.detail})` : "") : t("genericError"));
     } finally {
       setBusy(false);
     }
@@ -129,9 +187,6 @@ export function TargetDetail() {
     lines: lines.filter((l) => l.productId && Number(l.qty) > 0).map((l) => ({ productId: l.productId, qty: Math.round(Number(l.qty)), unitValue: Math.round(Number(l.unitValue || 0) * 100) })),
   });
 
-  return (
-    <Async q={q}>
-      {(d) => {
         const sold = new Map((d.quarterResult.byProduct ?? []).map((x) => [x.productId, x]));
         const soldM = new Map((d.monthResult?.byProduct ?? []).map((x) => [x.productId, x]));
         const edit = d.can.edit;
@@ -143,10 +198,6 @@ export function TargetDetail() {
         const used = new Set(lines.map((l) => l.productId));
         return (
           <>
-            <PageHead title={`${t("targets")} · ${d.employee.name} · ${d.quarter}`}>
-              <Link to={`../targets?quarter=${d.quarter}`}>{t("back")}</Link>
-            </PageHead>
-
             <Card>
               <div className="target-head">
                 <StatusBadge status={d.target?.status ?? null} note={d.target?.note} />
@@ -163,10 +214,10 @@ export function TargetDetail() {
             </Card>
 
             <div className="kpis">
-              <Kpi label={`${t("targetValue")} · ${d.quarter}`} value={egp(targetValue, false)} sub={t("egp")} />
-              <Kpi label={`${t("achieved")} · ${d.quarter}`} value={egp(d.quarterResult.sales, false)} sub={pctOf(d.quarterResult.sales, targetValue) != null ? `${pctOf(d.quarterResult.sales, targetValue)}%` : t("egp")}
+              <Kpi label={`${t("targetValue")} · ${name(d.quarter)}`} value={egp(targetValue, false)} sub={t("egp")} />
+              <Kpi label={`${t("achieved")} · ${name(d.quarter)}`} value={egp(d.quarterResult.sales, false)} sub={pctOf(d.quarterResult.sales, targetValue) != null ? `${pctOf(d.quarterResult.sales, targetValue)}%` : t("egp")}
                 tone={targetValue ? (d.quarterResult.sales >= targetValue ? "good" : undefined) : undefined} />
-              <Kpi label={`${t("collectionRate")} · ${d.quarter}`} value={rate(d.quarterResult.collectionRate)} sub={`${egp(d.quarterResult.collected, false)} ${t("egp")}`} />
+              <Kpi label={`${t("collectionRate")} · ${name(d.quarter)}`} value={rate(d.quarterResult.collectionRate)} sub={`${egp(d.quarterResult.collected, false)} ${t("egp")}`} />
               {d.monthResult && (
                 <>
                   <Kpi label={`${t("monthTarget")} · ${d.month}`} value={egp(monthTarget, false)} sub={t("egp")} />
@@ -177,8 +228,10 @@ export function TargetDetail() {
             </div>
 
             <Card title={t("targetByProduct")}>
-              {rows.length || edit ? (
-                <div className="table-wrap">
+              {draft.bar}
+              {edit && !lines.length && <p className="muted">{t("targetStart")}</p>}
+              {rows.length ? (
+                <div className="table-wrap stacked">
                   <table className="target-table">
                     <thead>
                       <tr>
@@ -186,7 +239,7 @@ export function TargetDetail() {
                         <th className="num">{t("targetQty")}</th>
                         <th className="num">{t("unitValue")}</th>
                         <th className="num">{t("targetValue")}</th>
-                        <th className="num">{t("soldQty")} · {d.quarter}</th>
+                        <th className="num">{t("soldQty")} · {name(d.quarter)}</th>
                         <th className="num">{t("achievement")}</th>
                         {d.month && <th className="num">{t("monthTarget")}</th>}
                         {d.month && <th className="num">{t("soldQty")} · {d.month}</th>}
@@ -228,14 +281,15 @@ export function TargetDetail() {
                     </tbody>
                   </table>
                 </div>
-              ) : <p className="muted">{t("noTarget")}</p>}
+              ) : !edit && <p className="muted">{t("noTarget")}</p>}
               {edit && (
                 <div className="entry-actions">
                   <button type="button" onClick={() => setLines([...lines, { productId: "", qty: "", unitValue: "" }])}>{t("addLine")}</button>
-                  <button type="button" disabled={busy} onClick={() => run(() => api(path, { method: "PUT", body: payload() }))}>{t("save")}</button>
+                  {!lines.length && <button type="button" disabled={busy} onClick={copyPrevious}>{t("targetCopy")}</button>}
+                  <button type="button" disabled={busy} onClick={() => run(saveLines)}>{t("save")}</button>
                   <button type="button" className="primary" disabled={busy || !payload().lines.length} onClick={() => run(async () => {
                     if (!(await ask.confirm(role === "owner" ? t("targetApproveNow") : t("targetSendConfirm")))) return;
-                    await api(path, { method: "PUT", body: payload() });
+                    await saveLines();
                     await api(`${path}/submit`, { body: {} });
                   })}>{role === "owner" ? t("targetApprove") : t("submitPlan")}</button>
                 </div>
@@ -253,9 +307,6 @@ export function TargetDetail() {
             {!edit && !d.target && role !== "rep" && <p className="muted">{t("targetNoRight")}</p>}
           </>
         );
-      }}
-    </Async>
-  );
 }
 
 /** Opens a target from its id (the approvals inbox). */

@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../api";
+import { Drafts, FreshForm, useFormParam } from "../components/drafts";
+import { SyncBar, useSynced } from "../components/sync";
 import { EntityForm, type Field } from "../components/form";
 import { Async, Badge, Card, Kpi, PageHead, Table, type Col } from "../components/ui";
 import { date, egp, n, today } from "../format";
@@ -50,8 +52,11 @@ export function MyRequests() {
   const label = useLabel();
   const { companyId } = useParams();
   const base = `/c/${companyId}/nas`;
-  const me = useApi<Me>(`${base}/me`);
-  const [tab, setTab] = useState<"leave" | "allowance" | "advance">("leave");
+  const me = useApi<Me>(`${base}/me`, true);
+  useSynced(me.reload);
+  const [form, setForm] = useFormParam();
+  const tab = form === "allowance" || form === "advance" ? form : "leave";
+  const setTab = (k: typeof tab) => setForm(k, true); // an empty form of that kind
   const [done, setDone] = useState<string | null>(null);
   const [slip, setSlip] = useState<Slip | null>(null);
 
@@ -108,6 +113,8 @@ export function MyRequests() {
               <Kpi label={t("leavePending")} value={n(d.balance!.pending)} />
             </div>
 
+            <SyncBar />
+            <Drafts kinds={["leave", "allowance", "advance"]} />
             <Card title={t("sendRequest")}>
               <div className="tabs">
                 {(["leave", "allowance", "advance"] as const).map((k) => (
@@ -115,21 +122,24 @@ export function MyRequests() {
                 ))}
               </div>
               {tab === "allowance" && <p className="muted small">{t("allowancesPaidOn")} {d.allowancePayDay}</p>}
-              <EntityForm
+              <FreshForm><EntityForm
                 key={tab}
+                draft={{ kind: tab, show: tab === "leave" ? ["type", "fromDate"] : tab === "allowance" ? ["kind", "amount"] : ["amount"], onDelete: () => setTab(tab),
+                  later: (v) => ({ path: `${base}/${forms[tab].path}`, body: v }), onLater: () => { setTab(tab); setDone(t("sentLater")); } }}
                 fields={forms[tab].fields}
-                initial={tab === "allowance" ? { date: today() } : tab === "advance" ? { installments: 1 } : undefined}
+                defaults={tab === "allowance" ? { date: today() } : tab === "advance" ? { installments: 1 } : undefined}
                 submitLabel={t("sendRequest")}
-                onSubmit={async (v) => {
-                  const r = await api<{ days?: number; overBalance?: number }>(`${base}/${forms[tab].path}`, { method: "POST", body: v });
+                onSubmit={async (v, draft) => {
+                  const r = await api<{ days?: number; overBalance?: number }>(`${base}/${forms[tab].path}`, { method: "POST", body: v, draft });
                   setDone(
                     `${t("requestSent")}` +
                       (r.days ? ` · ${r.days} ${t("workingDaysN")}` : "") +
                       (r.overBalance ? ` · ${r.overBalance} ${t("overBalanceWarn")}` : ""),
                   );
+                  setTab(tab);
                   me.reload();
                 }}
-              />
+              /></FreshForm>
               {done && <p className="notice">{done}</p>}
             </Card>
 

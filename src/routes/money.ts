@@ -60,14 +60,15 @@ const LINKED = `(EXISTS (SELECT 1 FROM payroll_lines x WHERE x.cash_entry_id = e
 money.get("/cash-entries", financeRead, async (c) => {
   const from = isoDate(c.req.query("from"), "2000-01-01");
   const to = isoDate(c.req.query("to"), "2999-12-31");
+  const id = c.req.query("id") ?? null; // one entry, whatever its date
   const { results } = await c.env.DB.prepare(
     `SELECT e.id, e.date, e.amount, e.method, e.description, e.counterparty, e.reference, e.status,
             e.category_id AS categoryId, e.rep_id AS repId, ${LINKED} AS linked,
             k.name AS category, k.flow, k.pnl_treatment AS pnlTreatment, r.name AS rep
        FROM cash_entries e JOIN cash_categories k ON k.id = e.category_id LEFT JOIN reps r ON r.id = e.rep_id
-      WHERE e.company_id = ? AND e.date BETWEEN ? AND ? ORDER BY e.date DESC, e.rowid DESC LIMIT 1000`,
+      WHERE e.company_id = ?1 AND e.date BETWEEN ?2 AND ?3 AND (?4 IS NULL OR e.id = ?4) ORDER BY e.date DESC, e.rowid DESC LIMIT 1000`,
   )
-    .bind(c.get("companyId"), from, to)
+    .bind(c.get("companyId"), from, to, id)
     .all();
   return c.json(results);
 });

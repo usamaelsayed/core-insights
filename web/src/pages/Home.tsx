@@ -1,4 +1,5 @@
 import { Drafts } from "../components/drafts";
+import { SyncBar, useSynced } from "../components/sync";
 import type { CSSProperties } from "react";
 import { Link, useParams } from "react-router-dom";
 import { qs } from "../api";
@@ -40,14 +41,15 @@ export function Home() {
   const company = useCompany();
   const base = `/c/${companyId}`;
   const from = today().slice(0, 8) + "01";
-  const dash = useApi<Dash>(`${base}/dashboard${qs({ from, to: today() })}`);
-  const inbox = useApi<Approval[]>(`${base}/approvals?box=inbox`);
-  const scope = useApi<{ limited: boolean; areas: number | null; dottedTeam?: number; linked?: boolean }>(`${base}/my-scope`);
-  const summary = useApi<Summary>(`${base}/crm/summary`);
+  const dash = useApi<Dash>(`${base}/dashboard${qs({ from, to: today() })}`, true);
+  const inbox = useApi<Approval[]>(`${base}/approvals?box=inbox`, true);
+  const scope = useApi<{ limited: boolean; areas: number | null; dottedTeam?: number; linked?: boolean }>(`${base}/my-scope`, true);
+  const summary = useApi<Summary>(`${base}/crm/summary`, true);
   const hrAdmin = ["owner", "accountant"].includes(company.role);
   const hr = useApi<HrSummary>(hrAdmin ? `${base}/nas/summary` : null);
   const mine = summary.data?.mine;
-  const myTarget = useApi<MyTarget>(mine ? `${base}/targets/mine` : null);
+  const myTarget = useApi<MyTarget>(mine ? `${base}/targets/mine` : null, true);
+  useSynced(summary.reload);
   // Tiles sit in one even row (2 × 2 on a phone when there are four).
   const apps = visibleApps(company.role, !!scope.data?.limited, (scope.data?.dottedTeam ?? 0) > 0, scope.data?.linked !== false);
   const hour = new Date().getHours();
@@ -72,7 +74,8 @@ export function Home() {
         <Link to="../my-stock" className="notice warn">{t("goodsWaiting")} ({n(waiting)}) ←</Link>
       )}
 
-      {!isRep && <Drafts />}
+      <SyncBar always={isRep} />
+      <Drafts />
 
       {mine && <Workday m={mine} />}
       {isRep && mine && <MyCoverage month={today().slice(0, 7)} />}

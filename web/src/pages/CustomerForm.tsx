@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
+import { FreshForm } from "../components/drafts";
 import { EntityForm, send, type Field } from "../components/form";
 import { n } from "../format";
 import { Async, Card, PageHead } from "../components/ui";
@@ -73,8 +74,9 @@ export function CustomerForm() {
           };
           return (
             <Card>
-              <EntityForm fields={fields} initial={initial} submitLabel={editing ? t("saveChanges") : t("create")}
+              <FreshForm><EntityForm fields={fields} initial={initial} submitLabel={editing ? t("saveChanges") : t("create")}
                 onCancel={() => nav(-1)}
+                draft={{ kind: "customer", refId: customerId, show: ["name"], onDelete: () => nav(editing ? `../customers/${customerId}` : "../customers", { replace: true }) }}
                 extra={editing ? (confirmDel ? (
                   <span className="inline-form">
                     <span className="field-error">{t("confirmDeleteCustomer")}</span>
@@ -84,15 +86,15 @@ export function CustomerForm() {
                 ) : (
                   <button type="button" className="danger" onClick={() => { setDelErr(""); setConfirmDel(true); }}>{t("deleteCustomer")}</button>
                 )) : undefined}
-                onSubmit={async (v) => {
+                onSubmit={async (v, d) => {
                   if (editing) {
-                    await send(`${base}/customers/${customerId}`, "PATCH", v);
+                    await send(`${base}/customers/${customerId}`, "PATCH", v, d);
                     nav(`../customers/${customerId}`, { replace: true });
                   } else {
-                    const r = await send(`${base}/customers`, "POST", v) as { id: string };
+                    const r = await send(`${base}/customers`, "POST", v, d) as { id: string };
                     nav(`../customers/${r.id}`, { replace: true });
                   }
-                }} />
+                }} /></FreshForm>
               {delErr && <div className="field-error">{delErr}</div>}
             </Card>
           );

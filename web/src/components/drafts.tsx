@@ -1,13 +1,13 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
-import { draftLink, drop, keepLocal, list, open, push, type DraftInfo, type Owner, type PushResult } from "../drafts";
+import { draftLink, drop, keepLocal, list, open, push, sendLater, type DraftInfo, type Owner, type PushResult } from "../drafts";
 import { useI18n, type Key } from "../i18n";
 import { useSession } from "../session";
 import { today } from "../format";
 import { ask } from "./dialog";
 import { Card } from "./ui";
 
-const useOwner = (): Owner => {
+export const useOwner = (): Owner => {
   const { companyId } = useParams();
   const { me } = useSession();
   return { companyId: companyId!, userId: me?.user.id ?? "" };
@@ -30,6 +30,19 @@ export function FreshForm({ children }: { children: ReactNode }) {
   return <Fragment key={`${pathname}:${turn.current}`}>{children}</Fragment>;
 }
 
+/** The form open on a list page is kept in the address, so Back closes it and a draft leads to it: ?form=new, or ?form=<id>. */
+export function useFormParam() {
+  const [params, setParams] = useSearchParams();
+  const go = (form: string | null, replace = !form) => {
+    const p = new URLSearchParams(params);
+    p.delete("draft");
+    p.delete("form");
+    if (form) p.set("form", form);
+    setParams(p, { replace });
+  };
+  return [params.get("form"), go] as const;
+}
+
 /** "صنفين", "3 أصناف"… for a draft's title. */
 export const itemsText = (lang: string, k: number) =>
   lang !== "ar" ? `${k} item${k === 1 ? "" : "s"}` : k === 1 ? "صنف واحد" : k === 2 ? "صنفين" : k <= 10 ? `${k} أصناف` : `${k} صنف`;
@@ -38,19 +51,19 @@ export const itemsText = (lang: string, k: number) =>
 export const draftDate = (d: string) => (d === today() ? null : d);
 
 /**
- * Saves a form while it is typed and brings it back.
+ * Saves a form while it is typed and brings it back. Without a kind it does nothing.
  * ready: what the form starts from has loaded. filled: something worth keeping was entered.
  * form: plain values (no React keys); restore puts them back into the form.
  */
 export function useDraft<T>({ kind, refId = null, ready, filled, title, form, restore, onDelete }: {
-  kind: string; refId?: string | null; ready: boolean; filled: boolean; title: string;
+  kind: string | undefined; refId?: string | null; ready: boolean; filled: boolean; title: string;
   form: T; restore: (form: T) => void | Promise<void>; onDelete: () => void;
 }) {
   const { t } = useI18n();
   const owner = useOwner();
   const [params, setParams] = useSearchParams();
   const json = JSON.stringify(form);
-  const id = useRef<string | null>(params.get("draft"));
+  const id = useRef<string | null>(kind ? params.get("draft") : null);
   const known = useRef(false);
   const base = useRef("");
   const last = useRef("");
@@ -77,7 +90,7 @@ export function useDraft<T>({ kind, refId = null, ready, filled, title, form, re
 
   // The form is ready: open the draft in the address, if there is one.
   useEffect(() => {
-    if (!ready || phase !== "start") return;
+    if (!kind || !ready || phase !== "start") return;
     base.current = last.current = json;
     if (!id.current) {
       setPhase("on");
@@ -111,7 +124,7 @@ export function useDraft<T>({ kind, refId = null, ready, filled, title, form, re
   }, [phase, json]);
 
   useEffect(() => {
-    if (phase !== "on" || json === last.current || (!id.current && !filled)) return;
+    if (!kind || phase !== "on" || json === last.current || (!id.current && !filled)) return;
     last.current = json;
     if (!id.current) {
       id.current = crypto.randomUUID();
@@ -152,6 +165,15 @@ export function useDraft<T>({ kind, refId = null, ready, filled, title, form, re
     id.current = null;
     setPhase("off");
   };
+  /** Finished without a connection: kept to be sent with the next sync. false = it could not be kept. */
+  const later = (path: string, body: unknown) => {
+    if (!id.current || !sendLater(owner, id.current, { path, body })) return false;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    id.current = null;
+    setPhase("off");
+    return true;
+  };
   const remove = async () => {
     if (!(await ask.confirm(t("draftDeleteConfirm"), { danger: true, okLabel: t("draftDelete") }))) return;
     done();
@@ -163,7 +185,7 @@ export function useDraft<T>({ kind, refId = null, ready, filled, title, form, re
     <>
       {note && <p className="notice" role="status">{t(note)}</p>}
       {other && !state && (
-        <p className="notice">{t("draftOther")} <Ago at={other.updatedAt} />. <Link to={draftLink(owner.companyId, other)} replace>{t("draftContinue")}</Link></p>
+        <p className="notice">{t(kind === "visit" ? "draftOtherVisit" : "draftOther")} <Ago at={other.updatedAt} />. <Link to={draftLink(owner.companyId, other)} replace>{t("draftContinue")}</Link></p>
       )}
       {(state || opening) && phase !== "off" && (
         <div className="draft-bar" role="status">
@@ -175,10 +197,10 @@ export function useDraft<T>({ kind, refId = null, ready, filled, title, form, re
       )}
     </>
   );
-  return { bar, claim, done, has: !!state && phase === "on" };
+  return { bar, claim, done, later, has: !!state && phase === "on" };
 }
 
-function Ago({ at }: { at: string }) {
+export function Ago({ at }: { at: string }) {
   const { lang, t } = useI18n();
   const min = Math.floor((Date.now() - Date.parse(at)) / 60_000);
   if (min < 1) return <>{t("draftNow")}</>;
@@ -197,7 +219,8 @@ export function Drafts({ kinds }: { kinds?: string[] }) {
     const load = () => list(owner).then((r) => live && setRows(r));
     void load();
     window.addEventListener("online", load);
-    return () => { live = false; window.removeEventListener("online", load); };
+    window.addEventListener("ci:synced", load);
+    return () => { live = false; window.removeEventListener("online", load); window.removeEventListener("ci:synced", load); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [owner.companyId, owner.userId, here]);
   const mine = rows.filter((d) => (!kinds || kinds.includes(d.kind)) && d.id !== here);
@@ -214,7 +237,8 @@ export function Drafts({ kinds }: { kinds?: string[] }) {
           <li key={d.id}>
             <Link to={draftLink(owner.companyId, d)}>
               <b>{t(`draft_${d.kind}${d.refId ? "_edit" : ""}` as Key)}</b>{d.title && <> · <bdi>{d.title}</bdi></>}
-              <span className="muted small"><Ago at={d.updatedAt} /></span>
+              <span className="muted small">{d.waiting ? `⏳ ${t("draftWaiting")}` : <Ago at={d.updatedAt} />}</span>
+              {d.refused && <span className="bad-text small">{t("draftRefused")}</span>}
             </Link>
             <Link className="button small" to={draftLink(owner.companyId, d)}>{t("draftContinue")}</Link>
             <button type="button" className="small danger" onClick={() => remove(d)}>{t("draftClear")}</button>

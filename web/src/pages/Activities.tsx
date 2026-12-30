@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ApiError } from "../api";
+import { Drafts, FreshForm, useFormParam } from "../components/drafts";
+import { SyncBar, useSynced } from "../components/sync";
 import { EntityForm, send, useFieldError, type Field } from "../components/form";
 import { Async, Badge, Card, Kpi, PageHead, Table } from "../components/ui";
 import { date as fmtDate, egp, n, today } from "../format";
@@ -48,10 +50,13 @@ function ActivityList() {
   const base = `/c/${companyId}/crm`;
   const role = useCompany()?.role ?? "";
   const nav = useNavigate();
-  const list = useApi<{ me: string | null; rows: Row[] }>(`${base}/activities`);
-  const types = useApi<ServiceType[]>(`${base}/service-types`);
-  const doctors = useApi<Doctor[]>(`${base}/doctors`);
-  const [adding, setAdding] = useState(false);
+  const list = useApi<{ me: string | null; rows: Row[] }>(`${base}/activities`, true);
+  const types = useApi<ServiceType[]>(`${base}/service-types`, true);
+  const doctors = useApi<Doctor[]>(`${base}/doctors`, true);
+  useSynced(list.reload);
+  const [later, setLater] = useState(false);
+  const [form, setForm] = useFormParam();
+  const adding = form === "new";
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("open");
 
   const activeTypes = (types.data ?? []).filter((x) => x.active);
@@ -67,21 +72,26 @@ function ActivityList() {
   return (
     <>
       <PageHead title={t("activities")}>
-        {!adding && <button className="primary" onClick={() => setAdding(true)}>{t("newActivity")}</button>}
+        {!adding && <button className="primary" onClick={() => setForm("new")}>{t("newActivity")}</button>}
       </PageHead>
-      {adding && (
+      {adding && types.data && doctors.data && (
         <Card title={t("newActivity")}>
           {!activeTypes.length ? (
             <p className="muted">{t("noServiceTypes")}{role === "owner" && <> · <Link to="../settings?tab=crmTab">{t("settings")}</Link></>}</p>
           ) : (
-            <EntityForm fields={fields} defaults={{ plannedDate: today() }} submitLabel={t("sendRequest")} onCancel={() => setAdding(false)}
-              onSubmit={async (v) => {
-                const r = await send(`${base}/activities`, "POST", { plannedDate: today(), ...v }) as { id: string };
-                nav(r.id);
-              }} />
+            <FreshForm><EntityForm fields={fields} defaults={{ plannedDate: today() }} submitLabel={t("sendRequest")} onCancel={() => setForm(null)}
+              draft={{ kind: "activity", show: ["doctorId", "typeId"], onDelete: () => setForm(null),
+                later: (v) => ({ path: `${base}/activities`, body: { plannedDate: today(), ...v } }), onLater: () => { setForm(null); setLater(true); } }}
+              onSubmit={async (v, d) => {
+                const r = await send(`${base}/activities`, "POST", { plannedDate: today(), ...v }, d) as { id: string };
+                nav(`../crm-activities/${r.id}`);
+              }} /></FreshForm>
           )}
         </Card>
       )}
+      {later && <p className="notice">{t("sentLater")}</p>}
+      <SyncBar />
+      <Drafts kinds={["activity"]} />
       <Async q={list}>
         {(d) => {
           const rows = d.rows;
@@ -150,7 +160,8 @@ function ActivityDetail({ id }: { id: string }) {
   const [note, setNote] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useFormParam();
+  const editing = form === "edit";
 
   async function act(path: string, body: Record<string, unknown>) {
     setErr("");
@@ -234,8 +245,9 @@ function ActivityDetail({ id }: { id: string }) {
 
             {a.can.resubmit && (
               <Card title={t("editAndResend")}>
-                {!editing ? <button className="primary" onClick={() => setEditing(true)}>{t("editAndResend")}</button> : (
-                  <EntityForm
+                {!editing ? <button className="primary" onClick={() => setForm("edit")}>{t("editAndResend")}</button> : doctors.data && types.data && (
+                  <FreshForm><EntityForm
+                    draft={{ kind: "activity", refId: id, show: ["doctorId", "typeId"], onDelete: () => setForm(null) }}
                     fields={[
                       { key: "doctorId", label: t("doctor"), type: "select", required: true, wide: true, options: (doctors.data ?? []).filter((d) => d.status === "approved").map((d) => ({ value: d.id, label: d.name })) },
                       { key: "typeId", label: t("serviceType"), type: "select", required: true, options: (types.data ?? []).filter((x) => x.active).map((x) => ({ value: x.id, label: x.name })) },
@@ -243,12 +255,12 @@ function ActivityDetail({ id }: { id: string }) {
                       { key: "estCost", label: `${t("estCost")} (${t("egp")})`, type: "money", required: true },
                       { key: "description", label: t("description"), type: "textarea", required: true, wide: true },
                     ]}
-                    initial={a as unknown as Record<string, unknown>} submitLabel={t("sendRequest")} onCancel={() => setEditing(false)}
-                    onSubmit={async (v) => {
-                      await send(`${base}/activities/${id}/resubmit`, "POST", { doctorId: a.doctorId, typeId: a.typeId, plannedDate: a.plannedDate, estCost: a.estCost, description: a.description, ...v });
-                      setEditing(false);
+                    initial={a as unknown as Record<string, unknown>} submitLabel={t("sendRequest")} onCancel={() => setForm(null)}
+                    onSubmit={async (v, d) => {
+                      await send(`${base}/activities/${id}/resubmit`, "POST", { doctorId: a.doctorId, typeId: a.typeId, plannedDate: a.plannedDate, estCost: a.estCost, description: a.description, ...v }, d);
+                      setForm(null);
                       q.reload();
-                    }} />
+                    }} /></FreshForm>
                 )}
               </Card>
             )}

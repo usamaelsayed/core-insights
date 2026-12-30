@@ -6,7 +6,8 @@ import type { AppEnv } from "../types";
 // Not in the audit log: a draft is not a document and changes nothing.
 export const drafts = new Hono<AppEnv>();
 
-const KINDS = ["invoice", "sample", "receipt", "stock_in", "return", "transfer", "adjustment", "delivery_note"];
+const KINDS = ["invoice", "sample", "receipt", "stock_in", "return", "transfer", "adjustment", "delivery_note",
+  "visit", "customer", "doctor", "activity", "leave", "allowance", "advance", "cash", "supplier", "supplier_bill", "supplier_payment", "product", "employee", "target"];
 const ID = /^[0-9a-f-]{36}$/;
 const MAX_DATA = 200_000;
 const MAX_DRAFTS = 100;

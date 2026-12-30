@@ -3,6 +3,7 @@ import { PrintButtons } from "../print";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import { VoidButton } from "../components/entry";
+import { Drafts, FreshForm, useFormParam } from "../components/drafts";
 import { EntityForm, send, type Field } from "../components/form";
 import { PeriodChips, usePeriod } from "../components/period";
 import { Async, Badge, Card, DateRange, Kpi, PageHead, sum, Table } from "../components/ui";
@@ -32,12 +33,17 @@ export function CashBook() {
   const pos = useApi<{ openingCash: number; startDate: string; byMethod: { method: string; inflow: number; outflow: number }[]; balance: number; chequesInHand: number }>(`${base}/cash-position`);
   const cats = useApi<{ id: string; name: string; flow: string; active: number }[]>(`${base}/cash-categories`);
   const reps = useApi<{ id: string; name: string; active: number }[]>(`${base}/reps`);
-  const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState<Entry | null>(null);
+  const [form, setForm] = useFormParam();
+  const open = canEdit && form === "new";
+  const listed = q.data?.find((r) => r.id === form);
+  // A draft can lead to an entry outside the dates on screen.
+  const single = useApi<Entry[]>(canEdit && form && form !== "new" && q.data && !listed ? `${base}/cash-entries?id=${form}` : null);
+  const found = canEdit ? listed ?? single.data?.find((r) => r.id === form) : undefined;
+  const editing = found?.status === "posted" ? found : null;
   const formRef = useRef<HTMLDivElement>(null);
   // The list can be long: bring the form into view when Edit is pressed further down.
-  useEffect(() => { if (editing) formRef.current?.scrollIntoView({ block: "center" }); }, [editing]);
-  const done = () => { setOpen(false); setEditing(null); q.reload(); pos.reload(); };
+  useEffect(() => { if (editing) formRef.current?.scrollIntoView({ block: "center" }); }, [editing?.id]);
+  const done = () => { setForm(null); q.reload(); pos.reload(); };
 
   const fields: Field[] = [
     { key: "date", label: t("date"), type: "date", required: true },
@@ -54,7 +60,7 @@ export function CashBook() {
     <>
       <PageHead title={t("cashBook")}>
         <DateRange from={range.from} to={range.to} onChange={setRange} />
-        {canEdit && !open && <button className="primary" onClick={() => { setEditing(null); setOpen(true); }}>{t("newEntry")}</button>}
+        {canEdit && !open && <button className="primary" onClick={() => setForm("new")}>{t("newEntry")}</button>}
       </PageHead>
       <PeriodChips range={range} set={setRange} />
       <Async q={pos}>
@@ -66,19 +72,22 @@ export function CashBook() {
           </div>
         )}
       </Async>
+      {canEdit && <Drafts kinds={["cash"]} />}
       {open && cats.data && (
         <Card title={t("newEntry")}>
-          <EntityForm fields={fields} defaults={{ date: today(), method: "cash" }} submitLabel={t("create")} onCancel={() => setOpen(false)}
-            onSubmit={async (v) => { await send(`${base}/cash-entries`, "POST", v); done(); }} />
+          <FreshForm><EntityForm fields={fields} defaults={{ date: today(), method: "cash" }} submitLabel={t("create")} onCancel={() => setForm(null)}
+            draft={{ kind: "cash", show: ["categoryId", "amount"], onDelete: () => setForm(null) }}
+            onSubmit={async (v, d) => { await send(`${base}/cash-entries`, "POST", v, d); done(); }} /></FreshForm>
         </Card>
       )}
       <div ref={formRef}>
         {editing && cats.data && reps.data && (
           <Card title={`${t("editEntry")}: ${editing.category}`}>
             {!!editing.linked && <p className="notice">{t("cashLinkedNote")}</p>}
-            <EntityForm key={editing.id} fields={editing.linked ? fields.filter((f) => f.key !== "date" && f.key !== "amount") : fields} initial={editing}
-              submitLabel={t("saveChanges")} onCancel={() => setEditing(null)}
-              onSubmit={async (v) => { await send(`${base}/cash-entries/${editing.id}`, "PATCH", v); done(); }} />
+            <FreshForm><EntityForm key={editing.id} fields={editing.linked ? fields.filter((f) => f.key !== "date" && f.key !== "amount") : fields} initial={editing}
+              submitLabel={t("saveChanges")} onCancel={() => setForm(null)}
+              draft={{ kind: "cash", refId: editing.id, show: ["categoryId", "amount"], onDelete: () => setForm(null) }}
+              onSubmit={async (v, d) => { await send(`${base}/cash-entries/${editing.id}`, "PATCH", v, d); done(); }} /></FreshForm>
           </Card>
         )}
       </div>
@@ -93,7 +102,7 @@ export function CashBook() {
             { key: "in", label: t("moneyIn"), num: true, render: (r) => (r.flow === "in" ? egp(r.amount) : ""), total: (rs) => egp(sum(rs.filter((r) => r.flow === "in" && r.status === "posted"), (r) => r.amount)) },
             { key: "out", label: t("moneyOut"), num: true, render: (r) => (r.flow === "out" ? egp(r.amount) : ""), total: (rs) => egp(sum(rs.filter((r) => r.flow === "out" && r.status === "posted"), (r) => r.amount)) },
             { key: "status", label: t("status"), render: (r) => <Badge value={r.status} />, className: "col-minor" },
-            ...(canEdit ? [{ key: "x", label: "", className: "sticky-end", render: (r: Entry) => (r.status === "posted" ? <span className="row-actions"><button type="button" className="small" onClick={() => { setOpen(false); setEditing(r); }}>{t("edit")}</button><VoidButton path={`${base}/cash-entries/${r.id}/void`} onDone={done} /></span> : <Badge value={r.status} />) }] : []),
+            ...(canEdit ? [{ key: "x", label: "", className: "sticky-end", render: (r: Entry) => (r.status === "posted" ? <span className="row-actions"><button type="button" className="small" onClick={() => setForm(r.id)}>{t("edit")}</button><VoidButton path={`${base}/cash-entries/${r.id}/void`} onDone={done} /></span> : <Badge value={r.status} />) }] : []),
           ]} brief={(r) => ({
             title: r.category, side: <span dir="ltr" className={r.flow === "in" ? "in-text" : "out-text"}>{r.flow === "in" ? "+" : "−"}{egp(r.amount)}</span>,
             sub: [fmtDate(r.date), label(r.method), r.description ?? r.counterparty].filter(Boolean).join(" · "), badge: r.status !== "posted" && <Badge value={r.status} />, off: r.status === "void",
@@ -158,7 +167,8 @@ export function Suppliers() {
   const sup = useApi<Supplier[]>(`${base}/suppliers`);
   const bills = useApi<Bill[]>(`${base}/supplier-bills`);
   const pays = useApi<Payment[]>(`${base}/supplier-payments`);
-  const [form, setForm] = useState<"supplier" | "bill" | "payment" | Supplier | null>(null);
+  const [formKey, setForm] = useFormParam();
+  const form = !canEdit || !sup.data ? null : formKey === "supplier" || formKey === "bill" || formKey === "payment" ? formKey : sup.data.find((s) => s.id === formKey) ?? null;
   const reload = () => { sup.reload(); bills.reload(); pays.reload(); setForm(null); };
   const supOpts = (sup.data ?? []).map((s) => ({ value: s.id, label: s.name }));
 
@@ -197,21 +207,23 @@ export function Suppliers() {
       </PageHead>
       {form && (
         <Card title={form === "bill" ? t("newBill") : form === "payment" ? t("newPayment") : form === "supplier" ? t("newSupplier") : `${t("edit")}: ${form.name}`}>
-          {form === "bill" ? (
-            <EntityForm fields={billFields} defaults={{ date: today() }} submitLabel={t("create")} onCancel={() => setForm(null)} onSubmit={async (v) => { await send(`${base}/supplier-bills`, "POST", v); reload(); }} />
+          <FreshForm key={formKey}>{form === "bill" ? (
+            <EntityForm draft={{ kind: "supplier_bill", show: ["supplierId", "amount"], onDelete: () => setForm(null) }} fields={billFields} defaults={{ date: today() }} submitLabel={t("create")} onCancel={() => setForm(null)} onSubmit={async (v, d) => { await send(`${base}/supplier-bills`, "POST", v, d); reload(); }} />
           ) : form === "payment" ? (
-            <EntityForm fields={payFields} defaults={{ date: today(), method: "bank_transfer" }} submitLabel={t("create")} onCancel={() => setForm(null)} onSubmit={async (v) => { await send(`${base}/supplier-payments`, "POST", v); reload(); }} />
+            <EntityForm draft={{ kind: "supplier_payment", show: ["supplierId", "amount"], onDelete: () => setForm(null) }} fields={payFields} defaults={{ date: today(), method: "bank_transfer" }} submitLabel={t("create")} onCancel={() => setForm(null)} onSubmit={async (v, d) => { await send(`${base}/supplier-payments`, "POST", v, d); reload(); }} />
           ) : (
             <EntityForm key={form === "supplier" ? "new" : form.id} fields={supplierFields} initial={form === "supplier" ? undefined : form}
               submitLabel={form === "supplier" ? t("create") : t("saveChanges")} onCancel={() => setForm(null)}
-              onSubmit={async (v) => { if (form === "supplier") await send(`${base}/suppliers`, "POST", v); else await send(`${base}/suppliers/${form.id}`, "PATCH", v); reload(); }} />
-          )}
+              draft={{ kind: "supplier", refId: form === "supplier" ? undefined : form.id, show: ["name"], onDelete: () => setForm(null) }}
+              onSubmit={async (v, d) => { if (form === "supplier") await send(`${base}/suppliers`, "POST", v, d); else await send(`${base}/suppliers/${form.id}`, "PATCH", v, d); reload(); }} />
+          )}</FreshForm>
         </Card>
       )}
+      {canEdit && <Drafts kinds={["supplier", "supplier_bill", "supplier_payment"]} />}
       <Card title={t("suppliers")}>
         <Async q={sup}>
           {(rows) => (
-            <Table rows={rows} onRow={canEdit ? (r) => setForm(r) : undefined} cols={[
+            <Table rows={rows} onRow={canEdit ? (r) => setForm(r.id) : undefined} cols={[
               { key: "name", label: t("name"), className: "strong" },
               { key: "phone", label: t("phone"), render: (r) => <span dir="ltr">{r.phone ?? ""}</span> },
               { key: "termsDays", label: t("terms"), num: true, render: (r) => r.termsDays ?? "—" },

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { PrintButtons } from "../print";
 import { useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
+import { Drafts, FreshForm, useFormParam } from "../components/drafts";
 import { EntityForm, send, useFieldError, type Field } from "../components/form";
 import { Async, Badge, Card, PageHead, Table } from "../components/ui";
 import { date as fmtDate, n, today } from "../format";
@@ -37,13 +38,13 @@ export function Employees() {
   const depts = useApi<Department[]>(`${base}/departments`);
   const positions = useApi<Position[]>(`${base}/positions`);
   const members = useApi<Member[]>(role === "owner" ? `${base}/members` : null);
-  const [form, setForm] = useState<"new" | Employee | null>(null);
+  const [form, setForm] = useFormParam();
   const [leaving, setLeaving] = useState<{ emp: Employee; date: string; err: string } | null>(null);
   const [showLeft, setShowLeft] = useState(false);
   const reload = () => { emps.reload(); setForm(null); setLeaving(null); };
 
   const all = emps.data ?? [];
-  const editing = form && typeof form === "object" ? form : null;
+  const editing = (canEdit && form && form !== "new" && all.find((e) => e.id === form)) || null;
   const posOpts = (positions.data ?? []).filter((x) => x.active || x.id === editing?.positionId).map((x) => ({ value: x.id, label: `${x.department} · ${x.name}` }));
   const deptOpts = (depts.data ?? []).filter((d) => d.active || d.id === editing?.departmentId).map((d) => ({ value: d.id, label: d.name }));
   const managerOpts = all.filter((e) => e.status === "active" && e.id !== editing?.id).map((e) => ({ value: e.id, label: e.jobTitle ? `${e.fullName} · ${e.jobTitle}` : e.fullName }));
@@ -82,18 +83,20 @@ export function Employees() {
         {canEdit && !form && <button className="primary" onClick={() => setForm("new")}>{t("newEmployee")}</button>}
       </PageHead>
 
-      {form && (
+      {canEdit && (editing || form === "new") && (
         <Card title={editing ? `${t("edit")}: ${editing.fullName}` : t("newEmployee")}>
-          <EntityForm key={editing?.id ?? "new"} fields={fields} initial={editing ?? undefined}
+          <FreshForm><EntityForm key={editing?.id ?? "new"} fields={fields} initial={editing ?? undefined}
             submitLabel={editing ? t("saveChanges") : t("create")} onCancel={() => setForm(null)}
-            onSubmit={async (v) => { if (editing) await send(`${base}/employees/${editing.id}`, "PATCH", v); else await send(`${base}/employees`, "POST", v); reload(); }}
+            draft={{ kind: "employee", refId: editing?.id, show: ["fullName"], onDelete: () => setForm(null) }}
+            onSubmit={async (v, d) => { if (editing) await send(`${base}/employees/${editing.id}`, "PATCH", v, d); else await send(`${base}/employees`, "POST", v, d); reload(); }}
             extra={editing && editing.status === "active" ? (
               <button type="button" className="danger" onClick={() => { setForm(null); setLeaving({ emp: editing, date: today(), err: "" }); }}>{t("markLeft")}</button>
             ) : editing ? (
               <button type="button" onClick={async () => { await send(`${base}/employees/${editing.id}/rehire`, "POST", {}); reload(); }}>{t("rehire")}</button>
-            ) : undefined} />
+            ) : undefined} /></FreshForm>
         </Card>
       )}
+      {canEdit && <Drafts kinds={["employee"]} />}
 
       {leaving && (
         <Card title={`${t("markLeft")}: ${leaving.emp.fullName}`}>
@@ -110,7 +113,7 @@ export function Employees() {
       <Card>
         <Async q={emps}>
           {() => (
-            <Table rows={rows} onRow={canEdit ? (e) => { setLeaving(null); setForm(e); } : undefined} cols={[
+            <Table rows={rows} onRow={canEdit ? (e) => { setLeaving(null); setForm(e.id); } : undefined} cols={[
               { key: "code", label: t("code"), className: "muted" },
               { key: "fullName", label: t("name"), className: "strong", render: (e) => <>{e.fullName}{e.repCode && <span className="tag">{t("repRecord")} {e.repCode}</span>}</> },
               { key: "position", label: t("position"), value: (e) => e.positionRank ?? -1, render: (e) => e.position ?? "" },

@@ -1,6 +1,8 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError } from "../api";
 import { useI18n, useProblems, type Key } from "../i18n";
+import { today } from "../format";
+import { useDraft } from "./drafts";
 import { DateInput } from "./DateInput";
 
 // One form component for every create/edit screen. Values travel in API units:
@@ -54,21 +56,40 @@ export const useFieldError = () => {
 /**
  * initial: the record being edited (only changed fields are sent).
  * defaults: starting values for a new record (always sent, like anything typed).
+ * later: with no connection, send the finished form with the next sync; onLater then closes it.
+ * draft: keep what is typed as a draft (put the form inside FreshForm). show: the fields that name it in the list.
  */
-export function EntityForm({ fields, initial, defaults, submitLabel, onSubmit, onCancel, extra }: {
+export function EntityForm({ fields, initial, defaults, submitLabel, onSubmit, onCancel, extra, draft: keep }: {
   fields: Field[];
   initial?: Record<string, unknown>;
   defaults?: Record<string, unknown>;
   submitLabel: string;
-  onSubmit: (values: Record<string, unknown>) => Promise<unknown>;
+  onSubmit: (values: Record<string, unknown>, draft?: string) => Promise<unknown>;
   onCancel?: () => void;
   extra?: ReactNode;
+  draft?: { kind: string; refId?: string; show: string[]; onDelete: () => void; later?: (values: Record<string, unknown>) => { path: string; body: unknown }; onLater?: () => void };
 }) {
   const { t } = useI18n();
   const errText = useFieldError();
   const [state, setState] = useState<Record<string, string | boolean>>(() =>
     Object.fromEntries(fields.map((f) => [f.key, toInput(f, initial?.[f.key] ?? defaults?.[f.key] ?? (f.type === "select" && f.required ? f.options?.[0]?.value : undefined))])),
   );
+  const start = useRef(state).current;
+  // A date that started as today is today on whichever day the draft is finished.
+  const isToday = (f: Field, v: unknown) => f.type === "date" && !keep?.refId && start[f.key] === today() && v === today();
+  const shown = (f: Field | undefined) => {
+    const v = f && state[f.key];
+    if (!f || !v) return "";
+    return f.type === "select" ? f.options?.find((o) => o.value === v)?.label ?? "" : f.type === "money" ? `${v} ${t("egp")}` : String(v);
+  };
+  const draft = useDraft<Record<string, string | boolean | null>>({
+    kind: keep?.kind, refId: keep?.refId ?? null, ready: true,
+    filled: JSON.stringify(state) !== JSON.stringify(start),
+    title: (keep?.show ?? []).map((k) => shown(fields.find((f) => f.key === k))).filter(Boolean).join(" · "),
+    form: Object.fromEntries(fields.map((f) => [f.key, isToday(f, state[f.key]) ? null : state[f.key] ?? ""])),
+    restore: (d) => setState({ ...start, ...Object.fromEntries(fields.filter((f) => f.key in d).map((f) => [f.key, d[f.key] ?? today()])) }),
+    onDelete: keep?.onDelete ?? (() => {}),
+  });
   const problemText = useProblems();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -98,9 +119,12 @@ export function EntityForm({ fields, initial, defaults, submitLabel, onSubmit, o
     if (Object.keys(errs).length) return;
     setBusy(true);
     try {
-      await onSubmit(values);
+      await onSubmit(values, await draft.claim());
+      draft.done();
     } catch (e) {
-      if (e instanceof ApiError && e.body?.fields) setErrors(e.body.fields);
+      const l = e instanceof ApiError ? undefined : keep?.later?.(values);
+      if (l && draft.later(l.path, l.body)) keep?.onLater?.();
+      else if (e instanceof ApiError && e.body?.fields) setErrors(e.body.fields);
       else if (e instanceof ApiError && e.body?.problems) setErrors({ _: problemText(e.body.problems).join(" · ") });
       else setErrors({ _: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -110,6 +134,7 @@ export function EntityForm({ fields, initial, defaults, submitLabel, onSubmit, o
 
   return (
     <form className="entity-form" onSubmit={submit}>
+      {keep && <div className="wide draft-slot">{draft.bar}</div>}
       {fields.map((f) => (
         <label key={f.key} className={`${f.wide ? "wide" : ""} ${f.type === "checkbox" ? "check" : ""}`}>
           {f.type !== "checkbox" && <span>{f.label}{f.required ? " *" : ""}</span>}
@@ -141,7 +166,7 @@ export function EntityForm({ fields, initial, defaults, submitLabel, onSubmit, o
       {extra}
       {errors._ && <div className="form-error wide">{errText(errors._)}</div>}
       <div className="entry-actions wide">
-        {onCancel && <button type="button" onClick={onCancel}>{t("cancel")}</button>}
+        {onCancel && <button type="button" onClick={onCancel}>{t(draft.has ? "close" : "cancel")}</button>}
         <button className="primary" disabled={busy}>{busy ? t("loading") : submitLabel}</button>
       </div>
     </form>
@@ -149,4 +174,4 @@ export function EntityForm({ fields, initial, defaults, submitLabel, onSubmit, o
 }
 
 /** Small helper: POST/PATCH and then run a callback. */
-export const send = (path: string, method: "POST" | "PATCH", body: Record<string, unknown>) => api(path, { method, body });
+export const send = (path: string, method: "POST" | "PATCH", body: Record<string, unknown>, draft?: string) => api(path, { method, body, draft });

@@ -1,5 +1,5 @@
-import { useState } from "react";
 import { useParams } from "react-router-dom";
+import { Drafts, FreshForm, useFormParam } from "../components/drafts";
 import { EntityForm, send, type Field } from "../components/form";
 import { Async, Badge, Card, PageHead, Table } from "../components/ui";
 import { egp, n } from "../format";
@@ -16,7 +16,8 @@ export function Products() {
   const canEdit = role === "owner" || role === "accountant";
   const base = `/c/${companyId}`;
   const q = useApi<Product[]>(`${base}/products`);
-  const [editing, setEditing] = useState<Product | "new" | null>(null);
+  const [form, setForm] = useFormParam();
+  const editing = !canEdit || !form ? null : form === "new" ? "new" as const : q.data?.find((p) => p.id === form) ?? null;
 
   const fields: Field[] = [
     { key: "name", label: t("name"), required: true, wide: true },
@@ -33,23 +34,25 @@ export function Products() {
   return (
     <>
       <PageHead title={t("products")}>
-        {canEdit && !editing && <button className="primary" onClick={() => setEditing("new")}>{t("newProduct")}</button>}
+        {canEdit && !editing && <button className="primary" onClick={() => setForm("new")}>{t("newProduct")}</button>}
       </PageHead>
       {editing && (
         <Card title={editing === "new" ? t("newProduct") : `${t("edit")}: ${editing.name}`}>
-          <EntityForm key={editing === "new" ? "new" : editing.id} fields={fields} initial={editing === "new" ? undefined : editing}
-            submitLabel={editing === "new" ? t("create") : t("saveChanges")} onCancel={() => setEditing(null)}
-            onSubmit={async (v) => {
-              if (editing === "new") await send(`${base}/products`, "POST", v);
-              else await send(`${base}/products/${editing.id}`, "PATCH", v);
-              setEditing(null);
+          <FreshForm><EntityForm key={editing === "new" ? "new" : editing.id} fields={fields} initial={editing === "new" ? undefined : editing}
+            submitLabel={editing === "new" ? t("create") : t("saveChanges")} onCancel={() => setForm(null)}
+            draft={{ kind: "product", refId: editing === "new" ? undefined : editing.id, show: ["name"], onDelete: () => setForm(null) }}
+            onSubmit={async (v, d) => {
+              if (editing === "new") await send(`${base}/products`, "POST", v, d);
+              else await send(`${base}/products/${editing.id}`, "PATCH", v, d);
+              setForm(null);
               q.reload();
-            }} />
+            }} /></FreshForm>
         </Card>
       )}
+      {canEdit && <Drafts kinds={["product"]} />}
       <Async q={q}>
         {(rows) => (
-          <Table rows={rows} onRow={canEdit ? (r) => setEditing(r) : undefined} cols={[
+          <Table rows={rows} onRow={canEdit ? (r) => setForm(r.id) : undefined} cols={[
             { key: "sku", label: t("sku"), className: "muted" },
             { key: "name", label: t("name"), className: "strong", render: (r) => <>{r.name}{r.nameAr && <div className="muted small" dir="auto">{r.nameAr}</div>}</> },
             { key: "pack", label: t("pack"), render: (r) => r.pack ?? "" },

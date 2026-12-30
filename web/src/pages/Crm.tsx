@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, qs } from "../api";
+import { Drafts, FreshForm, useDraft, useFormParam } from "../components/drafts";
+import { SyncBar, useSynced } from "../components/sync";
 import { EntityForm, useFieldError, type Field } from "../components/form";
 import { Async, Badge, Card, Kpi, PageHead, Table, type Col } from "../components/ui";
 import { date as fmtDate, n, today } from "../format";
@@ -83,15 +85,37 @@ type Target = { doctorId?: string; customerId?: string; name: string };
 export function CrmToday() {
   const { t } = useI18n();
   const { companyId } = useParams();
-  const [date, setDate] = useState<string | null>(null);
+  // The report being written is in the address (?visit=<day>:d:<doctor> or :c:<pharmacy>), so Back closes it and a draft leads to it.
+  const [params, setParams] = useSearchParams();
+  const visitKey = params.get("visit");
+  const [visitDate, visitKind, visitId] = visitKey?.split(":") ?? [];
+  const [picked, setDate] = useState<string | null>(null);
+  const date = visitDate ? (visitDate === today() ? null : visitDate) : picked;
   const live = useApi<Day>(`/c/${companyId}/crm/day${qs({ date })}`);
+  useSynced(live.reload);
   const cacheKey = `day:${companyId}:${date ?? "today"}`;
-  useEffect(() => { if (live.data) cachePut(cacheKey, live.data); }, [live.data, cacheKey]);
+  useEffect(() => {
+    if (!live.data) return;
+    cachePut(cacheKey, live.data);
+    if (live.data.employee) cachePut(`day:${companyId}:${live.data.date}`, live.data); // for a report finished on a later day
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live.data]);
   // No signal: show the last copy of the day saved on the phone.
   const cached = live.error && isNetworkError(live.error) ? cacheGet<Day>(cacheKey) : undefined;
   const offline = !!cached;
   const res = { ...live, data: live.data ?? cached, error: cached ? undefined : live.error };
-  const [target, setTarget] = useState<Target | null>(null);
+  const closeVisit = () => setParams({}, { replace: true });
+  const openVisit = (x: Target, day: string) => {
+    setFlash(null);
+    setDate(day === today() ? null : day);
+    setParams({ visit: `${day}:${x.doctorId ? "d" : "c"}:${x.doctorId ?? x.customerId}` });
+  };
+  /** The doctor or pharmacy of the open report; null when it is no longer on my list. */
+  const targetOf = (d: Day): Target | null => {
+    const doctor = visitKind === "d";
+    const name = d.planned.find((p) => (doctor ? p.doctorId : p.customerId) === visitId)?.name ?? (doctor ? d.doctors : d.pharmacies).find((x) => x.id === visitId)?.name;
+    return !name ? null : doctor ? { doctorId: visitId, name } : { customerId: visitId, name };
+  };
   const [flash, setFlash] = useState<string | null>(null);
   const errText = useFieldError();
   const [queue, setQueue] = useState<QueuedVisit[]>(() => queued(companyId!));
@@ -122,12 +146,13 @@ export function CrmToday() {
 
   const leads = ["owner", "sales_manager", "accountant", "viewer"].includes(useCompany()?.role ?? "");
 
+  const target = !!visitKey;
   return (
     <>
       <PageHead title={t("crmToday")}>
         <Async q={res}>
           {(d) => d.employee ? (
-            <label>{t("date")} <DateInput value={d.date} min={[d.earliest, ...(d.opened ?? [])].sort()[0]} max={d.today} onChange={(e) => { setDate(e.target.value); setTarget(null); }} /></label>
+            <label>{t("date")} <DateInput value={d.date} min={[d.earliest, ...(d.opened ?? [])].sort()[0]} max={d.today} onChange={(e) => { setDate(e.target.value); closeVisit(); }} /></label>
           ) : null}
         </Async>
       </PageHead>
@@ -141,11 +166,13 @@ export function CrmToday() {
               <p className="notice">
                 {t("daysOpenedForYou")}:{" "}
                 {d.opened!.map((x) => (
-                  <button key={x} type="button" className={`small ${x === d.date ? "primary" : ""}`} onClick={() => { setDate(x); setTarget(null); }}>{dmy(x)}</button>
+                  <button key={x} type="button" className={`small ${x === d.date ? "primary" : ""}`} onClick={() => { setDate(x); closeVisit(); }}>{dmy(x)}</button>
                 ))}
               </p>
             )}
             {flash && <p className="notice">{flash}</p>}
+            {!target && <SyncBar always />}
+            {!target && <Drafts kinds={["visit"]} />}
             {queue.length > 0 && (
               <Card title={`${t("waitingToSend")} (${queue.length})`}>
                 <ul className="visit-list compact">
@@ -164,9 +191,13 @@ export function CrmToday() {
               <Kpi label={t("unplanned")} value={n(d.visits.filter((v) => v.status === "done" && v.unplanned).length)} />
             </div>
 
-            {target ? (
-              <VisitForm day={d} target={target} onCancel={() => setTarget(null)} onSaved={(msg) => { setTarget(null); setFlash(msg); live.reload(); }} />
+            {target ? (d.date !== visitDate ? <p className="state">{t("loading")}</p> : targetOf(d) ? (
+              <FreshForm key={visitKey}>
+                <VisitForm day={d} target={targetOf(d)!} refId={visitKey!} onCancel={closeVisit} onSaved={(msg) => { closeVisit(); setFlash(msg); live.reload(); }} />
+              </FreshForm>
             ) : (
+              <Card><p>{t("visitTargetGone")}</p><button type="button" onClick={closeVisit}>{t("close")}</button></Card>
+            )) : (
               <>
                 <Card title={t("todaysPlan")}>
                   {!d.planned.length ? <p className="muted">{t("nothingPlanned")}</p> : (
@@ -180,12 +211,12 @@ export function CrmToday() {
                           </div>
                           {p.visitId ? <span className="badge good">✓ {t("visited")}</span>
                             : waiting(p, d.date) ? <span className="badge warn">⏳ {t("savedOnPhone")}</span>
-                            : <button className="primary" onClick={() => { setFlash(null); setTarget({ doctorId: p.doctorId ?? undefined, customerId: p.customerId ?? undefined, name: p.name }); }}>{t("logVisit")}</button>}
+                            : <button className="primary" onClick={() => openVisit({ doctorId: p.doctorId ?? undefined, customerId: p.customerId ?? undefined, name: p.name }, d.date)}>{t("logVisit")}</button>}
                         </li>
                       ))}
                     </ul>
                   )}
-                  <UnplannedPicker day={d} onPick={(x) => { setFlash(null); setTarget(x); }} />
+                  <UnplannedPicker day={d} onPick={(x) => openVisit(x, d.date)} />
                 </Card>
 
                 <Card title={t("visitsLogged")}>
@@ -339,7 +370,7 @@ function PreCall({ day, doctorId }: { day: Day; doctorId: string }) {
   );
 }
 
-function VisitForm({ day, target, onCancel, onSaved }: { day: Day; target: Target; onCancel: () => void; onSaved: (msg: string) => void }) {
+function VisitForm({ day, target, refId, onCancel, onSaved }: { day: Day; target: Target; refId: string; onCancel: () => void; onSaved: (msg: string) => void }) {
   const { t } = useI18n();
   const { companyId } = useParams();
   const errText = useFieldError();
@@ -352,6 +383,20 @@ function VisitForm({ day, target, onCancel, onSaved }: { day: Day; target: Targe
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const withSamples = day.samples.filter((s) => s.left > 0);
+  const draft = useDraft({
+    kind: "visit", refId, ready: true,
+    filled: products.length > 0 || Object.values(samples).some(Boolean) || !!double || !!outcome || !!feedback.trim() || !!nextStep.trim(),
+    title: `${target.name} · ${dmy(day.date)}`,
+    form: { products, samples, double, outcome, feedback, nextStep },
+    restore: (f) => {
+      // Only what can still be chosen.
+      setProducts(f.products.filter((id) => day.products.some((p) => p.id === id)));
+      setSamples(Object.fromEntries(Object.entries(f.samples).filter(([id]) => withSamples.some((s) => s.productId === id))));
+      setDouble(day.managers.some((m) => m.id === f.double) ? f.double : "");
+      setOutcome(f.outcome); setFeedback(f.feedback); setNextStep(f.nextStep);
+    },
+    onDelete: onCancel,
+  });
 
   const toggle = (id: string) =>
     setProducts((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length >= day.maxProducts ? p : [...p, id]));
@@ -370,11 +415,13 @@ function VisitForm({ day, target, onCancel, onSaved }: { day: Day; target: Targe
         };
     try {
       const r = await api<{ locStatus: string; distance: number | null; planned: boolean }>(`/c/${companyId}/crm/visits`, { body });
+      draft.done();
       onSaved(`${t("visitSaved")}: ${target.name} · ${t(LOC[r.locStatus])}${r.distance != null && r.locStatus === "far" ? ` (${n(r.distance)} ${t("metres")})` : ""}${r.planned ? "" : ` · ${t("unplanned")}`}`);
     } catch (e) {
       if (isNetworkError(e)) {
         // No signal: keep it on the phone; it is sent as soon as the connection is back.
         enqueue(companyId!, target.name, body);
+        draft.done();
         onSaved(`${t("savedOnPhone")}: ${target.name} · ${t("willSendWhenOnline")}`);
       } else setErr(errOf(e, errText));
     } finally {
@@ -384,6 +431,7 @@ function VisitForm({ day, target, onCancel, onSaved }: { day: Day; target: Targe
 
   return (
     <Card title={`${t("logVisit")}: ${target.name}`} className="visit-form">
+      {draft.bar}
       {target.doctorId && <PreCall day={day} doctorId={target.doctorId} />}
       <h3>{t("productsDiscussed")} <span className="muted small">({t("upTo")} {day.maxProducts})</span></h3>
       <div className="chips">
@@ -442,7 +490,7 @@ function VisitForm({ day, target, onCancel, onSaved }: { day: Day; target: Targe
       )}
       {err && <div className="form-error">{err}</div>}
       <div className="entry-actions">
-        <button onClick={onCancel} disabled={!!busy}>{t("cancel")}</button>
+        <button onClick={onCancel} disabled={!!busy}>{t(draft.has ? "close" : "cancel")}</button>
         <button className="primary big" onClick={save} disabled={!!busy}>{busy ?? t("saveVisit")}</button>
       </div>
       <p className="muted small">{t("locationNote")}</p>
@@ -670,8 +718,8 @@ type Doctor = {
 function useDoctorFields(): Field[] | null {
   const { t } = useI18n();
   const { companyId } = useParams();
-  const s = useApi<Settings>(`/c/${companyId}/crm/settings`);
-  const bricks = useApi<{ id: string; code: string; territory: string }[]>(`/c/${companyId}/crm/bricks`);
+  const s = useApi<Settings>(`/c/${companyId}/crm/settings`, true);
+  const bricks = useApi<{ id: string; code: string; territory: string }[]>(`/c/${companyId}/crm/bricks`, true);
   return useMemo(() => {
     if (!s.data || !bricks.data) return null;
     const st = s.data;
@@ -700,27 +748,29 @@ export function Doctors() {
   const company = useCompany();
   const [status, setStatus] = useState<"approved" | "pending" | "all">("approved");
   const [q, setQ] = useState("");
-  const [adding, setAdding] = useState(false);
+  const [form, setForm] = useFormParam();
+  const adding = form === "new";
   const [importing, setImporting] = useState(false);
   const [sp, setSp] = useSearchParams();
   const open = sp.get("id");
   const setOpen = (id: string, edit = false) => setSp({ id, ...(edit ? { edit: "1" } : {}) });
   const [flash, setFlash] = useState<string | null>(null);
-  const res = useApi<Doctor[]>(`/c/${companyId}/crm/doctors`);
+  const res = useApi<Doctor[]>(`/c/${companyId}/crm/doctors`, true);
+  useSynced(res.reload);
   // Back from a doctor (by the button or the phone's Back): show what was changed.
   const wasOpen = useRef(open);
   useEffect(() => { if (wasOpen.current && !open) res.reload(); wasOpen.current = open; /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [open]);
   const fields = useDoctorFields();
 
-  if (open) return <DoctorCard key={open} id={open} edit={!!sp.get("edit")} onBack={() => setSp({})} />;
+  if (open) return <DoctorCard key={open} id={open} edit={!!sp.get("edit")} onEdit={(on) => (on ? setOpen(open, true) : setSp({ id: open }, { replace: true }))} onBack={() => setSp({})} />;
   return (
     <>
       <PageHead title={t("doctors")}>
         <input placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
         {(company.role === "owner" || company.role === "sales_manager") && (
-          <button onClick={() => { setImporting(!importing); setAdding(false); setFlash(null); }}>{t("imp_open")}</button>
+          <button onClick={() => { setImporting(!importing); setForm(null); setFlash(null); }}>{t("imp_open")}</button>
         )}
-        <button className="primary" onClick={() => { setAdding(!adding); setImporting(false); setFlash(null); }}>{adding ? t("cancel") : `+ ${t("addDoctor")}`}</button>
+        <button className="primary" onClick={() => { setForm(adding ? null : "new"); setImporting(false); setFlash(null); }}>{adding ? t("cancel") : `+ ${t("addDoctor")}`}</button>
       </PageHead>
       {flash && <p className="notice">{flash}</p>}
       {importing && (
@@ -729,20 +779,21 @@ export function Doctors() {
           onDone={(msg) => { setImporting(false); setFlash(msg); res.reload(); }}
         />
       )}
+      <Drafts kinds={["doctor"]} />
       {adding && fields && (
         <Card title={t("addDoctor")}>
           {company.role !== "owner" && <p className="muted small">{t("doctorNeedsApproval")}</p>}
-          <EntityForm
+          <FreshForm><EntityForm
             fields={fields}
-            initial={undefined}
+            draft={{ kind: "doctor", show: ["name"], onDelete: () => setForm(null), later: (v) => ({ path: `/c/${companyId}/crm/doctors`, body: v }), onLater: () => { setForm(null); setFlash(t("sentLater")); } }}
             submitLabel={t("save")}
-            onSubmit={async (v) => {
-              const r = await api<{ status: string }>(`/c/${companyId}/crm/doctors`, { body: v });
-              setAdding(false);
+            onSubmit={async (v, draft) => {
+              const r = await api<{ status: string }>(`/c/${companyId}/crm/doctors`, { body: v, draft });
+              setForm(null);
               setFlash(r.status === "pending" ? t("doctorSentForApproval") : t("doctorAdded"));
               res.reload();
             }}
-          />
+          /></FreshForm>
         </Card>
       )}
       <div className="tabs">
@@ -777,7 +828,7 @@ export function Doctors() {
 }
 
 /** Correct a doctor's details without leaving the page (used by the approver before deciding). */
-export function DoctorEdit({ id, onSaved, onCancel }: { id: string; onSaved: () => void; onCancel?: () => void }) {
+export function DoctorEdit({ id, keep, onSaved, onCancel }: { id: string; keep?: boolean; onSaved: () => void; onCancel?: () => void }) {
   const { t } = useI18n();
   const { companyId } = useParams();
   const res = useApi<{ doctor: Record<string, any> }>(`/c/${companyId}/crm/doctors/${id}`);
@@ -791,20 +842,20 @@ export function DoctorEdit({ id, onSaved, onCancel }: { id: string; onSaved: () 
           initial={{ name: d.name, specialty: d.specialty, brickId: d.brick_id, potential: d.potential, loyalty: d.loyalty, phone: d.phone, place: d.place, address: d.address, place2: d.place2, address2: d.address2, bestTime: d.best_time, note: d.note }}
           submitLabel={t("saveChanges")}
           onCancel={onCancel}
-          onSubmit={async (v) => { await api(`/c/${companyId}/crm/doctors/${id}`, { method: "PATCH", body: v }); onSaved(); }}
+          draft={keep ? { kind: "doctor", refId: id, show: ["name"], onDelete: () => onCancel?.() } : undefined}
+          onSubmit={async (v, draft) => { await api(`/c/${companyId}/crm/doctors/${id}`, { method: "PATCH", body: v, draft }); onSaved(); }}
         />
       )}
     </Async>
   );
 }
 
-function DoctorCard({ id, edit, onBack }: { id: string; edit?: boolean; onBack: () => void }) {
+function DoctorCard({ id, edit: editing, onEdit, onBack }: { id: string; edit: boolean; onEdit: (on: boolean) => void; onBack: () => void }) {
   const { t } = useI18n();
   const { companyId } = useParams();
   const company = useCompany();
   const res = useApi<{ doctor: Record<string, any>; visits: Visit[]; classLog: { date: string; potential: string; loyalty: string }[] }>(`/c/${companyId}/crm/doctors/${id}`);
   const [saved, setSaved] = useState(false);
-  const [editing, setEditing] = useState(!!edit);
   const month = thisMonth();
   return (
     <Async q={res}>
@@ -822,10 +873,10 @@ function DoctorCard({ id, edit, onBack }: { id: string; edit?: boolean; onBack: 
           {saved && <p className="notice">{t("saved")}</p>}
           {editing ? (
             <Card title={t("edit")}>
-              <DoctorEdit key={JSON.stringify(d)} id={id} onCancel={() => setEditing(false)} onSaved={() => { setSaved(true); setEditing(false); res.reload(); }} />
+              <FreshForm><DoctorEdit key={JSON.stringify(d)} id={id} keep onCancel={() => onEdit(false)} onSaved={() => { setSaved(true); onEdit(false); res.reload(); }} /></FreshForm>
             </Card>
           ) : (
-            <Card title={t("doctorInfo")} extra={company.role !== "viewer" && <button className="small" onClick={() => { setSaved(false); setEditing(true); }}>{t("edit")}</button>}>
+            <Card title={t("doctorInfo")} extra={company.role !== "viewer" && <button className="small" onClick={() => { setSaved(false); onEdit(true); }}>{t("edit")}</button>}>
               <dl className="doc-info">
                 <div><dt>{t("doctorClass")}</dt><dd><ClassTag p={d.potential} l={d.loyalty} /></dd></div>
                 <div><dt>{t("specialty")}</dt><dd>{d.specialty}</dd></div>

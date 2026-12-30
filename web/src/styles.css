@@ -243,6 +243,14 @@ button.danger:hover { background: var(--bad-bg); }
 .names-pick .notice { margin: 8px 0 0; }
 .draft-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 10px; font-size: 13px; }
 .card:has(> .draft-list) { margin-bottom: 14px; }
+.quarter-pick { display: grid; gap: 8px; margin-bottom: 14px; }
+.quarter-pick .tabs { margin: 0; }
+.quarter-pick small { display: block; font-size: 11px; font-weight: 400; opacity: .8; }
+@media (max-width: 760px) { .quarter-pick .tabs:last-child { display: grid; grid-template-columns: 1fr 1fr; } }
+.sync-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 14px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card, #fff); }
+.sync-bar.waiting { border-color: var(--brand); background: var(--brand-soft); }
+.sync-bar > div { min-width: 0; }
+.draft-slot:empty { display: none; }
 .draft-list { list-style: none; margin: 0; padding: 0; }
 .draft-list li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
 .draft-list li:first-child { border-top: 0; }
@@ -745,6 +753,7 @@ td.wrap { white-space: normal; min-width: 120px; max-width: 260px; overflow-wrap
 .target-head .chain { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .target-table .num-in { width: 90px; text-align: end; }
 .target-table select { min-width: 180px; }
+@media (max-width: 760px) { .target-table select { min-width: 0; max-width: 65%; } }
 .good-text { color: var(--good); }
 
 /* Plan: add a doctor by searching */

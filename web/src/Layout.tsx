@@ -3,6 +3,7 @@ import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useParams } 
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Loading } from "./components/ui";
 import { roleKey, useI18n, type Key } from "./i18n";
+import { AutoSync } from "./components/sync";
 import { useApi, useSession, type Company } from "./session";
 import { PrintFrame, type PrintAssets } from "./print";
 import { canQuit, quitApp } from "./appHistory";
@@ -224,7 +225,7 @@ export function Layout() {
   const loc = useLocation();
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
-  const scope = useApi<{ limited: boolean; dottedTeam?: number; linked?: boolean }>(companyId ? `/c/${companyId}/my-scope` : null);
+  const scope = useApi<{ limited: boolean; dottedTeam?: number; linked?: boolean }>(companyId ? `/c/${companyId}/my-scope` : null, true);
   // Stamp and letterhead for every printout; reloaded when they are changed in Settings.
   const printAssets = useApi<PrintAssets>(companyId ? `/c/${companyId}/print-assets` : null);
   useEffect(() => {
@@ -298,6 +299,7 @@ export function Layout() {
 
   return (
     <div className={`shell ${open ? "nav-open" : ""} ${bottom ? "has-bottom-nav" : ""}`} style={theme}>
+      <AutoSync />
       <aside className="side" onClick={() => setOpen(false)}>
         <div className="brand">
           {company.brandLogo ? <img className="logo" src={company.brandLogo} alt="" /> : <Logo />}

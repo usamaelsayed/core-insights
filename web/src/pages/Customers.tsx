@@ -5,6 +5,7 @@ import { ask } from "../components/dialog";
 import { Async, PageHead, sum, Table, type Col } from "../components/ui";
 import { date, egp } from "../format";
 import { useI18n, useLabel } from "../i18n";
+import { Drafts } from "../components/drafts";
 import { useCan } from "../Layout";
 import { useApi } from "../session";
 
@@ -82,6 +83,7 @@ export function Customers() {
           <span className="muted small">{t("bulkHint")}</span>
         </div>
       )}
+      <Drafts kinds={["customer"]} />
       <Async q={res}>{() => <Table rows={rows} cols={cols} onRow={(r) => nav(r.id)}
         brief={(r) => ({ title: r.name, side: r.balance ? egp(r.balance) : "", sub: [r.brick, r.territory, r.lastOrder && `${t("lastOrder")} ${date(r.lastOrder)}`].filter(Boolean).join(" · "), lead: tidy && r.unused ? pickCol.render!(r) : undefined })} />}</Async>
     </>
