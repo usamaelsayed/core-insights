@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { auditStmt, requireRole } from "../lib/guard";
 import { canSeeCost, isLimited, isoDate } from "../lib/scope";
 import { readJson, str } from "../lib/validate";
@@ -55,7 +55,8 @@ async function voidDoc(c: any, table: string, entity: string, extra: D1PreparedS
 const LINKED = `(EXISTS (SELECT 1 FROM payroll_lines x WHERE x.cash_entry_id = e.id)
   OR EXISTS (SELECT 1 FROM allowance_claims x WHERE x.company_id = e.company_id AND x.cash_entry_id = e.id)
   OR EXISTS (SELECT 1 FROM advances x WHERE x.company_id = e.company_id AND x.cash_entry_id = e.id)
-  OR EXISTS (SELECT 1 FROM activities x WHERE x.company_id = e.company_id AND x.cash_entry_id = e.id))`;
+  OR EXISTS (SELECT 1 FROM activities x WHERE x.company_id = e.company_id AND x.cash_entry_id = e.id)
+  OR EXISTS (SELECT 1 FROM cash_transfers x WHERE x.company_id = e.company_id AND x.fee_entry_id = e.id))`;
 
 money.get("/cash-entries", financeRead, async (c) => {
   const from = isoDate(c.req.query("from"), "2000-01-01");
@@ -143,6 +144,91 @@ money.patch("/cash-entries/:id", finance, async (c) => {
 });
 
 money.post("/cash-entries/:id/void", finance, (c) => voidDoc(c, "cash_entries", "cash_entries"));
+
+// ───────────────────────── Transfers between accounts ─────────────────────────
+
+/** Where the company's money sits. A cheque is not an account: once cleared, its money is in the bank. */
+const ACCOUNTS: Record<string, string> = { cash: "النقدي", vf_cash: "فودافون كاش", instapay: "إنستاباي", bank_transfer: "البنك" };
+const TRANSFER = `SELECT x.id, x.date, x.from_method AS fromMethod, x.to_method AS toMethod, x.amount, x.notes, x.status, x.fee_entry_id AS feeEntryId,
+       CASE WHEN f.status = 'posted' OR x.status = 'void' THEN f.amount END AS fee, CASE WHEN f.status = 'posted' THEN f.category_id END AS feeCategoryId
+  FROM cash_transfers x LEFT JOIN cash_entries f ON f.company_id = x.company_id AND f.id = x.fee_entry_id`;
+type Transfer = { id: string; date: string; fromMethod: string; toMethod: string; amount: number; notes: string | null; status: string; feeEntryId: string | null; fee: number | null; feeCategoryId: string | null };
+
+money.get("/cash-transfers", financeRead, async (c) => {
+  if (!canSeeCost(c)) return c.json({ error: "forbidden" }, 403);
+  const { results } = await c.env.DB.prepare(`${TRANSFER} WHERE x.company_id = ?1 AND x.date BETWEEN ?2 AND ?3 AND (?4 IS NULL OR x.id = ?4) ORDER BY x.date DESC, x.rowid DESC LIMIT 1000`)
+    .bind(c.get("companyId"), isoDate(c.req.query("from"), "2000-01-01"), isoDate(c.req.query("to"), "2999-12-31"), c.req.query("id") ?? null).all();
+  return c.json(results);
+});
+
+/** Check a whole transfer (new, or an old one with the changes applied). */
+async function transferIn(c: Context<AppEnv>, b: Record<string, unknown>, before?: Transfer) {
+  const { problems, date, amount } = baseChecks({ date: b.date, amount: b.amount, method: "cash" });
+  const from = typeof b.fromMethod === "string" && Object.hasOwn(ACCOUNTS, b.fromMethod) ? b.fromMethod : null;
+  const to = typeof b.toMethod === "string" && Object.hasOwn(ACCOUNTS, b.toMethod) ? b.toMethod : null;
+  if (!from || !to) problems.push({ code: "bad_method" });
+  else if (from === to) problems.push({ code: "same_account" });
+  const fee = b.fee == null || b.fee === 0 ? 0 : intIn(b.fee, 1, MONEY_MAX);
+  if (fee === null) problems.push({ code: "bad_fee" });
+  const feeCategoryId = fee && typeof b.feeCategoryId === "string" ? b.feeCategoryId : null;
+  if (fee && feeCategoryId !== before?.feeCategoryId) {
+    const cat = feeCategoryId && (await c.env.DB.prepare("SELECT 1 FROM cash_categories WHERE company_id = ? AND id = ? AND active = 1 AND flow = 'out'").bind(c.get("companyId"), feeCategoryId).first());
+    if (!cat) problems.push({ code: "fee_category" });
+  }
+  return { problems, row: { date, from_method: from!, to_method: to!, amount, notes: str(b.notes, 300) }, fee: fee ?? 0, feeCategoryId };
+}
+const feeRow = (x: Awaited<ReturnType<typeof transferIn>>) => ({
+  date: x.row.date, category_id: x.feeCategoryId!, amount: x.fee, method: x.row.from_method,
+  description: `مصاريف تحويل من ${ACCOUNTS[x.row.from_method]} إلى ${ACCOUNTS[x.row.to_method]}`,
+});
+const insertRow = (db: D1Database, table: string, row: Record<string, string | number | null>) =>
+  db.prepare(`INSERT INTO ${table} (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?").join(", ")})`).bind(...Object.values(row));
+
+money.post("/cash-transfers", finance, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const x = await transferIn(c, (await readJson(c)) ?? {});
+  if (x.problems.length) return bad(c, x.problems);
+  const by = c.get("user").id;
+  const feeId = x.fee ? crypto.randomUUID() : null;
+  const row = { id: crypto.randomUUID(), company_id: co, ...x.row, fee_entry_id: feeId, created_by: by };
+  await db.batch([
+    ...(feeId ? [insertRow(db, "cash_entries", { id: feeId, company_id: co, ...feeRow(x), created_by: by })] : []),
+    insertRow(db, "cash_transfers", row),
+    auditStmt(db, { companyId: co, userId: by, entity: "cash_transfers", entityId: row.id, action: "post", after: { ...row, fee: x.fee } }),
+  ]);
+  return c.json({ id: row.id }, 201);
+});
+
+/** Correct a transfer. Send only what changed; its fee in the cash book follows. */
+money.patch("/cash-transfers/:id", finance, async (c) => {
+  const db = c.env.DB;
+  const co = c.get("companyId");
+  const before = await db.prepare(`${TRANSFER} WHERE x.company_id = ? AND x.id = ?`).bind(co, c.req.param("id")).first<Transfer>();
+  if (!before) return c.json({ error: "not_found" }, 404);
+  if (before.status !== "posted") return c.json({ error: "invalid", problems: [{ code: "not_posted" }] }, 409);
+  const x = await transferIn(c, { ...before, ...(await readJson(c)) }, before);
+  if (x.problems.length) return bad(c, x.problems);
+  const by = c.get("user").id;
+  // before.fee is empty when the fee was voided on its own in the cash book: a new fee is then a new entry.
+  const feeId = x.fee ? (before.fee ? before.feeEntryId! : crypto.randomUUID()) : null;
+  const f = x.fee ? feeRow(x) : null;
+  await db.batch([
+    ...(f && !before.fee ? [insertRow(db, "cash_entries", { id: feeId, company_id: co, ...f, created_by: by })] : []),
+    ...(f && before.fee
+      ? [db.prepare("UPDATE cash_entries SET date = ?, category_id = ?, amount = ?, method = ?, description = ? WHERE company_id = ? AND id = ?").bind(f.date, f.category_id, f.amount, f.method, f.description, co, feeId)]
+      : []),
+    db.prepare("UPDATE cash_transfers SET date = ?, from_method = ?, to_method = ?, amount = ?, notes = ?, fee_entry_id = ? WHERE company_id = ? AND id = ? AND status = 'posted'")
+      .bind(x.row.date, x.row.from_method, x.row.to_method, x.row.amount, x.row.notes, feeId, co, before.id),
+    ...(!f && before.fee ? [db.prepare("UPDATE cash_entries SET status = 'void' WHERE company_id = ? AND id = ?").bind(co, before.feeEntryId)] : []),
+    auditStmt(db, { companyId: co, userId: by, entity: "cash_transfers", entityId: before.id, action: "update", before, after: { ...x.row, fee: x.fee, fee_category_id: x.feeCategoryId } }),
+  ]);
+  return c.json({ ok: true });
+});
+
+money.post("/cash-transfers/:id/void", finance, (c) => voidDoc(c, "cash_transfers", "cash_transfers", [
+  c.env.DB.prepare("UPDATE cash_entries SET status = 'void' WHERE company_id = ?1 AND id = (SELECT fee_entry_id FROM cash_transfers WHERE company_id = ?1 AND id = ?2)").bind(c.get("companyId"), c.req.param("id")),
+]));
 
 // ───────────────────────── Cheques ─────────────────────────
 
@@ -323,7 +409,10 @@ money.get("/pnl", financeRead, async (c) => {
   });
 });
 
-/** Money in and out by payment method, from the cash start date. */
+/**
+ * Where the money is, from the cash start date: each account with its money in, money out and transfers.
+ * Opening cash sits in cash, and cheques (paid or cleared) in the bank, so the accounts add up to the balance.
+ */
 money.get("/cash-position", financeRead, async (c) => {
   if (!canSeeCost(c)) return c.json({ error: "forbidden" }, 403);
   const db = c.env.DB;
@@ -331,16 +420,22 @@ money.get("/cash-position", financeRead, async (c) => {
   const comp = await db.prepare("SELECT opening_cash, COALESCE(cash_start_date, '2000-01-01') AS start FROM companies WHERE id = ?").bind(co).first<{ opening_cash: number; start: string }>();
   const { results } = await db
     .prepare(
-      `SELECT method, SUM(inflow) AS inflow, SUM(outflow) AS outflow FROM (
-         SELECT method, amount AS inflow, 0 AS outflow FROM receipts
+      `SELECT CASE method WHEN 'cheque' THEN 'bank_transfer' ELSE method END AS account, SUM(inflow) AS inflow, SUM(outflow) AS outflow, SUM(moved) AS moved FROM (
+         SELECT method, amount AS inflow, 0 AS outflow, 0 AS moved FROM receipts
           WHERE company_id = ?1 AND status = 'posted' AND date >= ?2 AND (method <> 'cheque' OR cheque_status = 'cleared')
-         UNION ALL SELECT e.method, CASE WHEN k.flow = 'in' THEN e.amount ELSE 0 END, CASE WHEN k.flow = 'out' THEN e.amount ELSE 0 END
+         UNION ALL SELECT e.method, CASE WHEN k.flow = 'in' THEN e.amount ELSE 0 END, CASE WHEN k.flow = 'out' THEN e.amount ELSE 0 END, 0
            FROM cash_entries e JOIN cash_categories k ON k.id = e.category_id WHERE e.company_id = ?1 AND e.status = 'posted' AND e.date >= ?2
-         UNION ALL SELECT method, 0, amount FROM supplier_payments WHERE company_id = ?1 AND status = 'posted' AND date >= ?2
-       ) GROUP BY method`,
+         UNION ALL SELECT method, 0, amount, 0 FROM supplier_payments WHERE company_id = ?1 AND status = 'posted' AND date >= ?2
+         UNION ALL SELECT from_method, 0, 0, -amount FROM cash_transfers WHERE company_id = ?1 AND status = 'posted' AND date >= ?2
+         UNION ALL SELECT to_method, 0, 0, amount FROM cash_transfers WHERE company_id = ?1 AND status = 'posted' AND date >= ?2
+       ) GROUP BY account`,
     )
     .bind(co, comp!.start)
-    .all<{ method: string; inflow: number; outflow: number }>();
+    .all<{ account: string; inflow: number; outflow: number; moved: number }>();
+  const accounts = Object.keys(ACCOUNTS).map((method) => {
+    const { inflow = 0, outflow = 0, moved = 0 } = results.find((r) => r.account === method) ?? {};
+    return { method, inflow, outflow, moved, balance: (method === "cash" ? comp!.opening_cash : 0) + inflow - outflow + moved };
+  }).filter((a) => a.method === "cash" || a.inflow || a.outflow || a.moved);
   const chequesInHand = await db
     .prepare("SELECT COALESCE(SUM(amount),0) AS n FROM receipts WHERE company_id = ? AND status = 'posted' AND method = 'cheque' AND cheque_status IN ('received','deposited')")
     .bind(co)
@@ -348,7 +443,7 @@ money.get("/cash-position", financeRead, async (c) => {
   const inflow = results.reduce((s, r) => s + r.inflow, 0);
   const outflow = results.reduce((s, r) => s + r.outflow, 0);
   return c.json({
-    startDate: comp!.start, openingCash: comp!.opening_cash, byMethod: results, inflow, outflow,
+    startDate: comp!.start, openingCash: comp!.opening_cash, accounts, inflow, outflow,
     balance: comp!.opening_cash + inflow - outflow, chequesInHand: chequesInHand?.n ?? 0,
   });
 });

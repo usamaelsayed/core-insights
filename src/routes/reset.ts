@@ -62,6 +62,7 @@ const WIPE = [
   "stock_movements",
   "batches",
   "goods_receipts",
+  "cash_transfers",
   "cash_entries",
   "price_list_items",
   "price_lists",

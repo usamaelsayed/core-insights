@@ -22,28 +22,95 @@ const useFinance = () => {
 
 type Entry = { id: string; categoryId: string; repId: string | null; linked: number; date: string; amount: number; method: string; description: string | null; counterparty: string | null; reference: string | null; status: string; category: string; flow: string; rep: string | null };
 
-export function CashBook() {
+type Account = { method: string; inflow: number; outflow: number; moved: number; balance: number };
+type Move = { id: string; date: string; fromMethod: string; toMethod: string; amount: number; fee: number | null; feeCategoryId: string | null; notes: string | null; status: string };
+const ACCOUNTS = ["cash", "vf_cash", "instapay", "bank_transfer"];
+const useAccount = () => {
   const { t } = useI18n();
+  return (m: string) => t(m === "bank_transfer" ? "acc_bank" : (m as Key));
+};
+
+/** Move money between the company's own accounts, or correct such a transfer. */
+function MoveForm({ base, move, accounts, cats, onDone, onClose }: {
+  base: string; move: Move | null; accounts: Account[]; cats: { id: string; name: string; flow: string; active: number }[]; onDone: () => void; onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const acc = useAccount();
+  const options = ACCOUNTS.map((m) => ({ value: m, label: acc(m) }));
+  const outCats = cats.filter((k) => k.flow === "out" && (k.active || k.id === move?.feeCategoryId));
+  const piastres = (v: unknown) => Math.round(Number(String(v ?? "").replace(/,/g, "")) * 100) || 0;
+  const fields: Field[] = [
+    { key: "fromMethod", label: t("moveFrom"), type: "select", required: true, options },
+    { key: "toMethod", label: t("moveTo"), type: "select", required: true, options },
+    { key: "amount", label: `${t("amount")} (${t("egp")})`, type: "money", required: true },
+    { key: "date", label: t("date"), type: "date", required: true },
+    { key: "fee", label: `${t("moveFee")} (${t("egp")})`, type: "money", optional: true, hint: t("moveFeeHint") },
+    { key: "feeCategoryId", label: t("moveFeeCat"), type: "select", required: true, options: outCats.map((k) => ({ value: k.id, label: k.name })), when: (s) => piastres(s.fee) > 0 },
+    { key: "notes", label: t("notes"), wide: true },
+  ];
+  const bank = outCats.find((k) => /bank|بنك/i.test(k.name))?.id ?? outCats[0]?.id;
+  // The balances already hold the transfer being corrected: take it out first.
+  const now = (m: string) => (accounts.find((a) => a.method === m)?.balance ?? 0)
+    + (move ? (move.fromMethod === m ? move.amount + (move.fee ?? 0) : 0) - (move.toMethod === m ? move.amount : 0) : 0);
+  const after = (s: Record<string, string | boolean>) => {
+    const from = String(s.fromMethod), to = String(s.toMethod), amount = piastres(s.amount);
+    if (!from || !to) return null;
+    if (from === to) return <div className="wide field-error">{t("prob_same_account")}</div>;
+    const left = now(from) - amount - piastres(s.fee);
+    return (
+      <div className="wide move-after">
+        <b>{t("moveAfter")}</b>
+        {[[from, left], [to, now(to) + amount]].map(([m, v]) => (
+          <div key={m}><span>{acc(String(m))}</span><span className={`num ${Number(v) < 0 ? "field-error" : ""}`} dir="ltr">{egp(now(String(m)))} → {egp(Number(v))}</span></div>
+        ))}
+        {amount > 0 && left < 0 && <small className="field-error">{t("moveShort")}</small>}
+      </div>
+    );
+  };
+  return (
+    <Card title={t(move ? "moveEdit" : "moveMoney")}>
+      <p className="muted small">{t("moveNote")}</p>
+      <FreshForm><EntityForm key={move?.id ?? "new"} fields={fields} initial={move ? { ...move, feeCategoryId: move.feeCategoryId ?? undefined } : undefined}
+        defaults={{ date: today(), fromMethod: "vf_cash", toMethod: "cash", feeCategoryId: bank }}
+        submitLabel={t(move ? "saveChanges" : "moveMoney")} onCancel={onClose} extra={after}
+        draft={{ kind: "cash_move", refId: move?.id, show: ["fromMethod", "toMethod", "amount"], onDelete: onClose }}
+        onSubmit={async (v, d) => { await send(`${base}/cash-transfers${move ? `/${move.id}` : ""}`, move ? "PATCH" : "POST", v, d); onDone(); }} /></FreshForm>
+    </Card>
+  );
+}
+
+export function CashBook() {
+  const { t, lang } = useI18n();
   const label = useLabel();
   const { companyId } = useParams();
   const base = `/c/${companyId}`;
   const { canEdit } = useFinance();
   const { range, set: setRange } = usePeriod();
   const q = useApi<Entry[]>(`${base}/cash-entries?from=${range.from}&to=${range.to}`);
-  const pos = useApi<{ openingCash: number; startDate: string; byMethod: { method: string; inflow: number; outflow: number }[]; balance: number; chequesInHand: number }>(`${base}/cash-position`);
+  const pos = useApi<{ openingCash: number; startDate: string; accounts: Account[]; balance: number; chequesInHand: number }>(`${base}/cash-position`);
   const cats = useApi<{ id: string; name: string; flow: string; active: number }[]>(`${base}/cash-categories`);
   const reps = useApi<{ id: string; name: string; active: number }[]>(`${base}/reps`);
   const [form, setForm] = useFormParam();
+  const acc = useAccount();
   const open = canEdit && form === "new";
+  const moving = canEdit && !!form?.startsWith("move");
+  const moveId = moving ? form!.slice(5) : "";
+  const moves = useApi<Move[]>(`${base}/cash-transfers?from=${range.from}&to=${range.to}`);
+  const listedMove = moves.data?.find((m) => m.id === moveId);
+  const oneMove = useApi<Move[]>(moveId && moves.data && !listedMove ? `${base}/cash-transfers?id=${moveId}` : null);
+  const move = listedMove ?? oneMove.data?.find((m) => m.id === moveId);
   const listed = q.data?.find((r) => r.id === form);
   // A draft can lead to an entry outside the dates on screen.
-  const single = useApi<Entry[]>(canEdit && form && form !== "new" && q.data && !listed ? `${base}/cash-entries?id=${form}` : null);
+  const single = useApi<Entry[]>(canEdit && form && form !== "new" && !moving && q.data && !listed ? `${base}/cash-entries?id=${form}` : null);
   const found = canEdit ? listed ?? single.data?.find((r) => r.id === form) : undefined;
   const editing = found?.status === "posted" ? found : null;
   const formRef = useRef<HTMLDivElement>(null);
   // The list can be long: bring the form into view when Edit is pressed further down.
   useEffect(() => { if (editing) formRef.current?.scrollIntoView({ block: "center" }); }, [editing?.id]);
-  const done = () => { setForm(null); q.reload(); pos.reload(); };
+  const moveRef = useRef<HTMLDivElement>(null);
+  const moveReady = moving && !!pos.data && !!cats.data && (!moveId || move?.status === "posted");
+  useEffect(() => { if (moveReady) moveRef.current?.scrollIntoView({ block: "start" }); }, [moveReady, moveId]);
+  const done = () => { setForm(null); q.reload(); pos.reload(); moves.reload(); };
 
   const fields: Field[] = [
     { key: "date", label: t("date"), type: "date", required: true },
@@ -60,6 +127,7 @@ export function CashBook() {
     <>
       <PageHead title={t("cashBook")}>
         <DateRange from={range.from} to={range.to} onChange={setRange} />
+        {canEdit && !moving && <button onClick={() => setForm("move")}>{t("moveMoney")}</button>}
         {canEdit && !open && <button className="primary" onClick={() => setForm("new")}>{t("newEntry")}</button>}
       </PageHead>
       <PeriodChips range={range} set={setRange} />
@@ -67,12 +135,13 @@ export function CashBook() {
         {(p) => (
           <div className="kpis">
             <Kpi label={t("cashPosition")} value={egp(p.balance, false)} sub={`${t("openingCash")} ${egp(p.openingCash, false)} · ${t("since")} ${fmtDate(p.startDate)}`} tone={p.balance < 0 ? "bad" : "good"} />
-            {p.byMethod.map((m) => <Kpi key={m.method} label={label(m.method)} value={egp(m.inflow - m.outflow, false)} sub={`↓ ${egp(m.inflow, false)} · ↑ ${egp(m.outflow, false)}`} />)}
+            {p.accounts.map((m) => <Kpi key={m.method} label={acc(m.method)} value={egp(m.balance, false)} tone={m.balance < 0 ? "bad" : undefined}
+              sub={<bdi dir="ltr">{`↓ ${egp(m.inflow, false)} · ↑ ${egp(m.outflow, false)}${m.moved ? ` · ⇄ ${m.moved > 0 ? "+" : "−"}${egp(Math.abs(m.moved), false)}` : ""}`}</bdi>} />)}
             <Kpi label={t("chequesInHand")} value={egp(p.chequesInHand, false)} tone="warn" />
           </div>
         )}
       </Async>
-      {canEdit && <Drafts kinds={["cash"]} />}
+      {canEdit && <Drafts kinds={["cash", "cash_move"]} />}
       {open && cats.data && (
         <Card title={t("newEntry")}>
           <FreshForm><EntityForm fields={fields} defaults={{ date: today(), method: "cash" }} submitLabel={t("create")} onCancel={() => setForm(null)}
@@ -91,6 +160,28 @@ export function CashBook() {
           </Card>
         )}
       </div>
+      {moveReady && (
+        <div ref={moveRef} style={{ scrollMarginTop: 72 }}>
+          <MoveForm base={base} move={moveId ? move! : null} accounts={pos.data!.accounts} cats={cats.data!} onDone={done} onClose={() => setForm(null)} />
+        </div>
+      )}
+      {!!moves.data?.length && (
+        <Card title={t("moves")}>
+          <Table rows={moves.data} cols={[
+            { key: "date", label: t("date"), render: (r) => fmtDate(r.date) },
+            { key: "fromMethod", label: t("moveFrom"), className: "strong", render: (r) => acc(r.fromMethod) },
+            { key: "toMethod", label: t("moveTo"), className: "strong", render: (r) => acc(r.toMethod) },
+            { key: "amount", label: t("amount"), num: true, render: (r) => egp(r.amount) },
+            { key: "fee", label: t("moveFee"), num: true, render: (r) => (r.fee ? egp(r.fee) : "") },
+            { key: "notes", label: t("notes"), className: "wrap", render: (r) => r.notes ?? "" },
+            ...(canEdit ? [{ key: "x", label: "", className: "sticky-end", render: (r: Move) => (r.status === "posted" ? <span className="row-actions"><button type="button" className="small" onClick={() => setForm(`move:${r.id}`)}>{t("edit")}</button><VoidButton path={`${base}/cash-transfers/${r.id}/void`} onDone={done} /></span> : <Badge value={r.status} />) }]
+              : [{ key: "status", label: t("status"), render: (r: Move) => <Badge value={r.status} /> }]),
+          ]} brief={(r) => ({
+            title: `${acc(r.fromMethod)} ${lang === "ar" ? "←" : "→"} ${acc(r.toMethod)}`, side: egp(r.amount),
+            sub: [fmtDate(r.date), r.fee ? `${t("moveFee")} ${egp(r.fee)}` : "", r.notes].filter(Boolean).join(" · "), badge: r.status !== "posted" && <Badge value={r.status} />, off: r.status === "void",
+          })} />
+        </Card>
+      )}
       <Async q={q}>
         {(rows) => (
           <Table rows={rows} cols={[

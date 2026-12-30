@@ -20,6 +20,7 @@ export type Field = {
   placeholder?: string;
   optional?: boolean; // empty → null instead of 0 for numbers
   dir?: "ltr";
+  when?: (typed: Record<string, string | boolean>) => boolean; // shown only when this holds; hidden, it is not sent
 };
 
 const toInput = (f: Field, v: unknown): string | boolean => {
@@ -66,7 +67,7 @@ export function EntityForm({ fields, initial, defaults, submitLabel, onSubmit, o
   submitLabel: string;
   onSubmit: (values: Record<string, unknown>, draft?: string) => Promise<unknown>;
   onCancel?: () => void;
-  extra?: ReactNode;
+  extra?: ReactNode | ((typed: Record<string, string | boolean>) => ReactNode);
   draft?: { kind: string; refId?: string; show: string[]; onDelete: () => void; later?: (values: Record<string, unknown>) => { path: string; body: unknown }; onLater?: () => void };
 }) {
   const { t } = useI18n();
@@ -98,7 +99,7 @@ export function EntityForm({ fields, initial, defaults, submitLabel, onSubmit, o
     e.preventDefault();
     const values: Record<string, unknown> = {};
     const errs: Record<string, string> = {};
-    for (const f of fields) {
+    for (const f of fields.filter((x) => !x.when || x.when(state))) {
       const v = fromInput(f, state[f.key]);
       if (Number.isNaN(v)) errs[f.key] = "invalid_number";
       else if (v === undefined || v === null) {
@@ -135,7 +136,7 @@ export function EntityForm({ fields, initial, defaults, submitLabel, onSubmit, o
   return (
     <form className="entity-form" onSubmit={submit}>
       {keep && <div className="wide draft-slot">{draft.bar}</div>}
-      {fields.map((f) => (
+      {fields.filter((f) => !f.when || f.when(state)).map((f) => (
         <label key={f.key} className={`${f.wide ? "wide" : ""} ${f.type === "checkbox" ? "check" : ""}`}>
           {f.type !== "checkbox" && <span>{f.label}{f.required ? " *" : ""}</span>}
           {f.type === "select" ? (
@@ -163,7 +164,7 @@ export function EntityForm({ fields, initial, defaults, submitLabel, onSubmit, o
           {errors[f.key] && <small className="field-error">{errText(errors[f.key])}</small>}
         </label>
       ))}
-      {extra}
+      {typeof extra === "function" ? extra(state) : extra}
       {errors._ && <div className="form-error wide">{errText(errors._)}</div>}
       <div className="entry-actions wide">
         {onCancel && <button type="button" onClick={onCancel}>{t(draft.has ? "close" : "cancel")}</button>}

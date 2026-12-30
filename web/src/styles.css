@@ -1056,3 +1056,6 @@ td.pick-col input:disabled { cursor: not-allowed; opacity: .35; }
   :root, .invoice { --ink: #000; --ink-2: #000; --muted: #000; --line: #8a8f93; }
   a, .link { color: #000 !important; }
 }
+
+.move-after { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.move-after > div { display: flex; justify-content: space-between; gap: 12px; }

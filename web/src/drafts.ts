@@ -183,6 +183,7 @@ const PAGES: Record<string, (ref: string | null) => string> = {
   allowance: () => "my-requests?form=allowance&",
   advance: () => "my-requests?form=advance&",
   cash: (ref) => `cash-book?form=${ref ?? "new"}&`,
+  cash_move: (ref) => `cash-book?form=move${ref ? `:${ref}` : ""}&`,
   supplier: (ref) => `suppliers?form=${ref ?? "supplier"}&`,
   supplier_bill: () => "suppliers?form=bill&",
   supplier_payment: () => "suppliers?form=payment&",
